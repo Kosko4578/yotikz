@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: check
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain (the version rust-toolchain.toml pins)
+        run: rustup show
+
+      - name: Cache cargo and the build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ci-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: ci-${{ runner.os }}-
+
+      - name: Nothing from any game in the repository
+        run: cargo xtask policy
+
+      - name: Build (quick profile)
+        run: cargo build --locked --profile fast -p yotikz -p lanceur
+
+      - name: Tests that need no graphics card
+        run: cargo test --locked -p lanceur -p yotikz-core

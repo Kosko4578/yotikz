@@ -1,0 +1,48 @@
+name: Release
+
+# Pushing a tag such as v2026.12.04.01 builds yotikz.exe and lanceur.exe and publishes a
+# release with the zip players download. The tag's name is the version the program shows
+# and compares with for updates.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Rust toolchain (the version rust-toolchain.toml pins)
+        run: rustup show
+
+      - name: Nothing from any game in the repository
+        run: cargo xtask policy
+
+      - name: Build (release profile)
+        run: cargo build --locked --release -p yotikz -p lanceur
+        env:
+          YOTIKZ_BUILD_NAME: ${{ github.ref_name }}
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $name = "yotikz-${{ github.ref_name }}-windows-x64"
+          New-Item -ItemType Directory $name | Out-Null
+          Copy-Item target\release\yotikz.exe, target\release\lanceur.exe, README.md, README.fr.md, LICENSE, CREDITS.md $name
+          Compress-Archive -Path "$name\*" -DestinationPath "$name.zip"
+          (Get-FileHash "$name.zip" -Algorithm SHA256).Hash | Out-File -Encoding ascii "$name.zip.sha256"
+
+      - name: Publish the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $name = "yotikz-${{ github.ref_name }}-windows-x64"
+          gh release create "${{ github.ref_name }}" "$name.zip" "$name.zip.sha256" --title "Yotikz ${{ github.ref_name }}" --generate-notes

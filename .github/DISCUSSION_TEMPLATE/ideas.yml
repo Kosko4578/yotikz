@@ -1,0 +1,36 @@
+title: "[idea] "
+labels: [idea]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Do not post game files, copyrighted footage, or links to either.**
+
+        Yotikz is made for average PCs (8 GB graphics cards, 16 GB of RAM). Ideas that make it run better on them are the most welcome.
+  - type: textarea
+    id: idea
+    attributes:
+      label: The idea
+      description: What should Yotikz do, or do differently?
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why
+      description: What problem does it solve? Where did you see it (scene, settings, hardware)?
+    validations:
+      required: true
+  - type: textarea
+    id: cost
+    attributes:
+      label: What it may cost
+      description: Video memory, RAM, CPU time, picture quality, if you know.
+  - type: dropdown
+    id: help
+    attributes:
+      label: Could you work on it?
+      options:
+        - "No"
+        - "Yes"
+        - "With some pointers"

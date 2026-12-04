@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Ideas and improvements
+    url: https://github.com/Kosko4578/yotikz/discussions/categories/ideas
+    about: Suggest a change or a new feature, and discuss it with others first.
+  - name: Questions
+    url: https://github.com/Kosko4578/yotikz/discussions/categories/q-a
+    about: How to install, run or set up Yotikz.
+  - name: How a release runs on your PC
+    url: https://github.com/Kosko4578/yotikz/discussions/categories/build-feedback
+    about: Frame rate, stutter and memory on your hardware, good or bad.

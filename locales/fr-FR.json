@@ -1,0 +1,40 @@
+{
+  "tag": "fr-FR",
+  "name": "Français",
+  "aliases": [
+    "fr",
+    "fr-BE",
+    "fr-CA",
+    "fr-CH",
+    "fr-LU"
+  ],
+  "messages": {
+    "play.preload.cache_empty": "Aucun pipeline n'est encore prêt pour cette version : préparation des shaders avant le jeu.",
+    "play.preload.duration": "Cela peut prendre un moment.",
+    "play.preload.finished": "Shaders prêts en {0} min. Le jeu démarre.",
+    "play.preload.incomplete": "Les shaders ne sont pas tous prêts pour cette version de yotikz.exe : préparation avant le jeu.",
+    "play.preload.marker_failed": "Impossible d'enregistrer la fin de la préparation ({0}) : {1}",
+    "play.preload.play_now": "Préparation arrêtée pour jouer après {0} min ; ce qui est fait est gardé, la prochaine préparation reprendra de là. Le jeu démarre.",
+    "play.preload.quit": "Préparation arrêtée ; ce qui est fait est gardé. Le jeu ne démarre pas.",
+    "play.preload.skip_hint": "Cela peut prendre un moment. « Jouer maintenant » dans la fenêtre lance le jeu tout de suite ; ce qui est fait est gardé.",
+    "play.preload.spawn_failed": "La préparation n'a pas pu démarrer ({0}). Le jeu démarre.",
+    "play.preload.stopped": "La préparation s'est arrêtée ({0}) après {1} min ; ce qui est fait est gardé. Le jeu démarre.",
+    "preload.description": "Fait une seule fois, pour que le jeu ne s'arrête pas pour les fabriquer pendant que tu joues.",
+    "preload.play_now": "Jouer maintenant",
+    "preload.play_now_description": "« Jouer maintenant » garde ce qui est fait ; le reste sera fabriqué en jeu.",
+    "preload.progress.count": "{0} sur {1} {2}  ({3} %)",
+    "preload.progress.counting": "Comptage",
+    "preload.progress.files": "fichiers",
+    "preload.progress.minute_left": "environ une minute restante",
+    "preload.progress.minutes_left": "environ {0} min restantes",
+    "preload.progress.pipelines": "pipelines",
+    "preload.progress.reading_cache": "Lecture de ce qui est déjà prêt",
+    "preload.progress.starting": "Démarrage",
+    "preload.progress.step": "Étape {0} sur {1} : {2}",
+    "preload.quit": "Quitter",
+    "preload.step.build": "Construction des pipelines",
+    "preload.step.store": "Rangement pour le chargement",
+    "preload.step.translate": "Traduction des shaders",
+    "preload.title": "Préparation des shaders"
+  }
+}
