@@ -21,7 +21,7 @@ memory, RAM or CPU time used? By how much? Write "no change" if it does not. -->
 ## Checklist
 
 - [ ] One change, on a branch from the latest `main`.
-- [ ] Nothing from any game in the diff (`cargo xtask policy` passes, see `docs/asset-policy.md`).
-- [ ] `cargo build --release -p yotikz -p lanceur` passes.
-- [ ] New or changed switches are described in `docs/reference.md`.
+- [ ] Nothing from any game in the diff.
+- [ ] `cargo build --release -p yotikz -p yotikz-launcher` and `cargo test -p yotikz-launcher` pass.
+- [ ] New or changed switches are described where they are read.
 - [ ] I searched the open pull requests for the same problem and files. Related: <!-- #N or "none found" -->

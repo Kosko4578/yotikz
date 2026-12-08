@@ -12,8 +12,12 @@ Yotikz keeps naming:
   the mouse and keyboard support (the bindings, the 1:1 look hook, the map and menu hooks) came
   from its v2026.12.04.01 release. Its contributors are listed below.
 
-What Yotikz adds: the app (`apps/launcher`), its own look for the layer's panels, and the changes
-listed in the history of this repository.
+What Yotikz adds: the app (`apps/launcher`); the pipelines a run draws with made and kept at the
+next start, with the lists of its test runs carried in the package; pipelines checked on disk
+without translating their shaders; an automatic texture budget and frame generation's memory let
+go on 8 GB cards; the interface at the screen's size; a 50 fps cap; the log's hitch, card and
+memory lines; and its own look for the layer's panels. The history of this repository has each
+change.
 
 ## Darner's contributors
 

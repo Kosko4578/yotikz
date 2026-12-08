@@ -50,8 +50,8 @@ body:
       label: Logs
       description: |
         Drag both files into this box so they are attached. Please do not paste the text of a log: long pasted logs make the page slow to load for everyone. Paste `%LOCALAPPDATA%` into the address bar of File Explorer to get there.
-        1. The play log, in `%LOCALAPPDATA%\yotikz\logs\`: the newest `yotikz-play-<date>-<time>-<number>.log`. The window shows its path at the start, on the line `Log: ...`.
-        2. The crash log: `%LOCALAPPDATA%\Yotikz\data\<title id>\crashes.log`, and the newest `yotikz-<date>-<time>-<number>.crash.log` in `%LOCALAPPDATA%\Yotikz\data\<title id>\temp\` if there is one from that run.
+        1. The play log: `logs\play.log` in the Yotikz folder (*Open logs* in the app opens the folder). Start the game again only after you saved it: each start writes it anew.
+        2. The crash log, if there is one: `data\<title id>\crashes.log` in the Yotikz folder.
     validations:
       required: false
   - type: dropdown

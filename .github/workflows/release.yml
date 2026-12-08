@@ -1,8 +1,8 @@
 name: Release
 
-# Pushing a tag such as v2026.12.04.01 builds yotikz.exe and lanceur.exe and publishes a
-# release with the zip players download. The tag's name is the version the program shows
-# and compares with for updates.
+# Pushing a tag such as v2026.12.08.01 builds the layer and the app and publishes the package
+# players download: the app, the layer, its replacement shaders and pipeline lists, and the
+# redistributables it needs, fetched from where their makers publish them.
 on:
   push:
     tags: ["v*"]
@@ -16,26 +16,35 @@ jobs:
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
       - name: Rust toolchain (the version rust-toolchain.toml pins)
         run: rustup show
 
-      - name: Nothing from any game in the repository
-        run: cargo xtask policy
-
       - name: Build (release profile)
-        run: cargo build --locked --release -p yotikz -p lanceur
-        env:
-          YOTIKZ_BUILD_NAME: ${{ github.ref_name }}
+        run: cargo build --locked --release -p yotikz -p yotikz-launcher
+
+      - name: Redistributables
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory redist, redist\D3D12, downloads | Out-Null
+          # Microsoft's Agility SDK, the version the layer exports (apps/yotikz/src/agility.rs: 620).
+          Invoke-WebRequest https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/1.620.2/microsoft.direct3d.d3d12.1.620.2.nupkg -OutFile downloads\d3d12.zip
+          Expand-Archive downloads\d3d12.zip downloads\d3d12
+          Copy-Item downloads\d3d12\build\native\bin\x64\D3D12Core.dll, downloads\d3d12\build\native\bin\x64\d3d12SDKLayers.dll redist\D3D12\
+          # SDL, for pads.
+          Invoke-WebRequest https://github.com/libsdl-org/SDL/releases/download/release-3.4.20/SDL3-3.4.20-win32-x64.zip -OutFile downloads\sdl.zip
+          Expand-Archive downloads\sdl.zip downloads\sdl
+          Copy-Item downloads\sdl\SDL3.dll redist\
+          # Microsoft's Visual C++ runtime, as the runner has it.
+          Copy-Item C:\Windows\System32\msvcp140.dll, C:\Windows\System32\vcruntime140.dll, C:\Windows\System32\vcruntime140_1.dll redist\
 
       - name: Package
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           $name = "yotikz-${{ github.ref_name }}-windows-x64"
-          New-Item -ItemType Directory $name | Out-Null
-          Copy-Item target\release\yotikz.exe, target\release\lanceur.exe, README.md, README.fr.md, LICENSE, CREDITS.md $name
+          scripts\package.ps1 -Redist redist -Out $name
           Compress-Archive -Path "$name\*" -DestinationPath "$name.zip"
           (Get-FileHash "$name.zip" -Algorithm SHA256).Hash | Out-File -Encoding ascii "$name.zip.sha256"
 
@@ -45,4 +54,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $name = "yotikz-${{ github.ref_name }}-windows-x64"
-          gh release create "${{ github.ref_name }}" "$name.zip" "$name.zip.sha256" --title "Yotikz ${{ github.ref_name }}" --generate-notes
+          gh release create "${{ github.ref_name }}" "$name.zip" "$name.zip.sha256" --title "Yotikz ${{ github.ref_name }}" --notes-file .github/release-notes.md

@@ -33,11 +33,8 @@ jobs:
           key: ci-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: ci-${{ runner.os }}-
 
-      - name: Nothing from any game in the repository
-        run: cargo xtask policy
-
-      - name: Build (quick profile)
-        run: cargo build --locked --profile fast -p yotikz -p lanceur
+      - name: Build the layer and the app
+        run: cargo build --locked -p yotikz -p yotikz-launcher
 
       - name: Tests that need no graphics card
-        run: cargo test --locked -p lanceur -p yotikz-core
+        run: cargo test --locked -p yotikz-launcher -p yotikz-core

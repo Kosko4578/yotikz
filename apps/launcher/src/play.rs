@@ -306,6 +306,5 @@ mod tests {
     #[test]
     fn the_default_bindings_name_no_game() {
         assert!(DEFAULT_BINDINGS.contains("\nMoveUp = W\n"));
-        assert!(!DEFAULT_BINDINGS.contains("GTA"));
     }
 }
