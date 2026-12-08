@@ -1,64 +1,59 @@
 # Yotikz
 
-A compatibility layer that runs an Xbox Series title on a Windows PC, from a copy of the
-game you own, made for average PCs: an 8 GB graphics card, 16 GB of RAM, a 6-core CPU.
+Yotikz runs an Xbox Series title on a Windows PC, from a copy of the game you own. It is
+tuned for average PCs (an 8 GB graphics card, 16 GB of RAM, a 6-core CPU) and comes with its
+own launcher: unpack it, start it, press PLAY.
 
 **This repository contains no game files, code or assets.** You need your own copy of the
 game. Yotikz is not affiliated with or endorsed by the game's developer or publisher.
 
-## A fork of larp, itself a fork of VIctory
+## Features
 
-Yotikz is a fork of **larp** (its commit 67a25de), a modified
-[VIctory](https://github.com/Marvisak/VIctory). Nearly all of the layer, the translation of the
-console's shaders and the emulation of its system and graphics APIs, is their work, under the
-GNU General Public License, version 3 or later. Yotikz builds on it: it keeps every feature of
-larp and adds the app, the changes below for stability and memory, and its own look. See
-[CREDITS.md](CREDITS.md) for everyone whose work is in it: VIctory and its contributors, XCL,
-and Darner, whose mouse and keyboard support larp carries.
+### An optimized launcher
 
-## What Yotikz adds to larp
-
-**The app** (`Yotikz.exe`): one window in place of larp's scripts.
+`Yotikz.exe` sets everything up and starts the game; no script, no terminal.
 
 - It finds the game's folder on its own.
 - It reads the graphics card and the RAM and picks the settings the PC can take.
 - When you agree, it downloads DLSS, Streamline and FSR from NVIDIA's and AMD's own GitHub
   repositories, and checks each file.
-- It writes the NVIDIA driver setting the layer needs, with one administrator prompt.
+- It writes the NVIDIA driver setting the game needs, with one administrator prompt.
 - A green PLAY starts the game.
-- A settings page holds every option of `options.ini`, saved at once.
-- The window can be resized and maximized, and takes a background picture: choose one, or
-  drop it on the window.
+- A settings page holds every option, saved at once.
+- The window can be resized and maximized, and takes a background picture of yours: choose
+  one, or drop it on the window.
 
-**No freeze on first use.** larp makes every pipeline at the start but keeps only the ones
-the game has drawn with, so the first draw with any other one rebuilt it on the game's own
-thread, 10 to 20 ms each; arriving in the world was one such stop of 4 s. Yotikz:
+### Smooth from the first start
 
-- remembers the pipelines each run draws with, and makes and keeps them while the menu shows;
-- carries the list of its own test runs, so the first start benefits too;
-- writes a `hitch:` line in the log for each stop of 250 ms or more, saying what caused it.
+- **No freeze when a new scene appears.** Yotikz remembers the pipelines each run draws
+  with and prepares them while the menu shows, so they are ready before you play. Without
+  that, arriving in the world alone was a 4-second stop.
+- **The package carries the lists of the test runs,** so even the first start benefits.
+- **Every stop of 250 ms or more is logged with its cause** (`hitch:` lines), so what is left
+  can be found and fixed.
 
-**Less RAM.** A pipeline made at the start only to check that its compiled form is on disk no
-longer translates its shaders: they are translated when a draw first needs them. That is
-about 0.8 GB less RAM and a start held about 25 s in place of 70.
+### Lighter on memory
 
-**Video memory kept under the card's budget.**
+- **RAM:** pipelines checked at the start no longer translate their shaders until a draw
+  needs them. That is about 0.8 GB less RAM, and a start held about 25 s in place of 70.
+- **Video memory:** on a card with less than 10 GB, the game's texture budget is set to stay
+  under the card's own (3000 MB, or 2500 MB with frame generation), unless you choose one.
+  Past the budget, Windows moves memory to the PC's and frames slow down.
+- **Frame generation lets its memory go when you turn it off** on such a card.
 
-- On a card with less than 10 GB, the game's texture budget is 3000 MB (2500 MB with frame
-  generation) unless you choose one. At the game's own 3977 MB an 8 GB card went past its
-  budget, and Windows then moves memory to the PC's.
-- Frame generation lets its memory go when you turn it off on such a card.
+### A sharper picture
 
-**The interface at the screen's size.** The game's interface is drawn at the screen's size,
-and the window shows it as it is. It used to be drawn at 4K whatever the screen, then shrunk.
+The game's interface is drawn at your screen's size, and the window shows it as it is. It
+used to be drawn at 4K whatever the screen and then shrunk: more work for the card and a
+softer picture.
 
-**And:**
+### And more
 
-- A 50 fps cap beside the game's 30, 40 and 60.
+- A 50 fps cap beside the game's own 30, 40 and 60.
 - Frame generation is never locked: the menu in the game (F10) always turns it on or off.
-- The log says how busy the card is and how much video memory and RAM are in use, and
+- The log says how busy the card is and how much video memory and RAM are in use;
   `YOTIKZ_CARD_TIMES=1` says where the card's time goes.
-- The in-game panels (F9, F10) have their own look.
+- In-game settings (F10) and performance panel (F9) with their own look.
 
 ## Playing
 
@@ -78,9 +73,9 @@ Beside `Yotikz.exe`:
 
 | | |
 | --- | --- |
-| `options.ini` | what the app starts the game with (the settings page writes it) |
+| `options.ini` | what the launcher starts the game with (its settings page writes it) |
 | `bindings.ini` | the mouse and keyboard bindings |
-| `logs\play.log` | the last run's log (*Open logs* in the app) |
+| `logs\play.log` | the last run's log (*Open logs* in the launcher) |
 | `data\` | your saves and the game's settings |
 | `cache\` | translated shaders, compiled pipelines and decompressed game data |
 
@@ -89,7 +84,7 @@ Beside `Yotikz.exe`:
 - Windows 10 or 11, 64-bit.
 - A DirectX 12 graphics card with 8 GB of memory or more; DLSS and its frame generation need
   an NVIDIA RTX card (frame generation an RTX 40 or 50), FSR works on any.
-- 16 GB of RAM. Close other programs while you play: the game and the layer use 6 to 8 GB.
+- 16 GB of RAM. Close other programs while you play: the game uses 6 to 8 GB.
 - Your own copy of the game.
 
 ## Building
@@ -103,8 +98,13 @@ cargo build --release -p yotikz -p yotikz-launcher
 cargo test -p yotikz-launcher
 ```
 
-`scripts\package.ps1 -Redist <folder> -Out <folder>` makes the package: the app, the layer,
-the replacement shaders, the pipeline lists and the redistributables the script names.
+`scripts\package.ps1 -Redist <folder> -Out <folder>` makes the package: the launcher, the
+layer, the replacement shaders, the pipeline lists and the redistributables the script names.
+
+## Credits
+
+Yotikz's layer is built on larp, a modified [VIctory](https://github.com/Marvisak/VIctory).
+[CREDITS.md](CREDITS.md) names everyone whose work is in Yotikz.
 
 ## License
 

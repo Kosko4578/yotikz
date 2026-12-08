@@ -1,9 +1,8 @@
 # Credits
 
-Yotikz is a fork of **larp** (its commit 67a25de, 2026-12-05), itself a modified
-[VIctory](https://github.com/Marvisak/VIctory) by Marvisak and its contributors. Nearly all of the
-layer is their work, under the GNU General Public License, version 3 or later. larp names, and
-Yotikz keeps naming:
+Yotikz's layer is built on **larp** (its commit 67a25de, 2026-12-05), itself a modified
+[VIctory](https://github.com/Marvisak/VIctory) by Marvisak and its contributors, under the GNU
+General Public License, version 3 or later. Thank you to them, and to everyone larp names:
 
 - **VIctory** by Marvisak and its contributors: the base of everything here.
 - **[XCL](https://github.com/ivall/xcl)** by ivall and its contributors (GPL-2.0-only): a reference
