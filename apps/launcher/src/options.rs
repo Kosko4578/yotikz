@@ -42,6 +42,9 @@ pub struct Options {
     /// Whether the game's intro video plays.
     pub intro: bool,
     pub mouse_keyboard: bool,
+    /// Whether frame generation is on from the start (`crate::play::stream_budget` makes room for
+    /// it on an 8 GB card).
+    pub frame_generation: bool,
 }
 
 impl Default for Options {
@@ -55,6 +58,7 @@ impl Default for Options {
             series_s: false,
             intro: false,
             mouse_keyboard: true,
+            frame_generation: false,
         }
     }
 }
@@ -83,6 +87,12 @@ resolution = default
 
 ; The upscaler (DLSS or FSR), its mode and sharpening, frame generation and Reflex are set in the
 ; game, in the menu F10 shows: a change there takes effect while the game runs and is kept in data\\.
+
+; Frame generation from the start (one picture generated to each of the game's: DLSS's on RTX 40
+; and 50 cards, else FSR's): off or on. On with a card of less than 10 GB of video memory, a
+; stream_budget left at default becomes 2500, so frame generation has room on the card. With
+; off, the menu in the game (F10) still turns it on.
+frame_generation = off
 
 ; The game's budget for streamed textures and geometry in MB: default, or a number lower than
 ; the game's own (6236 as a Series X, 3977 as a Series S), as 2000. For a card whose memory
@@ -172,6 +182,13 @@ impl Options {
                         _ => return Err(format!("mouse_keyboard is on or off, not {value}")),
                     }
                 }
+                "frame_generation" => {
+                    o.frame_generation = match value.as_str() {
+                        "on" => true,
+                        "off" => false,
+                        _ => return Err(format!("frame_generation is on or off, not {value}")),
+                    }
+                }
                 _ => return Err(format!("not an option: {line}")),
             }
         }
@@ -189,6 +206,7 @@ impl Options {
             ("licenses", licenses_value(&self.licenses)),
             ("intro", if self.intro { "play" } else { "skip" }.to_owned()),
             ("mouse_keyboard", if self.mouse_keyboard { "on" } else { "off" }.to_owned()),
+            ("frame_generation", if self.frame_generation { "on" } else { "off" }.to_owned()),
         ]
     }
 
@@ -307,6 +325,7 @@ mod tests {
             series_s: true,
             intro: true,
             mouse_keyboard: false,
+            frame_generation: true,
         };
         let text = o.write_into("");
         assert_eq!(Options::parse(&text), Ok(o.clone()));

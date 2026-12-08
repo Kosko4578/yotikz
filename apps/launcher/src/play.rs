@@ -52,13 +52,28 @@ impl Layout {
     }
 }
 
-/// The layer's arguments for the game at `exe`.
-pub fn args(o: &Options, exe: &Path) -> Vec<OsString> {
+/// The texture budget asked for on a card of less video memory than this when frame generation
+/// is on, and the stream budget given then unless one was chosen ([`stream_budget`]).
+const ROOMY_MB: u64 = 10 * 1024;
+pub const FRAME_GENERATION_BUDGET_MB: u64 = 2500;
+
+/// The game's stream budget a start asks for: the one chosen, else, with frame generation on and a
+/// card of less than 10 GB of video memory (`vram_mb`, when known), 2500 MB. Frame generation's
+/// own targets need room the game's streamed textures otherwise fill on an 8 GB card: in one run
+/// (RTX 4060, Series S, the game's own 3977 MB) Streamline found 7,008 MB in use of a 6,876 MB
+/// budget when it was turned on, said it was out of video memory, and generated nothing.
+pub fn stream_budget(o: &Options, vram_mb: Option<u64>) -> Option<u64> {
+    o.stream_budget
+        .or_else(|| (o.frame_generation && vram_mb.is_some_and(|mb| mb < ROOMY_MB)).then_some(FRAME_GENERATION_BUDGET_MB))
+}
+
+/// The layer's arguments for the game at `exe`, on a card of `vram_mb` of video memory.
+pub fn args(o: &Options, exe: &Path, vram_mb: Option<u64>) -> Vec<OsString> {
     let mut args: Vec<OsString> = vec!["run".into(), exe.into(), "--execute".into()];
     if o.series_s {
         args.extend(["--console".into(), "series-s".into()]);
     }
-    if let Some(mb) = o.stream_budget {
+    if let Some(mb) = stream_budget(o, vram_mb) {
         args.extend(["--stream-budget".into(), mb.to_string().into()]);
     }
     args.push("--".into());
@@ -82,6 +97,10 @@ pub fn env(l: &Layout, o: &Options) -> Vec<(&'static str, OsString)> {
     if game_frame_rate(o.frame_rate) != o.frame_rate {
         env.push(("YOTIKZ_FRAME_CAP", o.frame_rate.to_string().into()));
     }
+    if o.frame_generation {
+        // One generated to each frame of the game's: the most an RTX 40 card's DLSS, and FSR, make.
+        env.push(("YOTIKZ_FRAME_GENERATION", "2x".into()));
+    }
     if let Some(size) = &o.resolution {
         env.push(("YOTIKZ_RESOLUTION", size.into()));
     }
@@ -99,7 +118,7 @@ pub fn env(l: &Layout, o: &Options) -> Vec<(&'static str, OsString)> {
 
 /// Starts the game, its output in `logs\play.log` (written anew each start, after a heading that
 /// says what it was started with).
-pub fn start(l: &Layout, o: &Options) -> Result<Child, String> {
+pub fn start(l: &Layout, o: &Options, vram_mb: Option<u64>) -> Result<Child, String> {
     let exe = Path::new(&o.game_dir).join(GAME_EXE);
     if !exe.is_file() {
         return Err(format!("The game is not at {}.", exe.display()));
@@ -125,7 +144,7 @@ pub fn start(l: &Layout, o: &Options) -> Result<Child, String> {
         if o.series_s { "S" } else { "X" },
         o.frame_rate,
         o.resolution.as_deref().unwrap_or("default"),
-        o.stream_budget.map_or_else(|| "default".to_owned(), |mb| mb.to_string()),
+        stream_budget(o, vram_mb).map_or_else(|| "default".to_owned(), |mb| mb.to_string()),
     );
     if !absent.is_empty() {
         let _ = writeln!(log, "launcher       not in bin\\: {} (the game runs without them)", absent.join(", "));
@@ -140,7 +159,7 @@ pub fn start(l: &Layout, o: &Options) -> Result<Child, String> {
     }
     play.envs(env(l, o))
         .current_dir(&l.here)
-        .args(args(o, &exe))
+        .args(args(o, &exe, vram_mb))
         .creation_flags(NO_WINDOW)
         .stdin(Stdio::null())
         .stdout(log)
@@ -214,9 +233,22 @@ mod tests {
         let exe = PathBuf::from("D:\\title").join(GAME_EXE);
         let path = exe.to_string_lossy().into_owned();
         let o = Options::default();
-        assert_eq!(strings(args(&o, &exe)), ["run", &path, "--execute", "--", "-skipToIIS"]);
+        assert_eq!(strings(args(&o, &exe, None)), ["run", &path, "--execute", "--", "-skipToIIS"]);
         let s = Options { series_s: true, stream_budget: Some(2000), intro: true, ..Options::default() };
-        assert_eq!(strings(args(&s, &exe)), ["run", &path, "--execute", "--console", "series-s", "--stream-budget", "2000", "--"]);
+        assert_eq!(strings(args(&s, &exe, None)), ["run", &path, "--execute", "--console", "series-s", "--stream-budget", "2000", "--"]);
+    }
+
+    #[test]
+    fn frame_generation_makes_room_on_an_8_gb_card() {
+        let fg = Options { frame_generation: true, ..Options::default() };
+        assert_eq!(stream_budget(&fg, Some(8000)), Some(FRAME_GENERATION_BUDGET_MB));
+        assert_eq!(stream_budget(&fg, Some(16_000)), None, "a 16 GB card has room");
+        assert_eq!(stream_budget(&fg, None), None, "the card not known yet");
+        let chosen = Options { stream_budget: Some(3000), ..fg.clone() };
+        assert_eq!(stream_budget(&chosen, Some(8000)), Some(3000), "a budget chosen is kept");
+        assert_eq!(stream_budget(&Options::default(), Some(8000)), None, "no frame generation, no change");
+        let env: Vec<&str> = env(&layout(), &fg).into_iter().map(|(k, _)| k).collect();
+        assert!(env.contains(&"YOTIKZ_FRAME_GENERATION"));
     }
 
     #[test]

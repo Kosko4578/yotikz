@@ -9,12 +9,15 @@
 //! - Settings: every option of `options.ini` ([`options`]) on a row, changed with a click and
 //!   saved at once; the game's graphics (DLSS, FSR, frame generation, Reflex) are in its own menu,
 //!   F10, and the performance panel is F9.
+//! - The window is a launcher's: resizable and maximizable, a picture of the user's behind the home
+//!   page ([`picture`]: chosen, or dropped on the window), the title and PLAY over it.
 
 #![windows_subsystem = "windows"]
 
 mod find;
 mod libraries;
 mod options;
+mod picture;
 mod play;
 mod system;
 
@@ -27,18 +30,23 @@ use std::time::{Duration, Instant};
 use system::{Driver, Pc, Preset};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreateSolidBrush, DeleteDC, DeleteObject,
-    DrawTextW, EndPaint, FillRect, GetStockObject, HDC, InvalidateRect, NULL_PEN, PAINTSTRUCT, RoundRect, SRCCOPY,
-    SelectObject, SetBkMode, SetTextColor,
+    AlphaBlend, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, BeginPaint, BitBlt, CreateCompatibleBitmap,
+    CreateCompatibleDC, CreateDIBSection, CreateFontW, CreateRoundRectRgn, CreateSolidBrush, DIB_RGB_COLORS, DeleteDC,
+    DeleteObject, DrawTextW, EndPaint, FillRect, GRADIENT_FILL_RECT_V, GRADIENT_RECT, GetStockObject, GradientFill, HALFTONE,
+    HBITMAP, HDC, InvalidateRect, NULL_PEN, PAINTSTRUCT, RoundRect, SRCCOPY, SelectClipRgn, SelectObject, SetBkMode,
+    SetBrushOrgEx, SetStretchBltMode, SetTextColor, StretchDIBits, TRIVERTEX,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows_sys::Win32::UI::HiDpi::GetDpiForSystem;
+use windows_sys::Win32::UI::Shell::{DragFinish, DragQueryFileW, HDROP};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AdjustWindowRect, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
-    GetMessageW, GetSystemMetrics, IDC_ARROW, IDC_HAND, IDYES, LoadCursorW, MB_ICONERROR, MB_ICONQUESTION, MB_OK, MB_YESNO, MSG,
-    MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW, SM_CXSCREEN, SM_CYSCREEN, SW_MINIMIZE, SW_RESTORE, SW_SHOW,
-    SetCursor, SetForegroundWindow, SetProcessDPIAware, ShowWindow, TranslateMessage, WM_APP, WM_CLOSE, WM_DESTROY,
-    WM_ERASEBKGND, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WNDCLASSEXW, WS_CAPTION, WS_MINIMIZEBOX, WS_SYSMENU,
+    GetMessageW, GetSystemMetrics, IDC_ARROW, IDC_HAND, IDYES, LoadCursorW, MB_ICONERROR, MB_ICONQUESTION, MB_OK, MB_YESNO,
+    MINMAXINFO, MSG, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW, SM_CXSCREEN, SM_CYSCREEN, SW_MINIMIZE,
+    SW_RESTORE, SW_SHOW, SetCursor, SetForegroundWindow, SetProcessDPIAware, ShowWindow, TranslateMessage, WM_APP, WM_CLOSE,
+    WM_DESTROY, WM_DROPFILES, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_SIZE,
+    WNDCLASSEXW, WS_EX_ACCEPTFILES, WS_OVERLAPPEDWINDOW,
 };
 
 /// The app's name, on its window and its messages.
@@ -77,6 +85,9 @@ enum Hit {
     SetDriver,
     OpenLogs,
     EditBindings,
+    /// Choose a background picture, or remove the one there is.
+    Background,
+    ClearBackground,
     /// A settings row, and whether the click goes back a value.
     Row(usize, bool),
 }
@@ -100,6 +111,12 @@ struct App {
     note: String,
     view: View,
     hover: Option<Hit>,
+    /// The window's client area, at 96 dots an inch.
+    size: (i32, i32),
+    /// The home page's background picture, and a number changed with it (the drawn background
+    /// is made again when it changes).
+    background: Option<std::sync::Arc<picture::Picture>>,
+    background_number: u64,
 }
 
 static APP: Mutex<Option<App>> = Mutex::new(None);
@@ -190,6 +207,9 @@ fn start() -> Result<(), String> {
         note: String::new(),
         view: View::Home,
         hover: None,
+        size: FIRST_SIZE,
+        background: None,
+        background_number: 0,
     };
     state.absent_now();
     *APP.lock().unwrap_or_else(|e| e.into_inner()) = Some(state);
@@ -219,6 +239,21 @@ fn start() -> Result<(), String> {
         repaint();
         if first {
             post(FIRST_QUESTIONS, 0, 0);
+        }
+    });
+    // The background picture, if one was chosen.
+    std::thread::spawn(|| {
+        let here = app(|a| a.layout.here.clone());
+        if let Some(file) = picture::file(&here) {
+            let loaded = picture::load(&file);
+            app(|a| match loaded {
+                Ok(p) => {
+                    a.background = Some(std::sync::Arc::new(p));
+                    a.background_number += 1;
+                }
+                Err(e) => a.note = e,
+            });
+            repaint();
         }
     });
     // The game.
@@ -306,10 +341,10 @@ fn play(hwnd: HWND) {
             return None;
         }
         a.seed_now();
-        Some(play::start(&a.layout, &a.options).map(|child| {
+        let vram = a.pc.as_ref().map(|p| p.vram_mb);
+        Some(play::start(&a.layout, &a.options, vram).inspect(|_| {
             a.running = true;
             a.note = "The game is running. In the game: F9 performance, F10 settings.".to_owned();
-            child
         }))
     });
     match started {
@@ -341,25 +376,37 @@ fn play(hwnd: HWND) {
 }
 
 // --- Drawing -------------------------------------------------------------------------------
+//
+// A launcher's page: the background picture over the whole window (the user's, cut to cover it,
+// or a dark gradient), shaded so text stays legible; a bar along the top with the name and the
+// buttons; the title, the green PLAY and the note at the bottom left; this PC's state on a
+// see-through card at the bottom right. Settings is a see-through panel over the same background.
+// Every place is worked out from the window's size (in pixels at 96 dots an inch, `App::size`), so
+// the window can be resized and maximized.
 
-/// The client area at 96 dots an inch.
-const SIZE: (i32, i32) = (660, 440);
-const MARGIN: i32 = 28;
+/// The window's client area at its first showing, and the least it can be made, at 96 dots an
+/// inch.
+const FIRST_SIZE: (i32, i32) = (1120, 700);
+const LEAST_SIZE: (i32, i32) = (900, 600);
+/// Between the page's edges and what is on it.
+const EDGE: i32 = 48;
+/// The bar along the top.
+const BAR_H: i32 = 64;
 
 const fn rgb(r: u32, g: u32, b: u32) -> u32 {
     r | g << 8 | b << 16
 }
-const BACK: u32 = rgb(13, 16, 23);
-const CARD: u32 = rgb(21, 26, 37);
-const LINE: u32 = rgb(44, 53, 72);
+const BACK_TOP: [u16; 3] = [17, 23, 36];
+const BACK_BOTTOM: [u16; 3] = [5, 7, 11];
+const BLACK: u32 = rgb(0, 0, 0);
 const WHITE: u32 = rgb(240, 244, 250);
-const SOFT: u32 = rgb(172, 182, 200);
-const DIM: u32 = rgb(116, 128, 148);
+const SOFT: u32 = rgb(190, 199, 214);
+const DIM: u32 = rgb(140, 150, 168);
 const GREEN: u32 = rgb(34, 197, 94);
 const GREEN_HOT: u32 = rgb(74, 222, 128);
-const GREEN_OFF: u32 = rgb(46, 66, 56);
+const GREY: u32 = rgb(70, 78, 92);
 const INK: u32 = rgb(5, 22, 12);
-const BLUE: u32 = rgb(58, 140, 235);
+const BLUE: u32 = rgb(96, 170, 245);
 const WARN: u32 = rgb(240, 182, 84);
 
 const DT_LEFT: u32 = 0x0;
@@ -375,9 +422,20 @@ fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(Some(0)).collect()
 }
 
-fn scaled(v: i32) -> i32 {
+/// The screen's dots an inch, 96 at least.
+fn dpi() -> i32 {
     // SAFETY: a plain query.
-    v * (unsafe { GetDpiForSystem() } as i32).max(96) / 96
+    (unsafe { GetDpiForSystem() } as i32).max(96)
+}
+
+/// A length at 96 dots an inch in the screen's pixels.
+fn scaled(v: i32) -> i32 {
+    v * dpi() / 96
+}
+
+/// A length in the screen's pixels at 96 dots an inch.
+fn unscaled(v: i32) -> i32 {
+    v * 96 / dpi()
 }
 
 fn rect(at: [i32; 4]) -> RECT {
@@ -403,6 +461,93 @@ unsafe fn fill(dc: HDC, at: [i32; 4], colour: u32, round: i32) {
     }
 }
 
+/// A 32-bit picture `w` x `h` for [`AlphaBlend`] whose pixels `pixel` gives (premultiplied blue,
+/// green, red, alpha, by column and row), in a device context of its own: the context and the
+/// bitmap, to be deleted after.
+///
+/// # Safety
+/// `dc` is a device context to make a compatible one of.
+unsafe fn layer(dc: HDC, w: i32, h: i32, pixel: impl Fn(i32, i32) -> [u8; 4]) -> (HDC, HBITMAP) {
+    unsafe {
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w,
+                biHeight: -h,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB,
+                ..std::mem::zeroed()
+            },
+            ..std::mem::zeroed()
+        };
+        let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
+        let bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, std::ptr::null_mut(), 0);
+        if !bits.is_null() {
+            let pixels = std::slice::from_raw_parts_mut(bits.cast::<[u8; 4]>(), (w * h) as usize);
+            for y in 0..h {
+                for x in 0..w {
+                    pixels[(y * w + x) as usize] = pixel(x, y);
+                }
+            }
+        }
+        let mem = CreateCompatibleDC(dc);
+        SelectObject(mem, bitmap);
+        (mem, bitmap)
+    }
+}
+
+/// How [`AlphaBlend`] lays a premultiplied picture over another.
+const OVER: BLENDFUNCTION = BLENDFUNCTION { BlendOp: 0, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: 1 };
+
+/// Lays `colour` over `r` (pixels) at `alpha` of 255, its corners rounded by `round` pixels.
+///
+/// # Safety
+/// `dc` is a device context to draw into.
+unsafe fn shade_px(dc: HDC, r: RECT, colour: u32, alpha: u8, round: i32) {
+    unsafe {
+        let a = u32::from(alpha);
+        let c = |shift: u32| ((colour >> shift & 0xFF) * a / 255) as u8;
+        let (src, bitmap) = layer(dc, 1, 1, |_, _| [c(16), c(8), c(0), alpha]);
+        let clip = (round > 0).then(|| {
+            let region = CreateRoundRectRgn(r.left, r.top, r.right + 1, r.bottom + 1, round, round);
+            SelectClipRgn(dc, region);
+            region
+        });
+        AlphaBlend(dc, r.left, r.top, r.right - r.left, r.bottom - r.top, src, 0, 0, 1, 1, OVER);
+        if let Some(region) = clip {
+            SelectClipRgn(dc, std::ptr::null_mut());
+            DeleteObject(region);
+        }
+        DeleteDC(src);
+        DeleteObject(bitmap);
+    }
+}
+
+/// [`shade_px`] at a place at 96 dots an inch.
+///
+/// # Safety
+/// `dc` is a device context to draw into.
+unsafe fn shade(dc: HDC, at: [i32; 4], colour: u32, alpha: u8, round: i32) {
+    unsafe { shade_px(dc, rect(at), colour, alpha, scaled(round)) };
+}
+
+/// Black over `r` (pixels), from `from` of 255 to `to` along it: top to bottom (`down`) or left to
+/// right.
+///
+/// # Safety
+/// `dc` is a device context to draw into.
+unsafe fn fade_px(dc: HDC, r: RECT, from: u8, to: u8, down: bool) {
+    unsafe {
+        let alpha = |i: i32| (i32::from(from) + (i32::from(to) - i32::from(from)) * i / 255) as u8;
+        let (w, h) = if down { (1, 256) } else { (256, 1) };
+        let (src, bitmap) = layer(dc, w, h, |x, y| [0, 0, 0, alpha(if down { y } else { x })]);
+        AlphaBlend(dc, r.left, r.top, r.right - r.left, r.bottom - r.top, src, 0, 0, w, h, OVER);
+        DeleteDC(src);
+        DeleteObject(bitmap);
+    }
+}
+
 /// # Safety
 /// `dc` is a device context to draw into.
 unsafe fn text(dc: HDC, what: &str, at: [i32; 4], size: i32, weight: i32, colour: u32, format: u32) {
@@ -419,48 +564,201 @@ unsafe fn text(dc: HDC, what: &str, at: [i32; 4], size: i32, weight: i32, colour
     }
 }
 
-const PLAY_AT: [i32; 4] = [SIZE.0 / 2 - 140, 290, SIZE.0 / 2 + 140, 358];
-const SETTINGS_AT: [i32; 4] = [SIZE.0 - MARGIN - 112, 26, SIZE.0 - MARGIN, 58];
-const LOGS_AT: [i32; 4] = [SIZE.0 - MARGIN - 112, SIZE.1 - 40, SIZE.0 - MARGIN, SIZE.1 - 16];
-/// The home page's status rows: label, then value.
-const STATUS_Y: [i32; 4] = [104, 140, 176, 212];
-const VALUE_X: i32 = 170;
-/// The settings rows.
-const ROW_Y0: i32 = 82;
-const ROW_H: i32 = 32;
-const ROWS: usize = 9;
-const VALUE_AT: (i32, i32) = (380, SIZE.0 - MARGIN);
+/// The background at one size, drawn once and copied at each paint: the picture (or the
+/// gradient) with its shades. Made again when the window's size or the picture changes.
+struct Backdrop {
+    key: (u64, i32, i32),
+    dc: HDC,
+    bitmap: HBITMAP,
+}
+
+thread_local! {
+    static BACKDROP: std::cell::RefCell<Option<Backdrop>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Copies the background, `w` x `h` pixels, into `dc`, drawing it first if it is not drawn at
+/// this size with this picture.
+///
+/// # Safety
+/// `dc` is a device context at least `w` x `h`.
+unsafe fn backdrop(dc: HDC, w: i32, h: i32, a: &App) {
+    BACKDROP.with(|cell| {
+        let mut held = cell.borrow_mut();
+        let key = (a.background_number, w, h);
+        // SAFETY: the held context and bitmap are ours; the new ones are made for `dc`.
+        unsafe {
+            if held.as_ref().is_some_and(|b| b.key != key)
+                && let Some(old) = held.take()
+            {
+                DeleteDC(old.dc);
+                DeleteObject(old.bitmap);
+            }
+            if held.is_none() {
+                let mem = CreateCompatibleDC(dc);
+                let bitmap = CreateCompatibleBitmap(dc, w, h);
+                SelectObject(mem, bitmap);
+                draw_backdrop(mem, w, h, a.background.as_deref());
+                *held = Some(Backdrop { key, dc: mem, bitmap });
+            }
+            if let Some(b) = held.as_ref() {
+                BitBlt(dc, 0, 0, w, h, b.dc, 0, 0, SRCCOPY);
+            }
+        }
+    });
+}
+
+/// # Safety
+/// `dc` is a device context `w` x `h`.
+unsafe fn draw_backdrop(dc: HDC, w: i32, h: i32, picture: Option<&picture::Picture>) {
+    unsafe {
+        match picture {
+            Some(p) => {
+                let (x, y, cw, ch) = picture::cover(p.width, p.height, w as u32, h as u32);
+                let info = BITMAPINFO {
+                    bmiHeader: BITMAPINFOHEADER {
+                        biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                        biWidth: p.width as i32,
+                        biHeight: -(p.height as i32),
+                        biPlanes: 1,
+                        biBitCount: 32,
+                        biCompression: BI_RGB,
+                        ..std::mem::zeroed()
+                    },
+                    ..std::mem::zeroed()
+                };
+                SetStretchBltMode(dc, HALFTONE);
+                SetBrushOrgEx(dc, 0, 0, std::ptr::null_mut());
+                StretchDIBits(
+                    dc,
+                    0,
+                    0,
+                    w,
+                    h,
+                    x as i32,
+                    y as i32,
+                    cw as i32,
+                    ch as i32,
+                    p.bgra.as_ptr().cast(),
+                    &info,
+                    DIB_RGB_COLORS,
+                    SRCCOPY,
+                );
+            }
+            None => {
+                let vertex = |x: i32, y: i32, c: [u16; 3]| TRIVERTEX { x, y, Red: c[0] << 8, Green: c[1] << 8, Blue: c[2] << 8, Alpha: 0 };
+                let ends = [vertex(0, 0, BACK_TOP), vertex(w, h, BACK_BOTTOM)];
+                let mesh = GRADIENT_RECT { UpperLeft: 0, LowerRight: 1 };
+                GradientFill(dc, ends.as_ptr(), 2, std::ptr::from_ref(&mesh).cast(), 1, GRADIENT_FILL_RECT_V);
+            }
+        }
+        // Shades: the bar's along the top, the lower part darkening to the bottom, and the left
+        // side, where the title, PLAY and the note stand.
+        fade_px(dc, RECT { left: 0, top: 0, right: w, bottom: scaled(BAR_H) * 2 }, 170, 0, true);
+        fade_px(dc, RECT { left: 0, top: h * 2 / 5, right: w, bottom: h }, 0, 235, true);
+        fade_px(dc, RECT { left: 0, top: 0, right: w * 3 / 5, bottom: h }, 150, 0, false);
+    }
+}
+
+/// Where things are on the home page, at 96 dots an inch, for a page `w` x `h`.
+struct Home {
+    background: [i32; 4],
+    settings: [i32; 4],
+    title: [i32; 4],
+    subtitle: [i32; 4],
+    play: [i32; 4],
+    note: [i32; 4],
+    card: [i32; 4],
+    rows: [[i32; 4]; 4],
+    logs: [i32; 4],
+}
+
+fn home(w: i32, h: i32) -> Home {
+    let bottom = h - 40;
+    let card_w = 460.min(w / 2 - EDGE);
+    let card = [w - EDGE - card_w, bottom - 196, w - EDGE, bottom - 24];
+    let rows = std::array::from_fn(|i| {
+        let y = card[1] + 14 + i as i32 * 36;
+        [card[0] + 20, y, card[2] - 20, y + 36]
+    });
+    let play = [EDGE, bottom - 112, EDGE + 300, bottom - 40];
+    Home {
+        background: [w - EDGE - 300, 16, w - EDGE - 148, 48],
+        settings: [w - EDGE - 136, 16, w - EDGE, 48],
+        title: [EDGE - 4, play[1] - 170, card[0] - 16, play[1] - 82],
+        subtitle: [EDGE, play[1] - 82, card[0] - 16, play[1] - 50],
+        play,
+        note: [EDGE, bottom - 30, card[0] - 16, bottom],
+        card,
+        rows,
+        logs: [w - EDGE - 160, bottom - 16, w - EDGE, bottom + 8],
+    }
+}
+
+/// Where things are on the settings page, for a page `w` x `h`: the panel, the back button, and
+/// each row's place.
+struct SettingsPage {
+    panel: [i32; 4],
+    back: [i32; 4],
+    rows: Vec<[i32; 4]>,
+    /// Where a row's value is, across: its left and right.
+    value: (i32, i32),
+}
+
+const ROWS: usize = 11;
+const ROW_H: i32 = 36;
+
+fn settings_page(w: i32, h: i32) -> SettingsPage {
+    let pw = 880.min(w - 2 * EDGE);
+    let ph = 76 + ROWS as i32 * ROW_H + 44;
+    let x = (w - pw) / 2;
+    let y = (BAR_H + 8).max((h - ph) / 2);
+    let rows = (0..ROWS).map(|i| [x + 24, y + 70 + i as i32 * ROW_H, x + pw - 24, y + 70 + (i as i32 + 1) * ROW_H - 4]).collect();
+    SettingsPage {
+        panel: [x, y, x + pw, y + ph],
+        back: [w - EDGE - 136, 16, w - EDGE, 48],
+        rows,
+        value: (x + pw * 55 / 100, x + pw - 24),
+    }
+}
 
 /// Where each thing a click acts on is, on the view shown.
 fn targets(a: &App) -> Vec<(Hit, [i32; 4])> {
+    let (w, h) = a.size;
     let mut t = Vec::new();
     match a.view {
         View::Home => {
-            t.push((Hit::Settings, SETTINGS_AT));
-            t.push((Hit::Play, PLAY_AT));
-            t.push((Hit::OpenLogs, LOGS_AT));
-            let row = |i: usize| [MARGIN, STATUS_Y[i], SIZE.0 - MARGIN, STATUS_Y[i] + 30];
+            let g = home(w, h);
+            t.push((Hit::Settings, g.settings));
+            t.push((Hit::Background, g.background));
+            t.push((Hit::Play, g.play));
+            t.push((Hit::OpenLogs, g.logs));
             if a.game != GameState::Searching {
-                t.push((Hit::PickGame, row(0)));
+                t.push((Hit::PickGame, g.rows[0]));
             }
             if !a.absent.is_empty() && a.downloading.is_none() {
-                t.push((Hit::Download, row(2)));
+                t.push((Hit::Download, g.rows[2]));
             }
             if matches!(a.driver, Some(Driver::NeedsAdmin | Driver::Failed)) {
-                t.push((Hit::SetDriver, row(3)));
+                t.push((Hit::SetDriver, g.rows[3]));
             }
         }
         View::Settings => {
-            t.push((Hit::Back, SETTINGS_AT));
-            for i in 0..ROWS {
-                let y = ROW_Y0 + i as i32 * ROW_H;
+            let g = settings_page(w, h);
+            t.push((Hit::Back, g.back));
+            let mid = (g.value.0 + g.value.1) / 2;
+            for (i, r) in g.rows.iter().enumerate() {
                 match i {
-                    7 => t.push((Hit::EditBindings, [MARGIN, y, SIZE.0 - MARGIN, y + ROW_H - 4])),
-                    8 => t.push((Hit::PickGame, [MARGIN, y, SIZE.0 - MARGIN, y + ROW_H - 4])),
+                    8 => t.push((Hit::EditBindings, *r)),
+                    9 => t.push((Hit::PickGame, *r)),
+                    10 => {
+                        if a.background.is_some() {
+                            t.push((Hit::ClearBackground, [g.value.0, r[1], mid, r[3]]));
+                        }
+                        t.push((Hit::Background, [mid, r[1], r[2], r[3]]));
+                    }
                     _ => {
-                        let mid = (VALUE_AT.0 + VALUE_AT.1) / 2;
-                        t.push((Hit::Row(i, true), [MARGIN, y, mid, y + ROW_H - 4]));
-                        t.push((Hit::Row(i, false), [mid, y, VALUE_AT.1, y + ROW_H - 4]));
+                        t.push((Hit::Row(i, true), [r[0], r[1], mid, r[3]]));
+                        t.push((Hit::Row(i, false), [mid, r[1], r[2], r[3]]));
                     }
                 }
             }
@@ -482,18 +780,24 @@ fn hit_at(a: &App, x: i32, y: i32) -> Option<Hit> {
 /// A settings row: its name, its value, and what it does.
 fn row(a: &App, i: usize) -> (&'static str, String, &'static str) {
     let o = &a.options;
+    let vram = a.pc.as_ref().map(|p| p.vram_mb);
     match i {
         0 => ("Console the game sees", if o.series_s { "Series S" } else { "Series X" }.to_owned(), "Series S takes less memory"),
         1 => ("Output size", o.resolution.clone().unwrap_or_else(|| "Game's own".to_owned()), "smaller costs the card less"),
         2 => ("Frame-rate cap", format!("{} fps", o.frame_rate), "30 is the game's own"),
         3 => (
             "Texture budget",
-            o.stream_budget.map_or_else(|| "Game's own".to_owned(), |mb| format!("{mb} MB")),
+            match (o.stream_budget, play::stream_budget(o, vram)) {
+                (Some(mb), _) => format!("{mb} MB"),
+                (None, Some(mb)) => format!("{mb} MB (frame generation)"),
+                (None, None) => "Game's own".to_owned(),
+            },
             "lower it if video memory fills",
         ),
-        4 => ("Intro video", if o.intro { "Play" } else { "Skip" }.to_owned(), ""),
-        5 => ("Mouse and keyboard", if o.mouse_keyboard { "On" } else { "Off (pads only)" }.to_owned(), ""),
-        6 => (
+        4 => ("Frame generation", if o.frame_generation { "On (2x)" } else { "Off" }.to_owned(), "a picture between each two"),
+        5 => ("Intro video", if o.intro { "Play" } else { "Skip" }.to_owned(), ""),
+        6 => ("Mouse and keyboard", if o.mouse_keyboard { "On" } else { "Off (pads only)" }.to_owned(), ""),
+        7 => (
             "Add-ons you own",
             match o.licenses.len() {
                 0 => "None".to_owned(),
@@ -502,8 +806,13 @@ fn row(a: &App, i: usize) -> (&'static str, String, &'static str) {
             },
             "only those on your own account",
         ),
-        7 => ("Key bindings", "Edit".to_owned(), "bindings.ini, in Notepad"),
-        _ => ("Game folder", if o.game_dir.is_empty() { "Choose".to_owned() } else { o.game_dir.clone() }, ""),
+        8 => ("Key bindings", "Edit".to_owned(), "bindings.ini, in Notepad"),
+        9 => ("Game folder", if o.game_dir.is_empty() { "Choose".to_owned() } else { o.game_dir.clone() }, ""),
+        _ => (
+            "Background picture",
+            if a.background.is_some() { "Change".to_owned() } else { "Choose".to_owned() },
+            "or drop a picture on the window",
+        ),
     }
 }
 
@@ -527,9 +836,10 @@ fn step(o: &mut Options, i: usize, back: bool) {
             budgets.extend(STREAM_BUDGETS.iter().map(|&mb| Some(mb)));
             o.stream_budget = cycle(&budgets, &o.stream_budget, back);
         }
-        4 => o.intro = !o.intro,
-        5 => o.mouse_keyboard = !o.mouse_keyboard,
-        6 => {
+        4 => o.frame_generation = !o.frame_generation,
+        5 => o.intro = !o.intro,
+        6 => o.mouse_keyboard = !o.mouse_keyboard,
+        7 => {
             let mut sets: Vec<Vec<String>> = vec![Vec::new()];
             sets.extend(ADDONS.iter().map(|(n, _, _)| vec![(*n).to_owned()]));
             sets.push(ADDONS.iter().map(|(n, _, _)| (*n).to_owned()).collect());
@@ -540,29 +850,55 @@ fn step(o: &mut Options, i: usize, back: bool) {
 }
 
 /// # Safety
-/// `dc` is a device context the size of the client area.
-unsafe fn paint(dc: HDC, client: &RECT, a: &App) {
+/// `dc` is a device context the size of the client area, `w` x `h` pixels.
+unsafe fn paint(dc: HDC, w: i32, h: i32, a: &App) {
     let hover = a.hover;
-    let right = SIZE.0 - MARGIN;
+    let (pw, ph) = a.size;
     unsafe {
-        let mut back: RECT = *client;
-        back.left = 0;
-        back.top = 0;
-        let brush = CreateSolidBrush(BACK);
-        FillRect(dc, &back, brush);
-        DeleteObject(brush);
-        // A green line along the top, the colour of PLAY.
-        fill(dc, [0, 0, SIZE.0, 3], GREEN, 0);
+        backdrop(dc, w, h, a);
         SetBkMode(dc, 1);
+        // A thin green line along the top, PLAY's colour, and the name.
+        fill(dc, [0, 0, pw, 3], GREEN, 0);
+        text(dc, "YOTIKZ", [EDGE, 0, EDGE + 200, BAR_H], 20, 900, WHITE, DT_LEFT);
         let button = |at: [i32; 4], label: &str, hit: Hit| {
-            fill(dc, at, if hover == Some(hit) { LINE } else { CARD }, 10);
+            shade(dc, at, WHITE, if hover == Some(hit) { 64 } else { 30 }, 8);
             text(dc, label, at, 14, 600, WHITE, DT_CENTER);
         };
         match a.view {
             View::Home => {
-                text(dc, "YOTIKZ", [MARGIN, 20, 400, 56], 30, 800, WHITE, DT_LEFT);
-                text(dc, "Compatibility layer, made for average PCs", [MARGIN, 58, 460, 78], 13, 400, DIM, DT_LEFT);
-                button(SETTINGS_AT, "Settings", Hit::Settings);
+                let g = home(pw, ph);
+                button(g.background, "Background", Hit::Background);
+                button(g.settings, "Settings", Hit::Settings);
+                text(dc, "YOTIKZ", g.title, 76, 900, WHITE, DT_LEFT);
+                text(dc, "Compatibility layer, made for average PCs", g.subtitle, 17, 400, SOFT, DT_LEFT | DT_END_ELLIPSIS);
+                let (label, ready) = if a.running {
+                    ("RUNNING", false)
+                } else if a.downloading.is_some() {
+                    ("DOWNLOADING...", false)
+                } else {
+                    match a.game {
+                        GameState::Searching => ("SEARCHING...", false),
+                        GameState::NotFound => ("GAME NOT FOUND", false),
+                        GameState::Found => ("PLAY", true),
+                    }
+                };
+                if ready {
+                    fill(dc, g.play, if hover == Some(Hit::Play) { GREEN_HOT } else { GREEN }, 12);
+                    text(dc, label, g.play, 28, 800, INK, DT_CENTER);
+                } else {
+                    shade(dc, g.play, GREY, 200, 12);
+                    text(dc, label, g.play, 22, 800, SOFT, DT_CENTER);
+                }
+                let note = if !a.note.is_empty() {
+                    a.note.as_str()
+                } else if ready {
+                    "Ready. The first start prepares the game's shaders while it loads; later starts reuse them."
+                } else {
+                    ""
+                };
+                text(dc, note, g.note, 13, 400, SOFT, DT_LEFT | DT_END_ELLIPSIS);
+                // This PC's state, on a see-through card.
+                shade(dc, g.card, BLACK, 150, 14);
                 let pc = a.pc.as_ref();
                 let rows: [(&str, String, u32, Option<Hit>); 4] = [
                     (
@@ -580,9 +916,13 @@ unsafe fn paint(dc: HDC, client: &RECT, a: &App) {
                         pc.map_or_else(
                             || "Reading the graphics card...".to_owned(),
                             |p| {
+                                // The card's name without its maker's, which the row has no room for.
+                                let card = ["NVIDIA GeForce ", "NVIDIA ", "AMD Radeon ", "AMD ", "Intel(R) "]
+                                    .iter()
+                                    .find_map(|maker| p.card.strip_prefix(maker))
+                                    .unwrap_or(if p.card.is_empty() { "Graphics card" } else { &p.card });
                                 format!(
-                                    "{}  -  {:.0} GB video memory  -  {:.0} GB RAM  -  {}",
-                                    if p.card.is_empty() { "graphics card" } else { &p.card },
+                                    "{card} \u{b7} {:.0} GB \u{b7} {:.0} GB RAM \u{b7} {}",
                                     p.vram_mb as f64 / 1024.0,
                                     p.ram_mb as f64 / 1024.0,
                                     a.preset.name()
@@ -603,11 +943,11 @@ unsafe fn paint(dc: HDC, client: &RECT, a: &App) {
                         Some(Hit::Download),
                     ),
                     (
-                        "NVIDIA driver",
+                        "Driver",
                         match a.driver {
                             None => "Checking...".to_owned(),
-                            Some(Driver::Set) => "Shader heap setting set".to_owned(),
-                            Some(Driver::NeedsAdmin) => "Setting needed: click to set it (asks for administrator)".to_owned(),
+                            Some(Driver::Set) => "NVIDIA shader heap setting set".to_owned(),
+                            Some(Driver::NeedsAdmin) => "Setting needed: click to set it (administrator)".to_owned(),
                             Some(Driver::Failed) => "Setting not read: click to try as administrator".to_owned(),
                             Some(Driver::NotNvidia) => "Not an NVIDIA card: nothing to set".to_owned(),
                         },
@@ -615,63 +955,58 @@ unsafe fn paint(dc: HDC, client: &RECT, a: &App) {
                         Some(Hit::SetDriver),
                     ),
                 ];
-                fill(dc, [MARGIN - 12, STATUS_Y[0] - 10, right + 12, STATUS_Y[3] + 40], CARD, 14);
                 for (i, (label, value, colour, hit)) in rows.iter().enumerate() {
-                    let y = STATUS_Y[i];
+                    let r = g.rows[i];
                     let over = hit.is_some() && hover == *hit;
-                    text(dc, label, [MARGIN, y, VALUE_X - 10, y + 30], 13, 600, DIM, DT_LEFT);
+                    text(dc, label, [r[0], r[1], r[0] + 96, r[3]], 12, 700, DIM, DT_LEFT);
                     let format = if i == 0 { DT_LEFT | DT_PATH_ELLIPSIS } else { DT_LEFT | DT_END_ELLIPSIS };
-                    text(dc, value, [VALUE_X, y, right, y + 30], 14, if over { 700 } else { 400 }, if over { BLUE } else { *colour }, format);
+                    let colour = if over { BLUE } else { *colour };
+                    text(dc, value, [r[0] + 100, r[1], r[2], r[3]], 13, if over { 700 } else { 400 }, colour, format);
                 }
-                let (label, colour) = if a.running {
-                    ("RUNNING", GREEN_OFF)
-                } else if a.downloading.is_some() {
-                    ("DOWNLOADING...", GREEN_OFF)
-                } else {
-                    match a.game {
-                        GameState::Searching => ("SEARCHING...", GREEN_OFF),
-                        GameState::NotFound => ("GAME NOT FOUND", GREEN_OFF),
-                        GameState::Found => ("PLAY", if hover == Some(Hit::Play) { GREEN_HOT } else { GREEN }),
-                    }
-                };
-                fill(dc, PLAY_AT, colour, 18);
-                text(dc, label, PLAY_AT, 26, 800, if colour == GREEN_OFF { SOFT } else { INK }, DT_CENTER);
-                let note = if a.note.is_empty() {
-                    "The first starts translate the game's shaders while it loads: they are slower. Later starts reuse them."
-                } else {
-                    &a.note
-                };
-                text(dc, note, [MARGIN, 368, right, 392], 12, 400, SOFT, DT_CENTER | DT_END_ELLIPSIS);
                 let logs = if hover == Some(Hit::OpenLogs) { BLUE } else { DIM };
-                text(dc, "Open logs", LOGS_AT, 12, 600, logs, DT_RIGHT);
+                text(dc, "Open logs", g.logs, 12, 600, logs, DT_RIGHT);
             }
             View::Settings => {
-                text(dc, "Settings", [MARGIN, 20, 400, 56], 26, 800, WHITE, DT_LEFT);
-                button(SETTINGS_AT, "Back", Hit::Back);
-                for i in 0..ROWS {
-                    let y = ROW_Y0 + i as i32 * ROW_H;
+                let g = settings_page(pw, ph);
+                button(g.back, "Back", Hit::Back);
+                shade(dc, g.panel, BLACK, 190, 16);
+                let p = g.panel;
+                text(dc, "Settings", [p[0] + 28, p[1] + 14, p[2] - 28, p[1] + 58], 24, 800, WHITE, DT_LEFT);
+                let (v0, v1) = g.value;
+                for (i, &r) in g.rows.iter().enumerate() {
                     let (name, value, what) = row(a, i);
-                    let over = matches!(hover, Some(Hit::Row(r, _)) if r == i)
-                        || (i == 7 && hover == Some(Hit::EditBindings))
-                        || (i == 8 && hover == Some(Hit::PickGame));
+                    let over = matches!(hover, Some(Hit::Row(n, _)) if n == i)
+                        || (i == 8 && hover == Some(Hit::EditBindings))
+                        || (i == 9 && hover == Some(Hit::PickGame))
+                        || (i == 10 && matches!(hover, Some(Hit::Background | Hit::ClearBackground)));
                     if over {
-                        fill(dc, [MARGIN - 10, y, right + 10, y + ROW_H - 4], CARD, 10);
+                        shade(dc, [r[0] - 8, r[1], r[2] + 8, r[3]], WHITE, 22, 8);
                     }
-                    text(dc, name, [MARGIN, y, 230, y + ROW_H - 4], 14, 600, WHITE, DT_LEFT);
-                    text(dc, what, [230, y, VALUE_AT.0 - 8, y + ROW_H - 4], 11, 400, DIM, DT_LEFT | DT_END_ELLIPSIS);
-                    if i < 7 {
-                        text(dc, "<", [VALUE_AT.0, y, VALUE_AT.0 + 20, y + ROW_H - 4], 15, 700, BLUE, DT_LEFT);
-                        text(dc, ">", [VALUE_AT.1 - 20, y, VALUE_AT.1, y + ROW_H - 4], 15, 700, BLUE, DT_RIGHT);
-                        text(dc, &value, [VALUE_AT.0 + 20, y, VALUE_AT.1 - 20, y + ROW_H - 4], 14, 600, GREEN, DT_CENTER);
-                    } else {
-                        let format = if i == 8 { DT_RIGHT | DT_PATH_ELLIPSIS } else { DT_RIGHT };
-                        text(dc, &value, [VALUE_AT.0 - 120, y, VALUE_AT.1, y + ROW_H - 4], 13, 600, BLUE, format);
+                    text(dc, name, [r[0], r[1], r[0] + 210, r[3]], 14, 600, WHITE, DT_LEFT);
+                    text(dc, what, [r[0] + 214, r[1], v0 - 8, r[3]], 12, 400, DIM, DT_LEFT | DT_END_ELLIPSIS);
+                    match i {
+                        0..=7 => {
+                            text(dc, "<", [v0, r[1], v0 + 20, r[3]], 15, 700, BLUE, DT_LEFT);
+                            text(dc, ">", [v1 - 20, r[1], v1, r[3]], 15, 700, BLUE, DT_RIGHT);
+                            text(dc, &value, [v0 + 20, r[1], v1 - 20, r[3]], 14, 600, GREEN, DT_CENTER);
+                        }
+                        10 => {
+                            if a.background.is_some() {
+                                let colour = if hover == Some(Hit::ClearBackground) { WARN } else { DIM };
+                                text(dc, "Remove", [v0, r[1], (v0 + v1) / 2, r[3]], 13, 600, colour, DT_LEFT);
+                            }
+                            text(dc, &value, [(v0 + v1) / 2, r[1], v1, r[3]], 13, 600, BLUE, DT_RIGHT);
+                        }
+                        _ => {
+                            let format = if i == 9 { DT_RIGHT | DT_PATH_ELLIPSIS } else { DT_RIGHT };
+                            text(dc, &value, [v0 - 120, r[1], v1, r[3]], 13, 600, BLUE, format);
+                        }
                     }
                 }
                 text(
                     dc,
-                    "Saved at once. DLSS, FSR, frame generation and Reflex are in the game's own menu: F10.",
-                    [MARGIN, SIZE.1 - 50, right, SIZE.1 - 26],
+                    "Saved at once. The upscaler, its mode, Reflex and the rest of the game's graphics are in its own menu: F10.",
+                    [p[0] + 28, p[3] - 40, p[2] - 28, p[3] - 12],
                     12,
                     400,
                     SOFT,
@@ -705,13 +1040,14 @@ fn open(hwnd: HWND, what: &Path, with: Option<&str>) {
     };
 }
 
-/// Asks where the game is: Windows' open-file box, showing only its program. Its folder.
-fn pick_game(hwnd: HWND) -> Option<PathBuf> {
+/// Windows' open-file box with `filter` (pairs of a name and its patterns, each ended by a NUL)
+/// and `title`: the file chosen.
+fn pick_file(hwnd: HWND, filter: &str, title: &str) -> Option<PathBuf> {
     use windows_sys::Win32::UI::Controls::Dialogs::{
         GetOpenFileNameW, OFN_FILEMUSTEXIST, OFN_HIDEREADONLY, OFN_PATHMUSTEXIST, OPENFILENAMEW,
     };
-    let filter: Vec<u16> = format!("Game ({0})\0{0}\0\0", find::GAME_EXE).encode_utf16().collect();
-    let title = wide("Where is the game?");
+    let filter: Vec<u16> = format!("{filter}\0").encode_utf16().collect();
+    let title = wide(title);
     let mut file = [0u16; 1024];
     let mut ask = OPENFILENAMEW {
         lStructSize: size_of::<OPENFILENAMEW>() as u32,
@@ -729,8 +1065,36 @@ fn pick_game(hwnd: HWND) -> Option<PathBuf> {
         return None;
     }
     let len = file.iter().position(|&c| c == 0).unwrap_or(file.len());
-    let picked = PathBuf::from(String::from_utf16_lossy(&file[..len]));
+    Some(PathBuf::from(String::from_utf16_lossy(&file[..len])))
+}
+
+/// Asks where the game is, showing only its program. Its folder.
+fn pick_game(hwnd: HWND) -> Option<PathBuf> {
+    let picked = pick_file(hwnd, &format!("Game ({0})\0{0}\0", find::GAME_EXE), "Where is the game?")?;
     picked.parent().filter(|d| find::holds_game(d)).map(Path::to_path_buf)
+}
+
+/// Asks for a background picture.
+fn pick_background(hwnd: HWND) -> Option<PathBuf> {
+    let patterns: Vec<String> = picture::EXTENSIONS.iter().map(|e| format!("*.{e}")).collect();
+    pick_file(hwnd, &format!("Pictures\0{}\0", patterns.join(";")), "Choose a background picture")
+}
+
+/// Makes `chosen` the background (copied beside the app) and shows it, on a thread of its own.
+fn set_background(chosen: PathBuf) {
+    std::thread::spawn(move || {
+        let here = app(|a| a.layout.here.clone());
+        let done = picture::set(&here, &chosen).and_then(|copy| picture::load(&copy));
+        app(|a| match done {
+            Ok(p) => {
+                a.background = Some(std::sync::Arc::new(p));
+                a.background_number += 1;
+                a.note = "Background set.".to_owned();
+            }
+            Err(e) => a.note = e,
+        });
+        repaint();
+    });
 }
 
 /// The first start's questions: DLSS, Streamline and FSR, then NVIDIA's driver setting.
@@ -791,11 +1155,30 @@ fn click(hwnd: HWND, hit: Hit) {
                 });
             }
         }
+        Hit::Background => {
+            if let Some(chosen) = pick_background(hwnd) {
+                set_background(chosen);
+            }
+        }
+        Hit::ClearBackground => app(|a| {
+            picture::clear(&a.layout.here);
+            a.background = None;
+            a.background_number += 1;
+            a.note = "Background removed.".to_owned();
+        }),
         Hit::Row(i, back) => app(|a| {
             step(&mut a.options, i, back);
             a.save();
         }),
     }
+}
+
+/// The window's outer size for a client area of `client` at 96 dots an inch, in pixels.
+fn outer(client: (i32, i32)) -> (i32, i32) {
+    let mut r = RECT { left: 0, top: 0, right: scaled(client.0), bottom: scaled(client.1) };
+    // SAFETY: a plain computation on our rectangle.
+    unsafe { AdjustWindowRect(&mut r, WS_OVERLAPPEDWINDOW, 0) };
+    (r.right - r.left, r.bottom - r.top)
 }
 
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -809,21 +1192,49 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                 let dc = BeginPaint(hwnd, &mut ps);
                 let mut client: RECT = std::mem::zeroed();
                 GetClientRect(hwnd, &mut client);
+                let (w, h) = (client.right.max(1), client.bottom.max(1));
                 // Drawn off screen and copied over, so nothing flickers.
                 let mem = CreateCompatibleDC(dc);
-                let bitmap = CreateCompatibleBitmap(dc, client.right, client.bottom);
+                let bitmap = CreateCompatibleBitmap(dc, w, h);
                 let old = SelectObject(mem, bitmap);
                 {
                     let guard = APP.lock().unwrap_or_else(|e| e.into_inner());
                     if let Some(a) = guard.as_ref() {
-                        paint(mem, &client, a);
+                        paint(mem, w, h, a);
                     }
                 }
-                BitBlt(dc, 0, 0, client.right, client.bottom, mem, 0, 0, SRCCOPY);
+                BitBlt(dc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
                 SelectObject(mem, old);
                 DeleteObject(bitmap);
                 DeleteDC(mem);
                 EndPaint(hwnd, &ps);
+                return 0;
+            }
+            WM_SIZE => {
+                let (w, h) = point();
+                if w > 0 && h > 0 {
+                    app(|a| a.size = (unscaled(w), unscaled(h)));
+                    InvalidateRect(hwnd, std::ptr::null(), 0);
+                }
+                return 0;
+            }
+            WM_GETMINMAXINFO => {
+                let info = lparam as *mut MINMAXINFO;
+                if !info.is_null() {
+                    let (w, h) = outer(LEAST_SIZE);
+                    (*info).ptMinTrackSize.x = w;
+                    (*info).ptMinTrackSize.y = h;
+                }
+                return 0;
+            }
+            WM_DROPFILES => {
+                let drop = wparam as HDROP;
+                let mut name = [0u16; 1024];
+                let len = DragQueryFileW(drop, 0, name.as_mut_ptr(), name.len() as u32) as usize;
+                DragFinish(drop);
+                if len > 0 {
+                    set_background(PathBuf::from(String::from_utf16_lossy(&name[..len.min(name.len())])));
+                }
                 return 0;
             }
             REPAINT => {
@@ -892,7 +1303,9 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
     }
 }
 
-/// Shows the window and runs its messages until it is closed.
+/// Shows the window and runs its messages until it is closed: resizable and maximizable, first
+/// at [`FIRST_SIZE`] (or most of a smaller screen), and a picture dropped on it becomes the
+/// background.
 fn window() {
     // SAFETY: a window of our own class on this thread, with its message loop.
     unsafe {
@@ -908,17 +1321,20 @@ fn window() {
             ..std::mem::zeroed()
         };
         RegisterClassExW(&wc);
-        let style = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-        let mut r = RECT { left: 0, top: 0, right: scaled(SIZE.0), bottom: scaled(SIZE.1) };
-        AdjustWindowRect(&mut r, style, 0);
-        let (w, h) = (r.right - r.left, r.bottom - r.top);
-        let (x, y) = ((GetSystemMetrics(SM_CXSCREEN) - w) / 2, (GetSystemMetrics(SM_CYSCREEN) - h) / 2);
+        let (screen_w, screen_h) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+        let first = (
+            FIRST_SIZE.0.min(unscaled(screen_w) * 9 / 10).max(LEAST_SIZE.0),
+            FIRST_SIZE.1.min(unscaled(screen_h) * 85 / 100).max(LEAST_SIZE.1),
+        );
+        app(|a| a.size = first);
+        let (w, h) = outer(first);
+        let (x, y) = ((screen_w - w) / 2, (screen_h - h) / 2);
         let title = wide(TITLE);
         let hwnd = CreateWindowExW(
-            0,
+            WS_EX_ACCEPTFILES,
             class.as_ptr(),
             title.as_ptr(),
-            style,
+            WS_OVERLAPPEDWINDOW,
             x.max(0),
             y.max(0),
             w,
@@ -933,6 +1349,9 @@ fn window() {
             return;
         }
         WINDOW.store(hwnd as usize, Ordering::Relaxed);
+        // A dark title bar, as the page is (Windows 10 20H1 and later; older ones keep theirs).
+        let dark: i32 = 1;
+        DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE as u32, std::ptr::from_ref(&dark).cast(), size_of::<i32>() as u32);
         ShowWindow(hwnd, SW_SHOW);
         SetForegroundWindow(hwnd);
         let mut msg: MSG = std::mem::zeroed();
@@ -951,7 +1370,16 @@ mod tests {
     /// `options.ini` takes.
     #[test]
     fn every_row_cycles_through_its_values() {
-        for (i, count) in [(0, 2), (1, 1 + RESOLUTIONS.len()), (2, FRAME_RATES.len()), (3, 1 + STREAM_BUDGETS.len()), (4, 2), (5, 2), (6, 2 + ADDONS.len())] {
+        for (i, count) in [
+            (0, 2),
+            (1, 1 + RESOLUTIONS.len()),
+            (2, FRAME_RATES.len()),
+            (3, 1 + STREAM_BUDGETS.len()),
+            (4, 2),
+            (5, 2),
+            (6, 2),
+            (7, 2 + ADDONS.len()),
+        ] {
             let start = Options::default();
             let mut o = start.clone();
             let mut seen = Vec::new();
@@ -969,6 +1397,27 @@ mod tests {
             for v in &seen {
                 assert_eq!(Options::parse(&v.write_into("")).as_ref(), Ok(v));
             }
+        }
+    }
+
+    /// From the least size to a 4K screen's, everything of a page is in the window, and nothing
+    /// of the home page's left side runs into its card.
+    #[test]
+    fn the_pages_fit_from_the_least_size_up() {
+        let inside = |r: [i32; 4], w: i32, h: i32| r[0] >= 0 && r[1] >= 0 && r[2] <= w && r[3] <= h && r[0] < r[2] && r[1] < r[3];
+        let apart = |a: [i32; 4], b: [i32; 4]| a[2] <= b[0] || b[2] <= a[0] || a[3] <= b[1] || b[3] <= a[1];
+        for (w, h) in [LEAST_SIZE, FIRST_SIZE, (3840, 2160)] {
+            let g = home(w, h);
+            for r in [g.background, g.settings, g.title, g.subtitle, g.play, g.note, g.card, g.logs] {
+                assert!(inside(r, w, h), "{r:?} in {w}x{h}");
+            }
+            for r in [g.title, g.subtitle, g.play, g.note] {
+                assert!(apart(r, g.card), "{r:?} clear of the card at {w}x{h}");
+            }
+            assert!(apart(g.background, g.settings));
+            let s = settings_page(w, h);
+            assert!(inside(s.panel, w, h), "the settings panel in {w}x{h}");
+            assert!(s.rows.iter().all(|r| r[3] <= s.panel[3] - 40), "the rows above the panel's note at {w}x{h}");
         }
     }
 }
