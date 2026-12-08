@@ -660,14 +660,10 @@ pub fn on_output(f: impl Fn(u32, u32) + Send + Sync + 'static) {
 }
 
 /// The UI plane of a run whose output is `output`, where it is not 4K: the
-/// size the display is reported at (`yotikz_gpu::dxgi::display_size`: the
-/// screen's, with the output asked by the environment), no smaller than the
-/// output. `None` for a 4K output, which has none (`ui_layout`).
-///
-/// It was 4K whatever the screen: on a 2560x1440 screen (RTX 4060) the
-/// title drew its interface at 4K, the window's back buffer was 4K, and the
-/// system shrank each present to the screen; and the 1920x1080 picture was
-/// stretched to 4K and shrunk again.
+/// size the display is reported at (`yotikz_gpu::dxgi::display_size`, 4K),
+/// the size the title lays its interface out for, no smaller than the
+/// output. `None` for a 4K output, which has none (`ui_layout`). The window
+/// shows the planes at the screen's size (`yotikz_gpu` host's present).
 pub fn ui_plane_size(output: (u32, u32)) -> Option<(u32, u32)> {
     if output == (3840, 2160) || output.0 == 0 || output.1 == 0 {
         return None;

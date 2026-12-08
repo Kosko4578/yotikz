@@ -219,41 +219,34 @@ struct Mode {
 }
 const _: () = assert!(size_of::<Mode>() == 32);
 
-/// The title's display sizes, smallest first.
-const DISPLAY_SIZES: [(u32, u32); 3] = [(1920, 1080), (2560, 1440), (3840, 2160)];
-
-/// The size of the display the console reports, as a console reports the
-/// television it is plugged into (a Series X on a 1080p set lists a 1080p
-/// mode): with the run's output size given (`YOTIKZ_RESOLUTION`), the
-/// smallest of [`DISPLAY_SIZES`] that covers the screen (the primary
-/// display's mode; `YOTIKZ_UI_SIZE` in its place), no smaller than the
-/// output; else, and where the screen is not known, 3840x2160. The title's
-/// UI plane is made at this size (`yotikz_hle` settings `ui_plane_size`).
-///
-/// The title lays its interface out by the display's size: with the UI
-/// plane at 2560x1440 and the display reported at 4K (one run, on a 1440p
-/// screen) its interface came out half as large again as the screen.
+/// The size of the display the console reports: 3840x2160 (a console
+/// reports the television it is plugged into: a Series X on a 1080p set
+/// lists a 1080p mode). The title lays its interface out for it, in its UI
+/// plane (`yotikz_hle` settings `ui_plane_size`): with the display and the
+/// plane at 2560x1440 (one run, on a 1440p screen) its interface came out
+/// half as large again as the screen, its elements sized for 4K.
 pub fn display_size() -> (u32, u32) {
     static SIZE: std::sync::OnceLock<(u32, u32)> = std::sync::OnceLock::new();
     *SIZE.get_or_init(|| {
-        let size = size_by(std::env::var("YOTIKZ_RESOLUTION").ok().as_deref(), std::env::var("YOTIKZ_UI_SIZE").ok().as_deref(), screen_size());
+        let size = (3840, 2160);
         tracing::info!(width = size.0, height = size.1, "display: the mode reported to the title");
         size
     })
 }
 
-/// [`display_size`] for the output asked (`output`, as `1920x1080`), the
-/// size asked in place of the screen's (`asked`) and the screen's.
-fn size_by(output: Option<&str>, asked: Option<&str>, screen: Option<(u32, u32)>) -> (u32, u32) {
-    const FOUR_K: (u32, u32) = (3840, 2160);
-    let read = |text: &str| -> Option<(u32, u32)> {
-        let (w, h) = text.trim().to_ascii_lowercase().split_once('x').map(|(w, h)| (w.parse().ok(), h.parse().ok()))?;
-        Some((w?, h?))
-    };
-    let Some(output) = output.and_then(read) else { return FOUR_K };
-    let screen = asked.and_then(read).filter(|s| DISPLAY_SIZES.contains(s)).or(screen);
-    let fit = screen.map_or(FOUR_K, |(w, h)| DISPLAY_SIZES.iter().copied().find(|&(dw, dh)| dw >= w && dh >= h).unwrap_or(FOUR_K));
-    if u64::from(fit.0) * u64::from(fit.1) < u64::from(output.0) * u64::from(output.1) { output } else { fit }
+/// The size of the window's back buffer for a picture of `picture`: the
+/// screen's (the primary display's mode) where the screen is smaller, the
+/// picture's planes drawn stretched into it; else the picture's. A 4K
+/// picture on a 2560x1440 screen was a 4K back buffer the system shrank at
+/// each present, and the 1920x1080 picture under the interface was
+/// stretched to 4K and shrunk again.
+pub(crate) fn shown_size(picture: (u32, u32)) -> (u32, u32) {
+    static SCREEN: std::sync::OnceLock<Option<(u32, u32)>> = std::sync::OnceLock::new();
+    let screen = *SCREEN.get_or_init(screen_size);
+    match screen {
+        Some((w, h)) if u64::from(w) * u64::from(h) < u64::from(picture.0) * u64::from(picture.1) => (w, h),
+        _ => picture,
+    }
 }
 
 /// The primary display's mode now, in pixels.
@@ -263,22 +256,6 @@ fn screen_size() -> Option<(u32, u32)> {
     // SAFETY: the primary display (no name), and a sized structure the call fills.
     let read = unsafe { EnumDisplaySettingsW(windows::core::PCWSTR::null(), ENUM_CURRENT_SETTINGS, &mut mode) }.as_bool();
     (read && mode.dmPelsWidth > 0 && mode.dmPelsHeight > 0).then_some((mode.dmPelsWidth, mode.dmPelsHeight))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::size_by;
-
-    #[test]
-    fn the_display_is_the_screens_size_with_an_output_asked() {
-        assert_eq!(size_by(Some("1920x1080"), None, Some((2560, 1440))), (2560, 1440));
-        assert_eq!(size_by(Some("1920x1080"), None, Some((1920, 1080))), (1920, 1080));
-        assert_eq!(size_by(Some("1920x1080"), None, Some((3440, 1440))), (3840, 2160), "an ultrawide screen: 4K covers it");
-        assert_eq!(size_by(Some("2560x1440"), None, Some((1920, 1080))), (2560, 1440), "never under the output");
-        assert_eq!(size_by(Some("1920x1080"), Some("3840x2160"), Some((2560, 1440))), (3840, 2160), "the size asked");
-        assert_eq!(size_by(None, None, Some((2560, 1440))), (3840, 2160), "the title's own output: as before");
-        assert_eq!(size_by(Some("1920x1080"), None, None), (3840, 2160), "the screen not known");
-    }
 }
 
 /// The console's mode list: one 4K mode at 60 Hz (the title looks

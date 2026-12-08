@@ -12233,10 +12233,21 @@ impl Meter {
             });
             // The process's private memory in the PC's, and what the PC has free: the title's
             // stalls when Windows takes pages back from it.
+            // And of the RAM, the layer's objects in the PC's memory by pool (the rest is the
+            // title's own memory, the shaders' and pipelines' tables, and the driver's).
+            let account = crate::hostmem::now();
+            let pools: Vec<String> = account
+                .largest(crate::hostmem::Place::Pc)
+                .iter()
+                .take(4)
+                .map(|&(pool, bytes)| format!("{} {:.2}", pool.name(), bytes as f64 / 1e9))
+                .collect();
             let memory = format!(
-                "{memory}; RAM {:.2} GB, the PC's free {:.2} GB",
+                "{memory}; RAM {:.2} GB, the PC's free {:.2} GB; the layer's objects in the PC's memory {:.2} GB ({})",
                 private_resident() as f64 / 1e9,
-                pc_free_memory() as f64 / 1e9
+                pc_free_memory() as f64 / 1e9,
+                account.total(crate::hostmem::Place::Pc) as f64 / 1e9,
+                pools.join(", ")
             );
             tracing::info!(
                 "{fps:.1} fps, {ms:.1} ms/frame ({cpu:.1} ms preparing: copies {copy_ms:.1} ms {copy_mb:.1} MB; {gpu:.1} ms \
@@ -12344,8 +12355,12 @@ impl Host {
             })
             .collect();
         let own = (desc.Width as u32, desc.Height);
-        let (width, height) = over.iter().fold(own, |(w, h), plane| (w.max(plane.2), h.max(plane.3)));
-        // The first plane is copied where it has the picture's size, and
+        let picture = over.iter().fold(own, |(w, h), plane| (w.max(plane.2), h.max(plane.3)));
+        // The window's back buffer at the screen's size where it is smaller
+        // than the picture (`crate::dxgi::shown_size`): the system shows it
+        // as it is.
+        let (width, height) = crate::dxgi::shown_size(picture);
+        // The first plane is copied where it has the back buffer's size, and
         // drawn stretched where it has not.
         let whole = own == (width, height);
         if !over.is_empty() {

@@ -225,7 +225,7 @@ pub fn capacities(blake3_hex: &str, base: usize) {
 ///
 /// The use here: two back buffers of the output's size and two of the UI
 /// plane's, which `yotikz_hle::settings` `ui_layout` turns on for every
-/// output but 4K, at `ui_plane_size` (the screen's); each is this layer's
+/// output but 4K, at `ui_plane_size` (the display's, 4K); each is this layer's
 /// own footprint of an RGBA8 target (`yotikz_gpu` `resource.rs`
 /// `footprint`: 64 KiB tiles of 128x128). With the plane at 4K: 1920x1080
 /// 0x5200000, 2560x1440 0x5E00000, 1664x936 0x4E00000, 1280x720 0x4800000.

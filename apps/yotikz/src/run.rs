@@ -20,6 +20,8 @@ pub fn run(
 
     // A title that relaunched itself: the old process must be gone first.
     yotikz_hle::modules::lifecycle::wait_for_previous();
+    // The run's pages kept before other processes' when the PC's memory runs short.
+    yotikz_hle::working_set::keep();
     let cfg = yotikz_core::Config::load()?;
     let original = std::fs::read(exe).with_context(|| format!("reading {}", exe.display()))?;
     let prepared = yotikz_loader::prepare(&original)?;
