@@ -649,15 +649,59 @@ pub fn on_output(f: impl Fn(u32, u32) + Send + Sync + 'static) {
     let _ = ON_OUTPUT.set(Box::new(f));
 }
 
+/// The title's sizes a UI plane is made at, smallest first.
+const UI_SIZES: [(u32, u32); 3] = [(1920, 1080), (2560, 1440), (3840, 2160)];
+
+/// The UI plane of a run whose output is `output`, where it is not 4K: the
+/// smallest of [`UI_SIZES`] that covers the screen (the primary display's
+/// mode, as a console makes it the television's), no smaller than the
+/// output; `YOTIKZ_UI_SIZE` (one of those sizes, as `3840x2160`) in its
+/// place; 4K where the screen is not known. `None` for a 4K output, which
+/// has none (`ui_layout`). The same for the whole run.
+///
+/// It was 4K whatever the screen: on a 2560x1440 screen (RTX 4060) the
+/// title drew its interface at 4K, the window's back buffer was 4K, and the
+/// system shrank each present to the screen; and the 1920x1080 picture was
+/// stretched to 4K and shrunk again.
+pub fn ui_plane_size(output: (u32, u32)) -> Option<(u32, u32)> {
+    if output == (3840, 2160) || output.0 == 0 || output.1 == 0 {
+        return None;
+    }
+    static SCREEN: std::sync::OnceLock<Option<(u32, u32)>> = std::sync::OnceLock::new();
+    let screen = *SCREEN.get_or_init(|| {
+        let asked = std::env::var("YOTIKZ_UI_SIZE").ok().and_then(|v| {
+            let (w, h) = v.trim().to_ascii_lowercase().split_once('x').map(|(w, h)| (w.parse().ok(), h.parse().ok()))?;
+            UI_SIZES.iter().copied().find(|&s| Some(s.0) == w && Some(s.1) == h)
+        });
+        asked.or_else(screen_size)
+    });
+    let fit = screen.map_or((3840, 2160), |(w, h)| {
+        UI_SIZES.iter().copied().find(|&(uw, uh)| uw >= w && uh >= h).unwrap_or((3840, 2160))
+    });
+    Some(if u64::from(fit.0) * u64::from(fit.1) < u64::from(output.0) * u64::from(output.1) { output } else { fit })
+}
+
+/// The primary display's mode now, in pixels.
+fn screen_size() -> Option<(u32, u32)> {
+    use windows_sys::Win32::Graphics::Gdi::{DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW};
+    // SAFETY: a plain C structure, its size said; the call fills it.
+    let mut mode: DEVMODEW = unsafe { std::mem::zeroed() };
+    mode.dmSize = std::mem::size_of::<DEVMODEW>() as u16;
+    // SAFETY: the primary display (no name), and the structure above.
+    let read = unsafe { EnumDisplaySettingsW(std::ptr::null(), ENUM_CURRENT_SETTINGS, &mut mode) } != 0;
+    (read && mode.dmPelsWidth > 0 && mode.dmPelsHeight > 0).then_some((mode.dmPelsWidth, mode.dmPelsHeight))
+}
+
 /// Retail b99f876b: the UI plane (the video settings' `uiOverlay` +0x638 and
 /// `uiResolution` +0x63C, +0x640). With it on, the title makes a second set
 /// of back buffers at that size, draws its interface into it and hands both
 /// planes over (`yotikz_gpu` planes stretches each over the window). With an
-/// output other than 4K it is on at 4K, as the back-buffer budget sized for
-/// that output expects (`apps/yotikz` hooks' `backbuffer_budget`); at 4K it is
-/// off, as the stock budget expects (a flag the title saved from a run at
-/// another size would otherwise stay on). The size is the run's, from its
-/// first apply: the title makes its back buffers once.
+/// output other than 4K it is on, at [`ui_plane_size`], as the back-buffer
+/// budget sized for that output expects (`apps/yotikz` hooks'
+/// `backbuffer_budget`); at 4K it is off, as the stock budget expects (a
+/// flag the title saved from a run at another size would otherwise stay on).
+/// The size is the run's, from its first apply: the title makes its back
+/// buffers once.
 ///
 /// # Safety
 /// `block` must be the title's settings block, writable.
@@ -684,14 +728,17 @@ unsafe fn ui_layout(block: *mut u8, first: bool) {
             if let Some(f) = ON_OUTPUT.get() {
                 f(run.0, run.1);
             }
+            if let Some((w, h)) = ui_plane_size(*run) {
+                println!("ui layout      the UI plane this run: {w}x{h} (the screen's, or YOTIKZ_UI_SIZE)");
+            }
         }
-        match *run {
-            (0, _) | (_, 0) => {}
-            (3840, 2160) => write(block, 0x638, Kind::Bool, 0.0),
-            _ => {
+        match (*run, ui_plane_size(*run)) {
+            ((0, _) | (_, 0), _) => {}
+            (_, None) => write(block, 0x638, Kind::Bool, 0.0),
+            (_, Some((w, h))) => {
                 write(block, 0x638, Kind::Bool, 1.0);
-                write(block, 0x63C, Kind::U32, 3840.0);
-                write(block, 0x640, Kind::U32, 2160.0);
+                write(block, 0x63C, Kind::U32, f64::from(w));
+                write(block, 0x640, Kind::U32, f64::from(h));
             }
         }
     }

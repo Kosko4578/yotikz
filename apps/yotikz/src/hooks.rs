@@ -224,13 +224,14 @@ pub fn capacities(blake3_hex: &str, base: usize) {
 /// buffers) starts at no other output.
 ///
 /// The use here: two back buffers of the output's size and two of the UI
-/// plane's, which `yotikz_hle::settings` `ui_layout` turns on at 4K for every
-/// other output; each is this layer's own footprint of an RGBA8 target
-/// (`yotikz_gpu` `resource.rs` `footprint`: 64 KiB tiles of 128x128).
-/// 1920x1080 0x5200000, 2560x1440 0x5E00000, 1664x936 0x4E00000, 1280x720
-/// 0x4800000. Patched now where the run's size is known (the environment),
-/// else at the title's first settings apply, which names it and comes
-/// before the device is made.
+/// plane's, which `yotikz_hle::settings` `ui_layout` turns on for every
+/// output but 4K, at `ui_plane_size` (the screen's); each is this layer's
+/// own footprint of an RGBA8 target (`yotikz_gpu` `resource.rs`
+/// `footprint`: 64 KiB tiles of 128x128). With the plane at 4K: 1920x1080
+/// 0x5200000, 2560x1440 0x5E00000, 1664x936 0x4E00000, 1280x720 0x4800000.
+/// Patched now where the run's size is known (the environment), else at
+/// the title's first settings apply, which names it and comes before the
+/// device is made.
 // shortcut: two buffers a set (the title makes three with triple buffering
 // on) of four bytes a pixel, at the size asked for (the title takes the
 // nearest of its listed modes).
@@ -244,11 +245,9 @@ fn backbuffer_budget(c: &yotikz_game::hooks::Capacities, base: usize) {
 
 /// The budget for a `w` x `h` output, or `None` at 4K (the stock).
 fn backbuffer_budget_for(w: u32, h: u32) -> Option<u32> {
-    if (w, h) == (3840, 2160) || w == 0 || h == 0 {
-        return None;
-    }
+    let (uw, uh) = yotikz_hle::settings::ui_plane_size((w, h))?;
     let surface = |w: u32, h: u32| u64::from(w.div_ceil(128)) * u64::from(h.div_ceil(128)) * 0x10000;
-    u32::try_from((2 * surface(3840, 2160) + 2 * surface(w, h)).next_multiple_of(0x20_0000)).ok()
+    u32::try_from((2 * surface(uw, uh) + 2 * surface(w, h)).next_multiple_of(0x20_0000)).ok()
 }
 
 /// The back-buffer block's budget patched for a `w` x `h` output, once a run.
@@ -273,7 +272,8 @@ fn patch_backbuffer_budget(sites: &[(usize, u8, u32); 2], base: usize, w: u32, h
             Err(e) => tracing::warn!("hook: back-buffer budget at title+{rva:#x} not patched: {e}"),
         }
     }
-    tracing::info!("hook: back-buffer block of {size:#x} bytes for a {w}x{h} output (the UI plane at 4K), {patched} of 2 budgets patched");
+    let (uw, uh) = yotikz_hle::settings::ui_plane_size((w, h)).unwrap_or((0, 0));
+    tracing::info!("hook: back-buffer block of {size:#x} bytes for a {w}x{h} output (the UI plane at {uw}x{uh}), {patched} of 2 budgets patched");
 }
 
 /// The title's functions as they were, for the detours below, and where

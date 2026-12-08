@@ -590,17 +590,20 @@ pub(crate) fn take_name() -> Option<u128> {
     LAST_NAME.take()
 }
 
-/// What builds the entries' names: this program's bytes and the
-/// translator's ([`crate::shader_cache::build`], with the switches a
-/// translation reads). A rebuilt layer starts the names afresh.
+/// What builds the entries' names: the translator ([`crate::shader_cache::build`],
+/// with the switches a translation reads), and the sources that make a host
+/// pipeline's description from the translations and the title's state and
+/// name it ([`name`]). A name another change of the layer makes different is
+/// only looked for in vain: its pipeline is made at its first draw.
 fn build() -> &'static str {
     static BUILD: OnceLock<String> = OnceLock::new();
     BUILD.get_or_init(|| {
         let mut hash = blake3::Hasher::new();
-        if let Some(bytes) = std::env::current_exe().ok().and_then(|exe| std::fs::read(exe).ok()) {
-            hash.update(&bytes);
-        }
         hash.update(crate::shader_cache::build());
+        for source in [include_str!("host.rs"), include_str!("blobs.rs"), include_str!("../root.rs"), include_str!("../signature.rs")] {
+            hash.update(&(source.len() as u64).to_le_bytes());
+            hash.update(source.as_bytes());
+        }
         hash.finalize().to_hex()[..32].to_owned()
     })
 }
