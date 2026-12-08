@@ -753,7 +753,12 @@ static GIVEN: AtomicU32 = AtomicU32::new(0);
 
 /// DLSS-G on (`count` frames generated to each of the title's) or off,
 /// for the presents after this; given only where it changes. Its resources
-/// are kept while it is off, so it comes back without a stall.
+/// are kept while it is off, so it comes back without a stall, on a card
+/// with room for them ([`ROOMY`]); on a smaller one they are let go: on an
+/// 8 GB card (RTX 4060, a budget of 7.2 GB) turned on and off from the
+/// menu, they held the card at 7.6 GB for the rest of the run, past its
+/// budget, which Windows meets by moving memory to the PC's (the frames
+/// went from 30-33 to 23-27 a second in the same streets).
 pub(crate) fn dlssg(on: bool, count: u32) -> bool {
     let Some(api) = api() else { return false };
     let key = 1 + u32::from(on) * 8 + count;
@@ -764,7 +769,7 @@ pub(crate) fn dlssg(on: bool, count: u32) -> bool {
         base: Base::new(Guid(0xfac5f1cb, 0x2dfd, 0x4f36, [0xa1, 0xe6, 0x3a, 0x9e, 0x86, 0x52, 0x56, 0xc5]), 5),
         mode: u32::from(on),
         num_frames_to_generate: count.max(1),
-        flags: RETAIN_RESOURCES_WHEN_OFF,
+        flags: if roomy() { RETAIN_RESOURCES_WHEN_OFF } else { 0 },
         dynamic_res_width: 0,
         dynamic_res_height: 0,
         num_back_buffers: 0,
@@ -792,6 +797,15 @@ pub(crate) fn dlssg(on: bool, count: u32) -> bool {
         tracing::debug!(on, count, "Streamline: DLSS-G options given");
     }
     result == 0
+}
+
+/// The budget of the card's own memory from which DLSS-G keeps its
+/// resources while off ([`dlssg`]).
+const ROOMY: u64 = 10 << 30;
+
+/// Whether the card's budget is [`ROOMY`] or more; not when it is not known.
+fn roomy() -> bool {
+    crate::host::host().and_then(|h| h.video_memory_groups()).is_some_and(|g| g[0][0] >= ROOMY)
 }
 
 /// DLSS-G's state: its status bits (`DLSSGStatus`, 0 fine), the frames it

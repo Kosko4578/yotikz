@@ -1108,7 +1108,18 @@ fn progress() {
                 let since = *empty_since.get_or_insert_with(Instant::now);
                 if hold && LISTED_QUEUED.load(Ordering::Relaxed) && since.elapsed() >= HOLD_EMPTY {
                     HOLD.store(false, Ordering::Relaxed);
-                    tracing::info!(made, "pipelines: every queued one is made, the title gets its input");
+                    let [containers, container_bytes, translations, code_bytes] = super::kept();
+                    tracing::info!(
+                        made,
+                        kept_for_draws = KEPT_FOR_DRAWS.load(Ordering::Relaxed),
+                        kept_compute = KEPT_COMPUTE.load(Ordering::Relaxed),
+                        shader_containers = containers,
+                        containers_mb = container_bytes >> 20,
+                        translations,
+                        translations_mb = code_bytes >> 20,
+                        ram_gb = format_args!("{:.2}", crate::host::private_resident() as f64 / 1e9),
+                        "pipelines: every queued one is made, the title gets its input"
+                    );
                 }
                 if !HOLD.load(Ordering::Relaxed) {
                     batch_from = FINISHED.load(Ordering::Relaxed);

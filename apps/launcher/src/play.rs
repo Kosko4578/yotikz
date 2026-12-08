@@ -118,6 +118,11 @@ pub fn env(l: &Layout, o: &Options) -> Vec<(&'static str, OsString)> {
     env
 }
 
+/// The layer's switches that only measure, taken over from the launcher's own environment: where
+/// the card's time goes (`YOTIKZ_CARD_TIMES`), the log's filter, and the performance panel from
+/// the start.
+const MEASURES: [&str; 3] = ["YOTIKZ_CARD_TIMES", "YOTIKZ_LOG", "YOTIKZ_PERF_OVERLAY"];
+
 /// Starts the game, its output in `logs\play.log` (written anew each start, after a heading that
 /// says what it was started with).
 pub fn start(l: &Layout, o: &Options, vram_mb: Option<u64>) -> Result<Child, String> {
@@ -162,9 +167,11 @@ pub fn start(l: &Layout, o: &Options, vram_mb: Option<u64>) -> Result<Child, Str
     }
     let err = log.try_clone().map_err(|e| format!("{} could not be opened: {e}", l.log().display()))?;
     let mut play = Command::new(&l.layer);
-    // Only the switches set here: none taken over from where the launcher was started.
+    // Only the switches set here, and the layer's measurements ([`MEASURES`]): none else taken over
+    // from where the launcher was started.
     for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().to_ascii_uppercase().starts_with("YOTIKZ_") {
+        let upper = name.to_string_lossy().to_ascii_uppercase();
+        if upper.starts_with("YOTIKZ_") && !MEASURES.contains(&upper.as_str()) {
             play.env_remove(name);
         }
     }

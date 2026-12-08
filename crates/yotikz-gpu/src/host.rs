@@ -1282,6 +1282,17 @@ pub(crate) fn private_resident() -> u64 {
     c.pagefile as u64
 }
 
+/// The PC's physical memory free now, in bytes (0 when not known).
+fn pc_free_memory() -> u64 {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut status = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+    // SAFETY: a sized structure the call fills.
+    if unsafe { GlobalMemoryStatusEx(&mut status) } == 0 {
+        return 0;
+    }
+    status.ullAvailPhys
+}
+
 /// What the runtime does when the host GPU fails for good: report it like a
 /// crash and end the run. The console has no such state, and carrying on
 /// draws nothing at seconds per frame.
@@ -12220,6 +12231,13 @@ impl Meter {
             let memory = host().and_then(|h| h.video_memory_groups()).map_or_else(String::new, |g| {
                 format!("; video memory {:.2} of {:.2} GB", g[0][1] as f64 / 1e9, g[0][0] as f64 / 1e9)
             });
+            // The process's private memory in the PC's, and what the PC has free: the title's
+            // stalls when Windows takes pages back from it.
+            let memory = format!(
+                "{memory}; RAM {:.2} GB, the PC's free {:.2} GB",
+                private_resident() as f64 / 1e9,
+                pc_free_memory() as f64 / 1e9
+            );
             tracing::info!(
                 "{fps:.1} fps, {ms:.1} ms/frame ({cpu:.1} ms preparing: copies {copy_ms:.1} ms {copy_mb:.1} MB; {gpu:.1} ms \
                  on the GPU; {back_ms:.1} ms copying back {back_mb:.1} MB), {draws:.0} draws/frame; dropped per frame: \
