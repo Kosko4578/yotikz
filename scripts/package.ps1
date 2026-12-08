@@ -7,7 +7,7 @@
 #   bin\D3D12\                Microsoft's Agility SDK runtime, which the layer's device needs
 #   bin\SDL3.dll              SDL, for pads
 #   bin\msvcp140.dll ...      Microsoft's Visual C++ runtime
-#   LICENSE, README.md, CREDITS.md
+#   LICENSE, README.md, CREDITS.md, THIRD-PARTY-NOTICES.md (the redistributables' terms)
 #
 # DLSS, Streamline and FSR are not in it: the app downloads them from NVIDIA's and AMD's own
 # repositories when the user agrees. What runs write (cache\, data\, logs\, options.ini,
@@ -41,6 +41,7 @@ $needed = @(
     @{ from = Join-Path $root 'LICENSE'; to = Join-Path $Out 'LICENSE' }
     @{ from = Join-Path $root 'README.md'; to = Join-Path $Out 'README.md' }
     @{ from = Join-Path $root 'CREDITS.md'; to = Join-Path $Out 'CREDITS.md' }
+    @{ from = Join-Path $root 'THIRD-PARTY-NOTICES.md'; to = Join-Path $Out 'THIRD-PARTY-NOTICES.md' }
 )
 $absent = @($needed | Where-Object { -not (Test-Path -LiteralPath $_.from) } | ForEach-Object { $_.from })
 $shaders = Join-Path $root 'target\shader-replace'
