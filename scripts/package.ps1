@@ -3,6 +3,7 @@
 #   Yotikz.exe                the app (apps\launcher): finds the game, sets the PC up, PLAY
 #   bin\yotikz.exe            the layer
 #   bin\shader-replace\       the replacement shaders, compiled by the layer's build
+#   bin\pipeline-lists\       what the runs it was made from drew with (pipeline-lists\README.md)
 #   bin\D3D12\                Microsoft's Agility SDK runtime, which the layer's device needs
 #   bin\SDL3.dll              SDL, for pads
 #   bin\msvcp140.dll ...      Microsoft's Visual C++ runtime
@@ -52,4 +53,7 @@ $replace = Join-Path $bin 'shader-replace'
 if (Test-Path -LiteralPath $replace) { Remove-Item -LiteralPath $replace -Recurse -Force }
 Copy-Item -LiteralPath $shaders -Destination $replace -Recurse
 $count = @(Get-ChildItem -LiteralPath $replace -Filter '*.dxil').Count
-Write-Host "package in ${Out}: Yotikz.exe, bin\yotikz.exe, $count replacement shaders"
+$lists = Join-Path $bin 'pipeline-lists'
+New-Item -ItemType Directory -Force $lists | Out-Null
+Copy-Item -Path (Join-Path $root 'pipeline-lists\*.txt') -Destination $lists -Force
+Write-Host "package in ${Out}: Yotikz.exe, bin\yotikz.exe, $count replacement shaders, the pipeline lists"

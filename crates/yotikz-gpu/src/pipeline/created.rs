@@ -43,8 +43,8 @@
 use std::collections::{HashMap, HashSet};
 use std::ffi::{CStr, CString};
 use std::io::{Seek, SeekFrom, Write};
-use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT;
@@ -71,6 +71,8 @@ const DRAWN_FILE: &str = "drawn-pipelines.txt";
 const DRAWN_MOST: usize = 20_000;
 /// Lines past which [`drawn`] folds the file into one line a key.
 const DRAWN_FOLD_PAST: usize = 200_000;
+/// The folder of the lists the package carries ([`carried`]).
+const CARRIED_DIR: &str = "pipeline-lists";
 
 /// The stages a record names, by their number in it.
 const STAGES: [&str; 8] = ["vertex", "pixel", "domain", "hull", "geometry", "compute", "amplification", "mesh"];
@@ -300,7 +302,7 @@ pub(crate) fn save() -> Option<std::io::Result<(usize, usize)>> {
             whole,
             shaders: stored.into_keys().collect(),
             shaders_whole,
-            quads: quads(),
+            quads: quads_on_disk(),
         }
     });
     let new_shaders: Vec<_> = fresh_shaders.into_iter().filter(|(hash, _)| !disk.shaders.contains(hash)).collect();
@@ -375,34 +377,75 @@ pub(crate) fn containers() -> HashMap<String, Vec<u8>> {
 }
 
 /// The keys of the pipelines a draw of some run asked a quad mask variant
-/// of.
+/// of: this cache's ([`QUADS_FILE`]), and the package's ([`carried`]).
 pub(crate) fn quads() -> HashSet<String> {
+    let carried = carried(QUADS_FILE);
+    let mut quads = quads_on_disk();
+    quads.extend(carried.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned));
+    quads
+}
+
+/// The keys this cache's [`QUADS_FILE`] holds.
+fn quads_on_disk() -> HashSet<String> {
     let Some(dir) = super::blobs::dir() else { return HashSet::new() };
     let listed = std::fs::read_to_string(dir.join(QUADS_FILE)).unwrap_or_default();
     listed.lines().filter(|l| !l.is_empty()).map(str::to_owned).collect()
 }
 
+/// The text of the list named `file` that the package carries, or nothing:
+/// the folder [`CARRIED_DIR`] in the executable's folder (a distribution's
+/// layout) or two folders up from it (the repository's, from a build's
+/// `target\release`). The package's lists are those of the runs it was made
+/// from, read with this cache's own: with them a first start makes and
+/// keeps what those runs drew with, and the quad mask variants they drew
+/// with, as a later start does with its own runs' lists.
+fn carried(file: &str) -> String {
+    static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
+    let dir = DIR.get_or_init(|| {
+        let exe = std::env::current_exe().ok()?;
+        let at = exe.parent()?;
+        let dir = [Some(at), at.parent().and_then(Path::parent)]
+            .into_iter()
+            .flatten()
+            .map(|d| d.join(CARRIED_DIR))
+            .find(|d| d.is_dir())?;
+        tracing::info!(folder = %dir.display(), "pipeline lists: the package's are read with the cache's");
+        Some(dir)
+    });
+    dir.as_ref().and_then(|d| std::fs::read_to_string(d.join(file)).ok()).unwrap_or_default()
+}
+
 /// The keys of the graphics pipelines the start makes and keeps: of those
-/// draws asked for in earlier runs ([`DRAWN_FILE`]), the [`DRAWN_MOST`]
-/// drawn with in the most runs, the latest first among equals; and how many
-/// keys the file names. A file of more than [`DRAWN_FOLD_PAST`] lines is
-/// written anew with a line a key, its count after it.
+/// draws asked for in earlier runs ([`DRAWN_FILE`], this cache's and the
+/// package's, [`carried`]), the [`DRAWN_MOST`] drawn with in the most runs,
+/// the latest first among equals (the cache's lines after the package's);
+/// and how many keys the lists name. A cache's file of more than
+/// [`DRAWN_FOLD_PAST`] lines is written anew with a line a key, its count
+/// after it.
 pub(crate) fn drawn() -> (HashSet<String>, usize) {
-    let Some(dir) = super::blobs::dir() else { return (HashSet::new(), 0) };
-    // A save appends under the same lock.
-    let _disk = DISK.lock().unwrap_or_else(|e| e.into_inner());
-    let path = dir.join(DRAWN_FILE);
-    let text = std::fs::read_to_string(&path).unwrap_or_default();
-    let (ranked, lines) = rank_drawn(&text);
-    if lines > DRAWN_FOLD_PAST {
-        // Least first, so that the order among equals stays the latest last.
-        let folded: String = ranked.iter().rev().map(|(key, runs)| format!("{key} {runs}\n")).collect();
-        let tmp = path.with_extension("tmp");
-        if let Err(e) = std::fs::write(&tmp, folded).and_then(|()| std::fs::rename(&tmp, &path)) {
-            let _ = std::fs::remove_file(&tmp);
-            tracing::warn!(error = %e, "pipelines drawn with: the list was not folded, it is read whole at each start");
+    let carried = carried(DRAWN_FILE);
+    let own = match super::blobs::dir() {
+        None => String::new(),
+        Some(dir) => {
+            // A save appends under the same lock.
+            let _disk = DISK.lock().unwrap_or_else(|e| e.into_inner());
+            let path = dir.join(DRAWN_FILE);
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            let (ranked, lines) = rank_drawn(&text);
+            if lines > DRAWN_FOLD_PAST {
+                // Least first, so that the order among equals stays the latest last.
+                let folded: String = ranked.iter().rev().map(|(key, runs)| format!("{key} {runs}\n")).collect();
+                let tmp = path.with_extension("tmp");
+                if let Err(e) = std::fs::write(&tmp, folded).and_then(|()| std::fs::rename(&tmp, &path)) {
+                    let _ = std::fs::remove_file(&tmp);
+                    tracing::warn!(error = %e, "pipelines drawn with: the list was not folded, it is read whole at each start");
+                }
+            }
+            text
         }
-    }
+    };
+    let both = format!("{carried}\n{own}");
+    let (ranked, _) = rank_drawn(&both);
     let total = ranked.len();
     (ranked.into_iter().take(DRAWN_MOST).map(|(key, _)| key.to_owned()).collect(), total)
 }

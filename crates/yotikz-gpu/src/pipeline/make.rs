@@ -831,8 +831,47 @@ pub(crate) fn created(p: Pending) -> Arc<Pending> {
     LISTED.call_once(listed);
     CREATED[usize::from(p.computes())].fetch_add(1, Ordering::Relaxed);
     let p = shared(p);
+    // A first start has no list of creations: the title's own are what the
+    // lists of draws are matched against, as [`listed`] matches the list's.
+    want(&p);
     queue(&p);
+    if !p.computes() && p.base.is_none() && known().quads.contains(&p.key) {
+        let quad = shared(Pending::quad_of(&p));
+        want(&quad);
+        queue(&quad);
+    }
     p
+}
+
+/// What earlier runs say, read once, at the first creation: the graphics
+/// pipelines draws asked for (`super::created::drawn`, and how many keys the
+/// lists name) and the pipelines a quad mask variant was drawn with
+/// (`super::created::quads`); this cache's runs and the package's.
+struct Known {
+    drawn: HashSet<String>,
+    drawn_listed: usize,
+    quads: HashSet<String>,
+}
+
+fn known() -> &'static Known {
+    static KNOWN: OnceLock<Known> = OnceLock::new();
+    KNOWN.get_or_init(|| {
+        let (drawn, drawn_listed) = super::created::drawn();
+        Known { drawn, drawn_listed, quads: super::created::quads() }
+    })
+}
+
+/// Marks `p` [`Pending::wanted`] if draws of earlier runs asked for it;
+/// whether they did. Marked under the queue's lock, where a worker making it
+/// chooses to release it: one released before is queued again ([`queue`]),
+/// one released after is not.
+fn want(p: &Pending) -> bool {
+    if !known().drawn.contains(&p.key) {
+        return false;
+    }
+    let _queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
+    p.wanted.store(true, Ordering::Relaxed);
+    true
 }
 
 /// Queues every pipeline the list of earlier runs names
@@ -857,26 +896,18 @@ fn listed() {
         let began = Instant::now();
         let list = super::created::list();
         let containers = super::created::containers();
-        let with_variant = super::created::quads();
+        let with_variant = &known().quads;
         let target_sets: HashSet<String> = list
             .iter()
             .filter(|listed| with_variant.contains(&listed.key()))
             .filter_map(|listed| Some(listed.graphics()?.target_set()))
             .collect();
-        let (drawn, drawn_listed) = super::created::drawn();
         let [mut queued, mut variants, mut without_shader, mut wanted] = [0u64; 4];
         // Those draws of earlier runs asked for are queued first and kept
-        // ([`Pending::wanted`]), the rest after them. Marked under the
-        // queue's lock, where a worker making it chooses to release it: one
-        // released before is queued again ([`queue`]), one released after
-        // is not.
+        // ([`want`]), the rest after them.
         let mut later = Vec::with_capacity(list.len());
         let mut put = |p: Arc<Pending>| {
-            if drawn.contains(&p.key) {
-                {
-                    let _queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
-                    p.wanted.store(true, Ordering::Relaxed);
-                }
+            if want(&p) {
                 queue(&p);
                 wanted += 1;
             } else {
@@ -913,7 +944,7 @@ fn listed() {
             quad_mask_variants = variants,
             their_target_sets = target_sets.len(),
             without_a_stored_shader = without_shader,
-            drawn_with_in_earlier_runs = drawn_listed,
+            drawn_with_in_earlier_runs = known().drawn_listed,
             made_first_and_kept = wanted,
             ms = began.elapsed().as_millis() as u64,
             "pipelines: those of the title's creations in earlier runs are queued"
