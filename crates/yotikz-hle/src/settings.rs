@@ -649,15 +649,10 @@ pub fn on_output(f: impl Fn(u32, u32) + Send + Sync + 'static) {
     let _ = ON_OUTPUT.set(Box::new(f));
 }
 
-/// The title's sizes a UI plane is made at, smallest first.
-const UI_SIZES: [(u32, u32); 3] = [(1920, 1080), (2560, 1440), (3840, 2160)];
-
 /// The UI plane of a run whose output is `output`, where it is not 4K: the
-/// smallest of [`UI_SIZES`] that covers the screen (the primary display's
-/// mode, as a console makes it the television's), no smaller than the
-/// output; `YOTIKZ_UI_SIZE` (one of those sizes, as `3840x2160`) in its
-/// place; 4K where the screen is not known. `None` for a 4K output, which
-/// has none (`ui_layout`). The same for the whole run.
+/// size the display is reported at (`yotikz_gpu::dxgi::display_size`: the
+/// screen's, with the output asked by the environment), no smaller than the
+/// output. `None` for a 4K output, which has none (`ui_layout`).
 ///
 /// It was 4K whatever the screen: on a 2560x1440 screen (RTX 4060) the
 /// title drew its interface at 4K, the window's back buffer was 4K, and the
@@ -667,29 +662,8 @@ pub fn ui_plane_size(output: (u32, u32)) -> Option<(u32, u32)> {
     if output == (3840, 2160) || output.0 == 0 || output.1 == 0 {
         return None;
     }
-    static SCREEN: std::sync::OnceLock<Option<(u32, u32)>> = std::sync::OnceLock::new();
-    let screen = *SCREEN.get_or_init(|| {
-        let asked = std::env::var("YOTIKZ_UI_SIZE").ok().and_then(|v| {
-            let (w, h) = v.trim().to_ascii_lowercase().split_once('x').map(|(w, h)| (w.parse().ok(), h.parse().ok()))?;
-            UI_SIZES.iter().copied().find(|&s| Some(s.0) == w && Some(s.1) == h)
-        });
-        asked.or_else(screen_size)
-    });
-    let fit = screen.map_or((3840, 2160), |(w, h)| {
-        UI_SIZES.iter().copied().find(|&(uw, uh)| uw >= w && uh >= h).unwrap_or((3840, 2160))
-    });
-    Some(if u64::from(fit.0) * u64::from(fit.1) < u64::from(output.0) * u64::from(output.1) { output } else { fit })
-}
-
-/// The primary display's mode now, in pixels.
-fn screen_size() -> Option<(u32, u32)> {
-    use windows_sys::Win32::Graphics::Gdi::{DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW};
-    // SAFETY: a plain C structure, its size said; the call fills it.
-    let mut mode: DEVMODEW = unsafe { std::mem::zeroed() };
-    mode.dmSize = std::mem::size_of::<DEVMODEW>() as u16;
-    // SAFETY: the primary display (no name), and the structure above.
-    let read = unsafe { EnumDisplaySettingsW(std::ptr::null(), ENUM_CURRENT_SETTINGS, &mut mode) } != 0;
-    (read && mode.dmPelsWidth > 0 && mode.dmPelsHeight > 0).then_some((mode.dmPelsWidth, mode.dmPelsHeight))
+    let display = yotikz_gpu::dxgi::display_size();
+    Some(if u64::from(display.0) * u64::from(display.1) < u64::from(output.0) * u64::from(output.1) { output } else { display })
 }
 
 /// Retail b99f876b: the UI plane (the video settings' `uiOverlay` +0x638 and
@@ -729,7 +703,7 @@ unsafe fn ui_layout(block: *mut u8, first: bool) {
                 f(run.0, run.1);
             }
             if let Some((w, h)) = ui_plane_size(*run) {
-                println!("ui layout      the UI plane this run: {w}x{h} (the screen's, or YOTIKZ_UI_SIZE)");
+                println!("ui layout      the UI plane this run: {w}x{h} (the display's as reported to the title)");
             }
         }
         match (*run, ui_plane_size(*run)) {
