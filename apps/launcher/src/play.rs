@@ -1,0 +1,247 @@
+//! Starting the game: the layer's program with the switches and arguments the package's
+//! `launch.ps1` gave it, from `options.ini`, and nothing taken over from where the launcher was
+//! started. The layer translates the game's shaders as the game asks for them (the first starts'
+//! loads are long) and shows how far its pipelines are at the top of the picture.
+
+use crate::find::GAME_EXE;
+use crate::libraries::{SETS, missing};
+use crate::options::Options;
+use std::ffi::OsString;
+use std::io::Write;
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+
+/// No console window for the layer (`CREATE_NO_WINDOW`).
+const NO_WINDOW: u32 = 0x0800_0000;
+
+/// Where the launcher's files are: beside it, the layer's program and its files in `bin\` (a
+/// package), or the layer beside it (a build tree).
+#[derive(Clone, Debug)]
+pub struct Layout {
+    pub here: PathBuf,
+    pub bin: PathBuf,
+    pub layer: PathBuf,
+}
+
+impl Layout {
+    pub fn find(here: &Path) -> Option<Layout> {
+        let layer = [here.join("bin").join("yotikz.exe"), here.join("yotikz.exe")].into_iter().find(|p| p.is_file())?;
+        let bin = layer.parent()?.to_path_buf();
+        Some(Layout { here: here.to_path_buf(), bin, layer })
+    }
+
+    pub fn options(&self) -> PathBuf {
+        self.here.join("options.ini")
+    }
+
+    pub fn bindings(&self) -> PathBuf {
+        self.here.join("bindings.ini")
+    }
+
+    pub fn logs(&self) -> PathBuf {
+        self.here.join("logs")
+    }
+
+    pub fn log(&self) -> PathBuf {
+        self.logs().join("play.log")
+    }
+
+    pub fn data(&self) -> PathBuf {
+        self.here.join("data")
+    }
+}
+
+/// The layer's arguments for the game at `exe`.
+pub fn args(o: &Options, exe: &Path) -> Vec<OsString> {
+    let mut args: Vec<OsString> = vec!["run".into(), exe.into(), "--execute".into()];
+    if o.series_s {
+        args.extend(["--console".into(), "series-s".into()]);
+    }
+    if let Some(mb) = o.stream_budget {
+        args.extend(["--stream-budget".into(), mb.to_string().into()]);
+    }
+    args.push("--".into());
+    if !o.intro {
+        // The game's own: its intro video skipped.
+        args.push("-skipToIIS".into());
+    }
+    args
+}
+
+/// The layer's switches: its folders, the frame-rate cap, the output size, DLSS's and FSR's
+/// folders (Streamline's, `bin\streamline`, it finds by itself), the add-ons owned, and the
+/// bindings of mouse and keyboard.
+pub fn env(l: &Layout, o: &Options) -> Vec<(&'static str, OsString)> {
+    let mut env: Vec<(&'static str, OsString)> = vec![
+        ("YOTIKZ_CACHE_DIR", l.here.join("cache").into()),
+        ("YOTIKZ_DATA_DIR", l.data().into()),
+        ("YOTIKZ_FRAME_RATE", o.frame_rate.to_string().into()),
+    ];
+    if let Some(size) = &o.resolution {
+        env.push(("YOTIKZ_RESOLUTION", size.into()));
+    }
+    env.push(("YOTIKZ_DLSS_PATH", l.bin.join("dlss").into()));
+    env.push(("YOTIKZ_FSR_PATH", l.bin.join("fsr").into()));
+    let owned = o.owned_ids();
+    if !owned.is_empty() {
+        env.push(("YOTIKZ_OWNED", owned.join(",").into()));
+    }
+    if o.mouse_keyboard && l.bindings().is_file() {
+        env.push(("YOTIKZ_MNK_BINDINGS", l.bindings().into()));
+    }
+    env
+}
+
+/// Starts the game, its output in `logs\play.log` (written anew each start, after a heading that
+/// says what it was started with).
+pub fn start(l: &Layout, o: &Options) -> Result<Child, String> {
+    let exe = Path::new(&o.game_dir).join(GAME_EXE);
+    if !exe.is_file() {
+        return Err(format!("The game is not at {}.", exe.display()));
+    }
+    // Without the Agility SDK's runtime the layer makes no device.
+    let core = l.bin.join("D3D12").join("D3D12Core.dll");
+    if !core.is_file() {
+        return Err(format!("{} is missing: unpack the whole package again.", core.display()));
+    }
+    if o.mouse_keyboard && !l.bindings().is_file() {
+        std::fs::write(l.bindings(), DEFAULT_BINDINGS).map_err(|e| format!("{} could not be written: {e}", l.bindings().display()))?;
+    }
+    for dir in [l.here.join("cache"), l.data(), l.logs()] {
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{} could not be made: {e}", dir.display()))?;
+    }
+    let mut log = std::fs::File::create(l.log()).map_err(|e| format!("{} could not be opened: {e}", l.log().display()))?;
+    let absent: Vec<&str> = SETS.iter().filter(|s| !missing(&l.bin, s).is_empty()).map(|s| s.name).collect();
+    let owned = if o.licenses.is_empty() { "none".to_owned() } else { o.licenses.join(", ") };
+    let _ = writeln!(
+        log,
+        "launcher       game {}, as an Xbox Series {}\nlauncher       {} frames a second, output size {}, stream budget {}, add-ons owned: {owned}",
+        exe.display(),
+        if o.series_s { "S" } else { "X" },
+        o.frame_rate,
+        o.resolution.as_deref().unwrap_or("default"),
+        o.stream_budget.map_or_else(|| "default".to_owned(), |mb| mb.to_string()),
+    );
+    if !absent.is_empty() {
+        let _ = writeln!(log, "launcher       not in bin\\: {} (the game runs without them)", absent.join(", "));
+    }
+    let err = log.try_clone().map_err(|e| format!("{} could not be opened: {e}", l.log().display()))?;
+    let mut play = Command::new(&l.layer);
+    // Only the switches set here: none taken over from where the launcher was started.
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().to_ascii_uppercase().starts_with("YOTIKZ_") {
+            play.env_remove(name);
+        }
+    }
+    play.envs(env(l, o))
+        .current_dir(&l.here)
+        .args(args(o, &exe))
+        .creation_flags(NO_WINDOW)
+        .stdin(Stdio::null())
+        .stdout(log)
+        .stderr(err)
+        .spawn()
+        .map_err(|e| format!("The game could not be started: {e}"))
+}
+
+/// `bindings.ini` as the layer's package came with it.
+pub const DEFAULT_BINDINGS: &str = "\
+# Edit while the game is closed, or save for your next launch.
+# Multiple keys for one button are separated by commas. Mouse1 = left, Mouse2 = right.
+# A-Z, 0-9, named keys below, or Windows virtual key codes such as 0xA2.
+# WheelUp and WheelDown are the mouse wheel: each notch is one short press (about 70 ms,
+# 40 ms apart when queued), e.g. \"DpadUp = Up, WheelUp\". Bound to nothing by default.
+# Sensitivity is stick deflection per cursor pixel over an 8 ms polling interval.
+# LookUp, LookDown, LookLeft and LookRight push the right stick from keys (the mouse still
+# looks), e.g. \"LookUp = I\". Bound to nothing by default.
+Sensitivity = 0.135
+# NativeAim = 1 aims 1:1 through the game's own camera (raw mouse, no stick acceleration);
+# 0 uses the right stick as above. AimSensitivity is radians per mouse count (0.00005 to 0.05).
+# InvertY = 1 swaps up and down for the 1:1 aim.
+NativeAim = 1
+AimSensitivity = 0.0015
+InvertY = 0
+# MenuMouse = 1 shows the cursor on the game's menus and map: hover selects, left click = A,
+# right click = B, wheel = up/down; on the map drag to pan, wheel zooms, click sets a waypoint.
+MenuMouse = 1
+MoveUp = W
+MoveDown = S
+MoveLeft = A
+MoveRight = D
+# Sprint: held while moving, sprints as SprintMode says: click (LS clicked once as you start
+# moving), hold (LS held in), tap (A tapped over and over) or holda (A held).
+Sprint = Shift
+SprintMode = click
+RT = Mouse1
+LT = Mouse2
+A = Enter
+B = R, Backspace
+X = Space
+Y = F
+LB = Tab
+RB = Q
+LS = Ctrl
+RS = Mouse3
+Menu = Esc
+View = V
+DpadUp = Up
+DpadDown = Down
+DpadLeft = Left
+DpadRight = Right
+";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn layout() -> Layout {
+        let here = PathBuf::from("D:\\yotikz");
+        Layout { bin: here.join("bin"), layer: here.join("bin").join("yotikz.exe"), here }
+    }
+
+    fn strings(v: Vec<OsString>) -> Vec<String> {
+        v.into_iter().map(|a| a.to_string_lossy().into_owned()).collect()
+    }
+
+    /// As `launch.ps1` passed them, from `series-x.cmd` / `series-s.cmd` and `-Intro`.
+    #[test]
+    fn the_arguments_are_the_package_scripts() {
+        let exe = PathBuf::from("D:\\title").join(GAME_EXE);
+        let path = exe.to_string_lossy().into_owned();
+        let o = Options::default();
+        assert_eq!(strings(args(&o, &exe)), ["run", &path, "--execute", "--", "-skipToIIS"]);
+        let s = Options { series_s: true, stream_budget: Some(2000), intro: true, ..Options::default() };
+        assert_eq!(strings(args(&s, &exe)), ["run", &path, "--execute", "--console", "series-s", "--stream-budget", "2000", "--"]);
+    }
+
+    #[test]
+    fn the_switches_are_the_package_scripts() {
+        let l = layout();
+        let o = Options {
+            frame_rate: 30,
+            resolution: Some("1920x1080".to_owned()),
+            licenses: vec!["vcp".to_owned()],
+            mouse_keyboard: false,
+            ..Options::default()
+        };
+        let env: Vec<(&str, String)> = env(&l, &o).into_iter().map(|(k, v)| (k, v.to_string_lossy().into_owned())).collect();
+        let get = |k: &str| env.iter().find(|(n, _)| *n == k).map(|(_, v)| v.as_str());
+        assert_eq!(get("YOTIKZ_CACHE_DIR"), Some("D:\\yotikz\\cache"));
+        assert_eq!(get("YOTIKZ_DATA_DIR"), Some("D:\\yotikz\\data"));
+        assert_eq!(get("YOTIKZ_FRAME_RATE"), Some("30"));
+        assert_eq!(get("YOTIKZ_RESOLUTION"), Some("1920x1080"));
+        assert_eq!(get("YOTIKZ_DLSS_PATH"), Some("D:\\yotikz\\bin\\dlss"));
+        assert_eq!(get("YOTIKZ_FSR_PATH"), Some("D:\\yotikz\\bin\\fsr"));
+        assert_eq!(get("YOTIKZ_OWNED"), Some("9PLVSSH8849X"));
+        assert_eq!(get("YOTIKZ_MNK_BINDINGS"), None, "mouse and keyboard off");
+        let plain: Vec<&str> = super::env(&l, &Options::default()).into_iter().map(|(k, _)| k).collect();
+        assert!(!plain.contains(&"YOTIKZ_RESOLUTION") && !plain.contains(&"YOTIKZ_OWNED"));
+    }
+
+    #[test]
+    fn the_default_bindings_name_no_game() {
+        assert!(DEFAULT_BINDINGS.contains("\nMoveUp = W\n"));
+        assert!(!DEFAULT_BINDINGS.contains("GTA"));
+    }
+}

@@ -1,0 +1,316 @@
+//! `options.ini` beside the launcher: what each start passes the layer. The same file and keys
+//! as the layer's own package scripts (`game_dir`, `frame_rate`, `resolution`, `stream_budget`,
+//! `licenses`), with what those scripts took as separate commands kept here too: the console
+//! the game sees (`series-x.cmd` / `series-s.cmd`), the intro video (`-Intro`), and mouse and
+//! keyboard (the presence of `bindings.ini`).
+//!
+//! The file is `key = value` lines; `;` or `#` starts a comment, but in `game_dir`, whose value is
+//! the rest of its line as written. A key left out has its default. Writing a key replaces its
+//! line and keeps every other line and comment; a key the file does not have goes at its end.
+
+/// The output sizes the game has a display mode for (`YOTIKZ_RESOLUTION`).
+pub const RESOLUTIONS: [&str; 5] = ["3840x2160", "2560x1440", "1920x1080", "1664x936", "1280x720"];
+
+/// The add-ons by name: the store id the game asks about, and what it is.
+pub const ADDONS: [(&str, &str, &str); 2] =
+    [("ultimate", "9PN4LLBR8RCH", "the Ultimate upgrade"), ("vcp", "9PLVSSH8849X", "the VCP add-on")];
+
+/// The stream budgets offered in the app, in MB (any other number can be written by hand).
+pub const STREAM_BUDGETS: [u64; 8] = [1500, 2000, 2500, 3000, 3500, 4000, 5000, 6000];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Options {
+    /// The game's folder, the one with its program; empty while none is set.
+    pub game_dir: String,
+    pub frame_rate: u32,
+    /// One of [`RESOLUTIONS`]; `None`: the size the game's own settings hold.
+    pub resolution: Option<String>,
+    /// The game's budget for streamed memory in MB; `None`: its own.
+    pub stream_budget: Option<u64>,
+    /// The names (of [`ADDONS`]) of the add-ons owned.
+    pub licenses: Vec<String>,
+    pub series_s: bool,
+    /// Whether the game's intro video plays.
+    pub intro: bool,
+    pub mouse_keyboard: bool,
+}
+
+impl Default for Options {
+    fn default() -> Options {
+        Options {
+            game_dir: String::new(),
+            frame_rate: 60,
+            resolution: None,
+            stream_budget: None,
+            licenses: Vec::new(),
+            series_s: false,
+            intro: false,
+            mouse_keyboard: true,
+        }
+    }
+}
+
+/// The file the launcher writes when there is none: every key with what it does.
+pub const TEMPLATE: &str = "\
+; What the launcher starts the game with, read at each start. The launcher's settings page writes
+; it; every line can also be changed by hand while the launcher is closed.
+
+; The game's folder, the one with game_scarlett_master.exe: the whole path as it is, without
+; quotes and with nothing after it on the line (as: D:\\Games\\Title).
+game_dir =
+
+; The console the game sees: series-x, or series-s (less memory: for 8 GB graphics cards or
+; 16 GB of RAM).
+console = series-x
+
+; Frames a second the game aims for: 30, 40, 60. The game's own is 30. It wins over the
+; frame-rate cap of the menu in the game (F10).
+frame_rate = 60
+
+; The output size the game renders at: default, or one of 3840x2160, 2560x1440, 1920x1080,
+; 1664x936, 1280x720. default leaves the size the game's own settings hold. A smaller size costs
+; the graphics card less.
+resolution = default
+
+; The upscaler (DLSS or FSR), its mode and sharpening, frame generation and Reflex are set in the
+; game, in the menu F10 shows: a change there takes effect while the game runs and is kept in data\\.
+
+; The game's budget for streamed textures and geometry in MB: default, or a number lower than
+; the game's own (6236 as a Series X, 3977 as a Series S), as 2000. For a card whose memory
+; fills (the VRAM row of the panel, F9). The game drops texture detail to fit; too low and
+; textures load and drop in turn. A number at or above the game's own changes nothing.
+stream_budget = default
+
+; The add-ons you own on your own Xbox account, whose licences the game then sees as valid: none,
+; all, or names from this list separated by commas (as: vcp, ultimate).
+;   ultimate   the Ultimate upgrade
+;   vcp        the VCP add-on
+licenses = none
+
+; The game's intro video at the start: skip or play.
+intro = skip
+
+; Mouse and keyboard as a pad, bound as bindings.ini (beside this file) says: on or off (pads only).
+mouse_keyboard = on
+";
+
+impl Options {
+    /// The options of `text`, each value checked but the game's folder, which may not be set yet.
+    pub fn parse(text: &str) -> Result<Options, String> {
+        let mut o = Options::default();
+        for line in text.trim_start_matches('\u{feff}').lines() {
+            let t = line.trim();
+            if t.is_empty() || t.starts_with([';', '#']) {
+                continue;
+            }
+            let Some((key, value)) = t.split_once('=') else {
+                return Err(format!("not a `key = value` line: {line}"));
+            };
+            let key = key.trim().to_ascii_lowercase();
+            if key == "game_dir" {
+                // The rest of its line as written: a folder's name may hold a ; or a #.
+                o.game_dir = value.trim().trim_matches('"').to_owned();
+                continue;
+            }
+            let value = value.split([';', '#']).next().unwrap_or("").trim().to_ascii_lowercase();
+            match key.as_str() {
+                "frame_rate" => {
+                    o.frame_rate = match value.as_str() {
+                        "30" | "40" | "60" => value.parse().unwrap_or(60),
+                        _ => return Err(format!("frame_rate is 30, 40 or 60, not {value}")),
+                    }
+                }
+                "resolution" => {
+                    o.resolution = match value.as_str() {
+                        "default" => None,
+                        v if RESOLUTIONS.contains(&v) => Some(value),
+                        _ => {
+                            return Err(format!("resolution is default or one of {}, not {value}", RESOLUTIONS.join(", ")));
+                        }
+                    }
+                }
+                "stream_budget" => {
+                    o.stream_budget = match value.as_str() {
+                        "default" => None,
+                        _ => Some(
+                            value
+                                .parse()
+                                .ok()
+                                .filter(|&mb| (1..=9_999_999).contains(&mb))
+                                .ok_or_else(|| format!("stream_budget is default or a number of MB (as 2000), not {value}"))?,
+                        ),
+                    }
+                }
+                "licenses" => o.licenses = licenses(&value)?,
+                "console" => {
+                    o.series_s = match value.as_str() {
+                        "series-s" => true,
+                        "series-x" => false,
+                        _ => return Err(format!("console is series-x or series-s, not {value}")),
+                    }
+                }
+                "intro" => {
+                    o.intro = match value.as_str() {
+                        "play" => true,
+                        "skip" => false,
+                        _ => return Err(format!("intro is skip or play, not {value}")),
+                    }
+                }
+                "mouse_keyboard" => {
+                    o.mouse_keyboard = match value.as_str() {
+                        "on" => true,
+                        "off" => false,
+                        _ => return Err(format!("mouse_keyboard is on or off, not {value}")),
+                    }
+                }
+                _ => return Err(format!("not an option: {line}")),
+            }
+        }
+        Ok(o)
+    }
+
+    /// Each key with its value as the file writes it.
+    pub fn entries(&self) -> Vec<(&'static str, String)> {
+        vec![
+            ("game_dir", self.game_dir.clone()),
+            ("console", if self.series_s { "series-s" } else { "series-x" }.to_owned()),
+            ("frame_rate", self.frame_rate.to_string()),
+            ("resolution", self.resolution.clone().unwrap_or_else(|| "default".to_owned())),
+            ("stream_budget", self.stream_budget.map_or_else(|| "default".to_owned(), |mb| mb.to_string())),
+            ("licenses", licenses_value(&self.licenses)),
+            ("intro", if self.intro { "play" } else { "skip" }.to_owned()),
+            ("mouse_keyboard", if self.mouse_keyboard { "on" } else { "off" }.to_owned()),
+        ]
+    }
+
+    /// `text` (the template where empty) with every key set to this value.
+    pub fn write_into(&self, text: &str) -> String {
+        let mut text = if text.trim().is_empty() { TEMPLATE.to_owned() } else { text.to_owned() };
+        for (key, value) in self.entries() {
+            text = set(&text, key, &value);
+        }
+        text
+    }
+
+    /// The store ids of the add-ons owned, as `YOTIKZ_OWNED` takes them.
+    pub fn owned_ids(&self) -> Vec<&'static str> {
+        ADDONS.iter().filter(|(name, _, _)| self.licenses.iter().any(|l| l == name)).map(|&(_, id, _)| id).collect()
+    }
+}
+
+/// The names a `licenses` value says are owned: none, all, or names separated by commas.
+fn licenses(value: &str) -> Result<Vec<String>, String> {
+    let names: Vec<String> = match value {
+        "none" | "" => Vec::new(),
+        "all" => ADDONS.iter().map(|(n, _, _)| (*n).to_owned()).collect(),
+        _ => value.split(',').map(|n| n.trim().to_owned()).filter(|n| !n.is_empty()).collect(),
+    };
+    let mut out: Vec<String> = Vec::new();
+    for n in names {
+        if !ADDONS.iter().any(|(name, _, _)| *name == n) {
+            let known: Vec<&str> = ADDONS.iter().map(|(n, _, _)| *n).collect();
+            return Err(format!("licenses is none, all, or names of {} separated by commas, not {value}", known.join(", ")));
+        }
+        if !out.contains(&n) {
+            out.push(n);
+        }
+    }
+    Ok(out)
+}
+
+fn licenses_value(names: &[String]) -> String {
+    if names.is_empty() {
+        "none".to_owned()
+    } else if ADDONS.iter().all(|(n, _, _)| names.iter().any(|m| m == n)) {
+        "all".to_owned()
+    } else {
+        names.join(", ")
+    }
+}
+
+/// `text` with `key = value` in place of the key's line (its last, as the reader takes the last),
+/// every other line kept; a key the text does not have goes at its end.
+pub fn set(text: &str, key: &str, value: &str) -> String {
+    let mut lines: Vec<String> = text.trim_start_matches('\u{feff}').lines().map(str::to_owned).collect();
+    let is_key = |line: &str| {
+        let t = line.trim_start();
+        !t.starts_with([';', '#']) && t.split_once('=').is_some_and(|(k, _)| k.trim().eq_ignore_ascii_case(key))
+    };
+    match lines.iter().rposition(|l| is_key(l)) {
+        Some(at) => lines[at] = format!("{key} = {value}"),
+        None => lines.push(format!("{key} = {value}")),
+    }
+    let mut out = lines.join("\n");
+    out.push('\n');
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_template_reads_as_the_defaults() {
+        assert_eq!(Options::parse(TEMPLATE), Ok(Options::default()));
+    }
+
+    /// The file the layer's own package came with, as its scripts read it.
+    #[test]
+    fn the_layers_own_file_is_read() {
+        let file = "; comment\r\ngame_dir = D:\\Games\\Title; v2 #1\r\nframe_rate = 30 ; a cap\r\nresolution = 1920X1080\r\n\
+                    stream_budget = 2000\r\nlicenses = vcp, ultimate, vcp\r\n";
+        let o = Options::parse(file).unwrap();
+        assert_eq!(o.game_dir, "D:\\Games\\Title; v2 #1", "a folder's name keeps its ; and #");
+        assert_eq!(o.frame_rate, 30);
+        assert_eq!(o.resolution.as_deref(), Some("1920x1080"));
+        assert_eq!(o.stream_budget, Some(2000));
+        assert_eq!(o.licenses, ["vcp", "ultimate"]);
+        assert_eq!(o.owned_ids(), ["9PN4LLBR8RCH", "9PLVSSH8849X"]);
+        assert!(!o.series_s && !o.intro && o.mouse_keyboard, "keys left out keep their defaults");
+    }
+
+    #[test]
+    fn values_the_layer_does_not_take_are_refused() {
+        for bad in [
+            "frame_rate = 45",
+            "resolution = 800x600",
+            "stream_budget = 0",
+            "stream_budget = lots",
+            "licenses = everything",
+            "console = series-z",
+            "intro = maybe",
+            "mouse_keyboard = yes",
+            "upscaler = dlss",
+            "frame_rate",
+        ] {
+            assert!(Options::parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn written_options_are_read_back_with_the_comments_kept() {
+        let o = Options {
+            game_dir: "C:\\Users\\someone\\Downloads\\title".to_owned(),
+            frame_rate: 30,
+            resolution: Some("1920x1080".to_owned()),
+            stream_budget: Some(3000),
+            licenses: vec!["vcp".to_owned()],
+            series_s: true,
+            intro: true,
+            mouse_keyboard: false,
+        };
+        let text = o.write_into("");
+        assert_eq!(Options::parse(&text), Ok(o.clone()));
+        assert!(text.starts_with("; What the launcher starts the game with"));
+        assert_eq!(text.matches("frame_rate =").count(), 1);
+        let all = Options { licenses: vec!["ultimate".to_owned(), "vcp".to_owned()], ..o };
+        assert!(all.write_into("").contains("\nlicenses = all\n"));
+    }
+
+    #[test]
+    fn a_key_replaces_its_line_or_goes_at_the_end() {
+        let text = "a = 1\n; frame_rate = 40\nframe_rate = 60\n";
+        assert_eq!(set(text, "frame_rate", "30"), "a = 1\n; frame_rate = 40\nframe_rate = 30\n");
+        assert_eq!(set("a = 1", "intro", "play"), "a = 1\nintro = play\n");
+    }
+}

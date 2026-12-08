@@ -206,135 +206,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a6cb138bb79a146c1bd460005623e142ef0181e3d0219cb493e02f7d08a35695"
 
 [[package]]
-name = "yotikz"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "blake3",
- "clap",
- "yotikz-core",
- "yotikz-game",
- "yotikz-hle",
- "yotikz-loader",
- "yotikz-pe",
- "yotikz-shader",
- "yotikz-tracy",
- "memchr",
- "tracing",
- "walkdir",
-]
-
-[[package]]
-name = "yotikz-core"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "thiserror",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "yotikz-formats"
-version = "0.1.0"
-
-[[package]]
-name = "yotikz-game"
-version = "0.1.0"
-dependencies = [
- "memchr",
- "zlib-rs",
-]
-
-[[package]]
-name = "yotikz-gpu"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "blake3",
- "cc",
- "yotikz-formats",
- "yotikz-pipeline",
- "yotikz-shader",
- "yotikz-tracy",
- "tracing",
- "windows",
- "windows-sys",
- "zlib-rs",
-]
-
-[[package]]
-name = "yotikz-hle"
-version = "0.1.0"
-dependencies = [
- "blake3",
- "yotikz-formats",
- "yotikz-game",
- "yotikz-gpu",
- "yotikz-loader",
- "yotikz-pe",
- "yotikz-tracy",
- "opus-pure",
- "tracing",
- "windows-sys",
- "zlib-rs",
-]
-
-[[package]]
-name = "yotikz-loader"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "blake3",
- "iced-x86",
- "yotikz-core",
- "yotikz-pe",
- "yotikz-tracy",
- "thiserror",
- "tracing",
- "windows-sys",
-]
-
-[[package]]
-name = "yotikz-pe"
-version = "0.1.0"
-dependencies = [
- "object",
- "thiserror",
-]
-
-[[package]]
-name = "yotikz-pipeline"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "blake3",
- "yotikz-core",
- "yotikz-tracy",
- "tracing",
-]
-
-[[package]]
-name = "yotikz-shader"
-version = "0.1.0"
-dependencies = [
- "blake3",
- "yotikz-tracy",
- "thiserror",
- "windows",
- "windows-sys",
- "zlib-rs",
-]
-
-[[package]]
-name = "yotikz-tracy"
-version = "0.1.0"
-dependencies = [
- "tracy-client",
- "tracy-client-sys",
- "windows-sys",
-]
-
-[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -858,6 +729,143 @@ name = "windows_x86_64_msvc"
 version = "0.53.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d6bbff5f0aada427a1e5a6da5f1f98158182f26556f345ac9e04d36d0ebed650"
+
+[[package]]
+name = "yotikz"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "clap",
+ "memchr",
+ "tracing",
+ "walkdir",
+ "yotikz-core",
+ "yotikz-game",
+ "yotikz-hle",
+ "yotikz-loader",
+ "yotikz-pe",
+ "yotikz-shader",
+ "yotikz-tracy",
+]
+
+[[package]]
+name = "yotikz-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "thiserror",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "yotikz-formats"
+version = "0.1.0"
+
+[[package]]
+name = "yotikz-game"
+version = "0.1.0"
+dependencies = [
+ "memchr",
+ "zlib-rs",
+]
+
+[[package]]
+name = "yotikz-gpu"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "cc",
+ "tracing",
+ "windows",
+ "windows-sys",
+ "yotikz-formats",
+ "yotikz-pipeline",
+ "yotikz-shader",
+ "yotikz-tracy",
+ "zlib-rs",
+]
+
+[[package]]
+name = "yotikz-hle"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "opus-pure",
+ "tracing",
+ "windows-sys",
+ "yotikz-formats",
+ "yotikz-game",
+ "yotikz-gpu",
+ "yotikz-loader",
+ "yotikz-pe",
+ "yotikz-tracy",
+ "zlib-rs",
+]
+
+[[package]]
+name = "yotikz-launcher"
+version = "0.1.0"
+dependencies = [
+ "windows",
+ "windows-sys",
+]
+
+[[package]]
+name = "yotikz-loader"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "iced-x86",
+ "thiserror",
+ "tracing",
+ "windows-sys",
+ "yotikz-core",
+ "yotikz-pe",
+ "yotikz-tracy",
+]
+
+[[package]]
+name = "yotikz-pe"
+version = "0.1.0"
+dependencies = [
+ "object",
+ "thiserror",
+]
+
+[[package]]
+name = "yotikz-pipeline"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "tracing",
+ "yotikz-core",
+ "yotikz-tracy",
+]
+
+[[package]]
+name = "yotikz-shader"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "thiserror",
+ "windows",
+ "windows-sys",
+ "yotikz-tracy",
+ "zlib-rs",
+]
+
+[[package]]
+name = "yotikz-tracy"
+version = "0.1.0"
+dependencies = [
+ "tracy-client",
+ "tracy-client-sys",
+ "windows-sys",
+]
 
 [[package]]
 name = "zlib-rs"
