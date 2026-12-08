@@ -118,10 +118,11 @@ pub fn env(l: &Layout, o: &Options) -> Vec<(&'static str, OsString)> {
     env
 }
 
-/// The layer's switches that only measure, taken over from the launcher's own environment: where
-/// the card's time goes (`YOTIKZ_CARD_TIMES`), the log's filter, and the performance panel from
-/// the start.
-const MEASURES: [&str; 3] = ["YOTIKZ_CARD_TIMES", "YOTIKZ_LOG", "YOTIKZ_PERF_OVERLAY"];
+/// The layer's switches for measuring and trying, taken over from the launcher's own environment:
+/// where the card's time goes (`YOTIKZ_CARD_TIMES`), the log's filter, the performance panel from
+/// the start, and the title's recording threads (`YOTIKZ_SUBRENDER_WORKERS`; at the title's own 5
+/// its asynchronous compute stays on).
+const MEASURES: [&str; 4] = ["YOTIKZ_CARD_TIMES", "YOTIKZ_LOG", "YOTIKZ_PERF_OVERLAY", "YOTIKZ_SUBRENDER_WORKERS"];
 
 /// Starts the game, its output in `logs\play.log` (written anew each start, after a heading that
 /// says what it was started with).
