@@ -1171,6 +1171,10 @@ fn presents_ahead_line() {
 
 /// For the frame-rate line: [`CARD_CLOCK_US`] per frame, `ms` being the
 /// frame's time. Returns the card's busy share by this count, in percent.
+/// The card's last second as [`card_clock_line`] counts it: how busy, in percent (an f64's
+/// bits), for the frame line.
+static CARD_BUSY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 fn card_clock_line(frames: f64, ms: f64) -> f64 {
     let [idle, behind, stood, both, graphics, compute] =
         CARD_CLOCK_US.each_ref().map(|c| c.swap(0, Ordering::Relaxed) as f64 / 1000.0 / frames);
@@ -12043,7 +12047,9 @@ impl Meter {
         crate::skinstat::line(frames);
         #[cfg(feature = "diagnostics")]
         crate::nullviews::line(frames);
-        crate::overlay::perf::second(card_clock_line(frames, ms), copy_mb);
+        let busy = card_clock_line(frames, ms);
+        CARD_BUSY.store(busy.to_bits(), Ordering::Relaxed);
+        crate::overlay::perf::second(busy, copy_mb);
         crate::hostmem::second();
         crate::heapfeed::line(frames);
         copy_line(frames);
@@ -12208,11 +12214,19 @@ impl Meter {
                 du2 = crate::resource::DEPTH_UNORDERED[2].load(Ordering::Relaxed),
                 du3 = crate::resource::DEPTH_UNORDERED[3].load(Ordering::Relaxed),
             );
+            // How busy the card was in the last second and its memory now: a slow stretch with the
+            // card near 100% is the card's, one well under it the processor's (the title's or ours),
+            // and memory past the budget is moved to the PC's by Windows.
+            let memory = host().and_then(|h| h.video_memory_groups()).map_or_else(String::new, |g| {
+                format!("; video memory {:.2} of {:.2} GB", g[0][1] as f64 / 1e9, g[0][0] as f64 / 1e9)
+            });
             tracing::info!(
                 "{fps:.1} fps, {ms:.1} ms/frame ({cpu:.1} ms preparing: copies {copy_ms:.1} ms {copy_mb:.1} MB; {gpu:.1} ms \
                  on the GPU; {back_ms:.1} ms copying back {back_mb:.1} MB), {draws:.0} draws/frame; dropped per frame: \
-                 {dropped:.0} without a host pipeline ({making} being made), {indirect:.0} indirect executions",
+                 {dropped:.0} without a host pipeline ({making} being made), {indirect:.0} indirect executions; card \
+                 about {busy:.0}% busy{memory}",
                 making = crate::pipeline::making(),
+                busy = f64::from_bits(CARD_BUSY.load(Ordering::Relaxed)),
             );
             crate::cardzones::report();
             if let Some(report) = ON_EVERY_REPORT.get() {

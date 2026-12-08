@@ -88,16 +88,17 @@ resolution = default
 ; The upscaler (DLSS or FSR), its mode and sharpening, frame generation and Reflex are set in the
 ; game, in the menu F10 shows: a change there takes effect while the game runs and is kept in data\\.
 
-; Frame generation from the start (one picture generated to each of the game's: DLSS's on RTX 40
-; and 50 cards, else FSR's): off or on. On with a card of less than 10 GB of video memory, a
-; stream_budget left at default becomes 2500, so frame generation has room on the card. With
-; off, the menu in the game (F10) still turns it on.
+; Frame generation at the start (one picture generated to each of the game's: DLSS's on RTX 40
+; and 50 cards, else FSR's): off or on. On writes it in the game's settings at each start; the
+; menu in the game (F10) turns it on or off while the game runs, whichever this says.
 frame_generation = off
 
 ; The game's budget for streamed textures and geometry in MB: default, or a number lower than
 ; the game's own (6236 as a Series X, 3977 as a Series S), as 2000. For a card whose memory
 ; fills (the VRAM row of the panel, F9). The game drops texture detail to fit; too low and
-; textures load and drop in turn. A number at or above the game's own changes nothing.
+; textures load and drop in turn. A number at or above the game's own changes nothing. default
+; is the game's own, but on a card of less than 10 GB: 3000, and 2500 with frame generation on,
+; which keep an 8 GB card under its budget.
 stream_budget = default
 
 ; The add-ons you own on your own Xbox account, whose licences the game then sees as valid: none,

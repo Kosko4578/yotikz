@@ -52,28 +52,34 @@ impl Layout {
     }
 }
 
-/// The texture budget asked for on a card of less video memory than this when frame generation
-/// is on, and the stream budget given then unless one was chosen ([`stream_budget`]).
+/// A card with less video memory than this gets a stream budget of its own unless one was chosen
+/// ([`stream_budget`]): 3000 MB, or 2500 with frame generation.
 const ROOMY_MB: u64 = 10 * 1024;
+pub const SMALL_CARD_BUDGET_MB: u64 = 3000;
 pub const FRAME_GENERATION_BUDGET_MB: u64 = 2500;
 
-/// The game's stream budget a start asks for: the one chosen, else, with frame generation on and a
-/// card of less than 10 GB of video memory (`vram_mb`, when known), 2500 MB. Frame generation's
-/// own targets need room the game's streamed textures otherwise fill on an 8 GB card: in one run
-/// (RTX 4060, Series S, the game's own 3977 MB) Streamline found 7,008 MB in use of a 6,876 MB
-/// budget when it was turned on, said it was out of video memory, and generated nothing.
-pub fn stream_budget(o: &Options, vram_mb: Option<u64>) -> Option<u64> {
-    o.stream_budget
-        .or_else(|| (o.frame_generation && vram_mb.is_some_and(|mb| mb < ROOMY_MB)).then_some(FRAME_GENERATION_BUDGET_MB))
+/// The game's stream budget a start asks for: the one chosen, else on a card of less than 10 GB of
+/// video memory (`vram_mb`, when known) 3000 MB, and 2500 MB with frame generation on at the
+/// start (`frame_generation`). The game's own (3977 MB as a Series S) left an 8 GB card past its
+/// budget: in one run (RTX 4060, 1920x1080) Streamline counted 6,891 MB in use of a 6,811 MB
+/// budget with frame generation off, which Windows meets by moving memory to the PC's, and
+/// 7,008 MB when the menu turned frame generation on, which then generated nothing (out of video
+/// memory). At 2500 MB a run with frame generation on had neither, and no freeze. A number at or
+/// above the game's own (4000 and up in the app) gives the game its own.
+pub fn stream_budget(o: &Options, vram_mb: Option<u64>, frame_generation: bool) -> Option<u64> {
+    o.stream_budget.or_else(|| {
+        vram_mb.filter(|&mb| mb < ROOMY_MB).map(|_| if frame_generation { FRAME_GENERATION_BUDGET_MB } else { SMALL_CARD_BUDGET_MB })
+    })
 }
 
-/// The layer's arguments for the game at `exe`, on a card of `vram_mb` of video memory.
-pub fn args(o: &Options, exe: &Path, vram_mb: Option<u64>) -> Vec<OsString> {
+/// The layer's arguments for the game at `exe`, on a card of `vram_mb` of video memory, with
+/// frame generation on at the start or not.
+pub fn args(o: &Options, exe: &Path, vram_mb: Option<u64>, frame_generation: bool) -> Vec<OsString> {
     let mut args: Vec<OsString> = vec!["run".into(), exe.into(), "--execute".into()];
     if o.series_s {
         args.extend(["--console".into(), "series-s".into()]);
     }
-    if let Some(mb) = stream_budget(o, vram_mb) {
+    if let Some(mb) = stream_budget(o, vram_mb, frame_generation) {
         args.extend(["--stream-budget".into(), mb.to_string().into()]);
     }
     args.push("--".into());
@@ -96,10 +102,6 @@ pub fn env(l: &Layout, o: &Options) -> Vec<(&'static str, OsString)> {
     ];
     if game_frame_rate(o.frame_rate) != o.frame_rate {
         env.push(("YOTIKZ_FRAME_CAP", o.frame_rate.to_string().into()));
-    }
-    if o.frame_generation {
-        // One generated to each frame of the game's: the most an RTX 40 card's DLSS, and FSR, make.
-        env.push(("YOTIKZ_FRAME_GENERATION", "2x".into()));
     }
     if let Some(size) = &o.resolution {
         env.push(("YOTIKZ_RESOLUTION", size.into()));
@@ -128,6 +130,15 @@ pub fn start(l: &Layout, o: &Options, vram_mb: Option<u64>) -> Result<Child, Str
     if !core.is_file() {
         return Err(format!("{} is missing: unpack the whole package again.", core.display()));
     }
+    // Frame generation on at the start: written in the game's settings as the menu would, so the
+    // menu (F10) still turns it off. On also when the menu turned it on last time.
+    if o.frame_generation {
+        // One generated to each frame of the game's: the most an RTX 40 card's DLSS, and FSR, make.
+        crate::system::set_title_setting(&l.data(), Path::new(&o.game_dir), "picture", "frame_generation", "2x")?;
+    }
+    let frame_generation = o.frame_generation
+        || crate::system::title_setting(&l.data(), Path::new(&o.game_dir), "frame_generation")
+            .is_some_and(|v| !matches!(v.to_ascii_lowercase().as_str(), "" | "off" | "default" | "0"));
     if o.mouse_keyboard && !l.bindings().is_file() {
         std::fs::write(l.bindings(), DEFAULT_BINDINGS).map_err(|e| format!("{} could not be written: {e}", l.bindings().display()))?;
     }
@@ -144,7 +155,7 @@ pub fn start(l: &Layout, o: &Options, vram_mb: Option<u64>) -> Result<Child, Str
         if o.series_s { "S" } else { "X" },
         o.frame_rate,
         o.resolution.as_deref().unwrap_or("default"),
-        stream_budget(o, vram_mb).map_or_else(|| "default".to_owned(), |mb| mb.to_string()),
+        stream_budget(o, vram_mb, frame_generation).map_or_else(|| "default".to_owned(), |mb| mb.to_string()),
     );
     if !absent.is_empty() {
         let _ = writeln!(log, "launcher       not in bin\\: {} (the game runs without them)", absent.join(", "));
@@ -159,7 +170,7 @@ pub fn start(l: &Layout, o: &Options, vram_mb: Option<u64>) -> Result<Child, Str
     }
     play.envs(env(l, o))
         .current_dir(&l.here)
-        .args(args(o, &exe, vram_mb))
+        .args(args(o, &exe, vram_mb, frame_generation))
         .creation_flags(NO_WINDOW)
         .stdin(Stdio::null())
         .stdout(log)
@@ -233,22 +244,27 @@ mod tests {
         let exe = PathBuf::from("D:\\title").join(GAME_EXE);
         let path = exe.to_string_lossy().into_owned();
         let o = Options::default();
-        assert_eq!(strings(args(&o, &exe, None)), ["run", &path, "--execute", "--", "-skipToIIS"]);
+        assert_eq!(strings(args(&o, &exe, None, false)), ["run", &path, "--execute", "--", "-skipToIIS"]);
         let s = Options { series_s: true, stream_budget: Some(2000), intro: true, ..Options::default() };
-        assert_eq!(strings(args(&s, &exe, None)), ["run", &path, "--execute", "--console", "series-s", "--stream-budget", "2000", "--"]);
+        assert_eq!(
+            strings(args(&s, &exe, None, false)),
+            ["run", &path, "--execute", "--console", "series-s", "--stream-budget", "2000", "--"]
+        );
     }
 
     #[test]
-    fn frame_generation_makes_room_on_an_8_gb_card() {
-        let fg = Options { frame_generation: true, ..Options::default() };
-        assert_eq!(stream_budget(&fg, Some(8000)), Some(FRAME_GENERATION_BUDGET_MB));
-        assert_eq!(stream_budget(&fg, Some(16_000)), None, "a 16 GB card has room");
-        assert_eq!(stream_budget(&fg, None), None, "the card not known yet");
-        let chosen = Options { stream_budget: Some(3000), ..fg.clone() };
-        assert_eq!(stream_budget(&chosen, Some(8000)), Some(3000), "a budget chosen is kept");
-        assert_eq!(stream_budget(&Options::default(), Some(8000)), None, "no frame generation, no change");
+    fn an_8_gb_card_keeps_under_its_budget() {
+        let o = Options::default();
+        assert_eq!(stream_budget(&o, Some(8000), false), Some(SMALL_CARD_BUDGET_MB));
+        assert_eq!(stream_budget(&o, Some(8000), true), Some(FRAME_GENERATION_BUDGET_MB), "frame generation needs more room");
+        assert_eq!(stream_budget(&o, Some(16_000), true), None, "a 16 GB card has room");
+        assert_eq!(stream_budget(&o, None, true), None, "the card not known yet");
+        let chosen = Options { stream_budget: Some(6000), ..o.clone() };
+        assert_eq!(stream_budget(&chosen, Some(8000), true), Some(6000), "a budget chosen is kept");
+        // Frame generation is the game's setting, which its menu changes: never fixed by a variable.
+        let fg = Options { frame_generation: true, ..o };
         let env: Vec<&str> = env(&layout(), &fg).into_iter().map(|(k, _)| k).collect();
-        assert!(env.contains(&"YOTIKZ_FRAME_GENERATION"));
+        assert!(!env.contains(&"YOTIKZ_FRAME_GENERATION"));
     }
 
     #[test]

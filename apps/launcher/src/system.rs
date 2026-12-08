@@ -151,6 +151,74 @@ pub fn seed_title_settings(data: &Path, game_dir: &Path, seed: &str) -> Result<b
     Ok(true)
 }
 
+/// The layer's settings file for the title of `game_dir`: `settings.ini` in its folder of `data`.
+fn title_settings_file(data: &Path, game_dir: &Path) -> Option<std::path::PathBuf> {
+    Some(data.join(format!("{:08X}", title_id(game_dir)?)).join("settings.ini"))
+}
+
+/// The value of `key` in the title's settings file, if it holds one.
+pub fn title_setting(data: &Path, game_dir: &Path, key: &str) -> Option<String> {
+    setting_in(&std::fs::read_to_string(title_settings_file(data, game_dir)?).ok()?, key)
+}
+
+/// Sets `key` to `value` in the section `[section]` of the title's settings file, as the menu in
+/// the game (F10) would: the rest of the file is kept, and the menu changes it again while the
+/// game runs.
+pub fn set_title_setting(data: &Path, game_dir: &Path, section: &str, key: &str, value: &str) -> Result<(), String> {
+    let file = title_settings_file(data, game_dir).ok_or("the game's title id could not be read")?;
+    let text = std::fs::read_to_string(&file).unwrap_or_default();
+    let new = with_setting(&text, section, key, value);
+    if new == text {
+        return Ok(());
+    }
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{} could not be made: {e}", dir.display()))?;
+    }
+    std::fs::write(&file, new).map_err(|e| format!("{} could not be written: {e}", file.display()))
+}
+
+/// The value of `key` in a settings file's `text` (the last line with it; any section).
+fn setting_in(text: &str, key: &str) -> Option<String> {
+    text.lines()
+        .rev()
+        .filter_map(|l| l.split_once('='))
+        .filter(|(k, _)| k.trim() == key)
+        .map(|(_, v)| v.split([';', '#']).next().unwrap_or("").trim().to_owned())
+        .next()
+}
+
+/// `text` with `key = value` in `[section]`: the key's line there replaced, else added after the
+/// section's last setting, the section added at the end if the text has none. Its line ends are
+/// the text's own.
+fn with_setting(text: &str, section: &str, key: &str, value: &str) -> String {
+    let end = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+    let line = format!("{key} = {value}");
+    let header = format!("[{section}]");
+    match lines.iter().position(|l| l.trim().eq_ignore_ascii_case(&header)) {
+        None => {
+            if lines.last().is_some_and(|l| !l.trim().is_empty()) {
+                lines.push(String::new());
+            }
+            lines.push(header);
+            lines.push(line);
+        }
+        Some(start) => {
+            let after = lines[start + 1..].iter().position(|l| l.trim().starts_with('[')).map_or(lines.len(), |i| start + 1 + i);
+            match (start + 1..after).find(|&i| lines[i].split_once('=').is_some_and(|(k, _)| k.trim() == key)) {
+                Some(i) => lines[i] = line,
+                None => {
+                    let last = (start + 1..after).rev().find(|&i| !lines[i].trim().is_empty()).unwrap_or(start);
+                    lines.insert(last + 1, line);
+                }
+            }
+        }
+    }
+    let mut out = lines.join(end);
+    out.push_str(end);
+    out
+}
+
 /// NVIDIA's shader heap setting in the driver's profile for the layer's program.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Driver {
@@ -218,6 +286,22 @@ pub fn set_driver_setting_as_admin(layer: &Path) -> Result<Driver, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_setting_is_written_in_its_section_and_the_rest_kept() {
+        let file = "; the launcher's\r\n[untested]\r\nmirror_quality = low\r\n\r\n[picture]\r\nframe_generation = default\r\n";
+        let on = with_setting(file, "picture", "frame_generation", "2x");
+        assert_eq!(on, "; the launcher's\r\n[untested]\r\nmirror_quality = low\r\n\r\n[picture]\r\nframe_generation = 2x\r\n");
+        assert_eq!(setting_in(&on, "frame_generation").as_deref(), Some("2x"));
+        // A key the section lacks goes after its last setting; a section the file lacks at its end.
+        let added = with_setting("[picture]\nupscaler = dlss\n\n[untested]\na = 1\n", "picture", "frame_generation", "2x");
+        assert_eq!(added, "[picture]\nupscaler = dlss\nframe_generation = 2x\n\n[untested]\na = 1\n");
+        let made = with_setting("[untested]\na = 1\n", "picture", "frame_generation", "2x");
+        assert_eq!(made, "[untested]\na = 1\n\n[picture]\nframe_generation = 2x\n");
+        assert_eq!(with_setting("", "picture", "frame_generation", "2x"), "[picture]\nframe_generation = 2x\n");
+        assert_eq!(setting_in("[picture]\nframe_generation = 2x ; on\n", "frame_generation").as_deref(), Some("2x"));
+        assert_eq!(setting_in("[picture]\n", "frame_generation"), None);
+    }
 
     /// HIGH needs more of both; a card sold as 8 GB or a PC sold with 16 GB gets MEDIUM.
     #[test]

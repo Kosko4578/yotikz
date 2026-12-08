@@ -787,14 +787,14 @@ fn row(a: &App, i: usize) -> (&'static str, String, &'static str) {
         2 => ("Frame-rate cap", format!("{} fps", o.frame_rate), "30 is the game's own"),
         3 => (
             "Texture budget",
-            match (o.stream_budget, play::stream_budget(o, vram)) {
+            match (o.stream_budget, play::stream_budget(o, vram, o.frame_generation)) {
                 (Some(mb), _) => format!("{mb} MB"),
-                (None, Some(mb)) => format!("{mb} MB (frame generation)"),
+                (None, Some(mb)) => format!("Auto ({mb} MB)"),
                 (None, None) => "Game's own".to_owned(),
             },
-            "lower it if video memory fills",
+            "auto keeps an 8 GB card under its budget",
         ),
-        4 => ("Frame generation", if o.frame_generation { "On (2x)" } else { "Off" }.to_owned(), "a picture between each two"),
+        4 => ("Frame generation", if o.frame_generation { "On at start" } else { "Off" }.to_owned(), "F10 turns it on or off in the game"),
         5 => ("Intro video", if o.intro { "Play" } else { "Skip" }.to_owned(), ""),
         6 => ("Mouse and keyboard", if o.mouse_keyboard { "On" } else { "Off (pads only)" }.to_owned(), ""),
         7 => (
