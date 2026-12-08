@@ -37,6 +37,9 @@
 //!   ([`prepare_host`]); with its own cache a blob holds no driver data.
 //! - The list of the title's creations (`created`) is appended to by the
 //!   writer (at most every 20 s, from the sweep), and at the end.
+//! - Which entry each title pipeline was made with ([`NAMES_FILE`]), so
+//!   that a later start of the same build finds a pipeline's entry on disk
+//!   without translating its shaders ([`named_on_disk`]).
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -458,6 +461,7 @@ pub(crate) fn pipeline(
     kind: &str,
     create: impl Fn(Option<&[u8]>) -> windows::core::Result<ID3D12PipelineState>,
 ) -> windows::core::Result<ID3D12PipelineState> {
+    LAST_NAME.set(u128::from_str_radix(name, 16).ok());
     if WARMING.get().0 && kind != "compute" && on_disk(name) {
         WARMING.set((true, true));
         PASSED_OVER.fetch_add(1, Relaxed);
@@ -555,6 +559,148 @@ pub(crate) fn pipeline(
     Ok(pso)
 }
 
+/// The entries the title's pipelines were made with in earlier runs of this
+/// build, a line each: the title pipeline's key (`super::make::key_of`) and
+/// its entry's name, both as 32 hex digits, behind a first line naming the
+/// build ([`build`]). A file of another build is written anew.
+///
+/// A graphics pipeline made at the start only for its entry translates its
+/// shaders to work out the entry's name ([`name`] hashes their host code),
+/// and the translations are kept for the run: 19,058 of them, 828 MB, and
+/// 188 MB of the title's containers, in one run that drew with some 5,200
+/// pipelines, on a PC left with 0.7 GB free, where Windows then took 2.3 GB
+/// of the process's pages back in one go. With the name known its entry is
+/// looked for straight away; its shaders are translated when a draw first
+/// asks for it (from the translations' own cache on disk).
+const NAMES_FILE: &str = "blob-names.txt";
+
+thread_local! {
+    /// The entry [`pipeline`] was last asked for on this thread.
+    static LAST_NAME: std::cell::Cell<Option<u128>> = const { std::cell::Cell::new(None) };
+}
+
+/// Forgets the entry this thread last asked for ([`take_name`]).
+pub(crate) fn clear_name() {
+    LAST_NAME.set(None);
+}
+
+/// The entry [`pipeline`] was last asked for on this thread since
+/// [`clear_name`].
+pub(crate) fn take_name() -> Option<u128> {
+    LAST_NAME.take()
+}
+
+/// What builds the entries' names: this program's bytes and the
+/// translator's ([`crate::shader_cache::build`], with the switches a
+/// translation reads). A rebuilt layer starts the names afresh.
+fn build() -> &'static str {
+    static BUILD: OnceLock<String> = OnceLock::new();
+    BUILD.get_or_init(|| {
+        let mut hash = blake3::Hasher::new();
+        if let Some(bytes) = std::env::current_exe().ok().and_then(|exe| std::fs::read(exe).ok()) {
+            hash.update(&bytes);
+        }
+        hash.update(crate::shader_cache::build());
+        hash.finalize().to_hex()[..32].to_owned()
+    })
+}
+
+/// The names: those read from the file (of this build), and those noted
+/// since and not written yet; whether the file is this build's.
+struct Names {
+    known: HashMap<u128, u128>,
+    fresh: Vec<(u128, u128)>,
+    ours: bool,
+}
+
+static NAMES: Mutex<Option<Names>> = Mutex::new(None);
+
+/// [`NAMES`], read from the file the first time.
+fn names(held: &mut Option<Names>) -> &mut Names {
+    held.get_or_insert_with(|| {
+        let text = DIR.get().and_then(|dir| std::fs::read_to_string(dir.join(NAMES_FILE)).ok()).unwrap_or_default();
+        let (known, ours) = parse_names(&text, build());
+        if !text.is_empty() && !ours {
+            tracing::info!("pipeline blobs: the entries' names of another build are written anew");
+        }
+        Names { known, fresh: Vec::new(), ours }
+    })
+}
+
+/// The names of a [`NAMES_FILE`]'s text if its first line names `build`,
+/// and whether it does. A line that does not read is passed over.
+fn parse_names(text: &str, build: &str) -> (HashMap<u128, u128>, bool) {
+    let mut lines = text.lines();
+    if lines.next().and_then(|l| l.strip_prefix("build ")).map(str::trim) != Some(build) {
+        return (HashMap::new(), false);
+    }
+    let known = lines
+        .filter_map(|l| {
+            let (key, name) = l.split_once(' ')?;
+            Some((u128::from_str_radix(key.trim(), 16).ok()?, u128::from_str_radix(name.trim(), 16).ok()?))
+        })
+        .collect();
+    (known, true)
+}
+
+/// Whether an earlier run of this build made the title pipeline with `key`
+/// with an entry that is on disk (or queued for the writer) now.
+pub(crate) fn named_on_disk(key: &str) -> bool {
+    let Ok(key) = u128::from_str_radix(key, 16) else { return false };
+    let name = names(&mut NAMES.lock().unwrap_or_else(|e| e.into_inner())).known.get(&key).copied();
+    name.is_some_and(|name| on_disk(&format!("{name:032x}")))
+}
+
+/// The title pipeline with `key` was made, or passed over, with the entry
+/// named `name`: written with the names at the next save.
+pub(crate) fn note_name(key: &str, name: u128) {
+    let Ok(key) = u128::from_str_radix(key, 16) else { return };
+    if DIR.get().is_none() {
+        return;
+    }
+    let mut held = NAMES.lock().unwrap_or_else(|e| e.into_inner());
+    let names = names(&mut held);
+    if names.known.insert(key, name) != Some(name) {
+        names.fresh.push((key, name));
+    }
+}
+
+/// Appends the names noted since the last save (the writer's thread, and
+/// the end): behind the build's line in a file made anew when the one there
+/// is another build's.
+fn save_names() {
+    let Some(dir) = DIR.get() else { return };
+    let (fresh, ours) = {
+        let mut held = NAMES.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(names) = held.as_mut() else { return };
+        if names.fresh.is_empty() {
+            return;
+        }
+        let ours = std::mem::replace(&mut names.ours, true);
+        (std::mem::take(&mut names.fresh), ours)
+    };
+    let mut text = if ours { String::new() } else { format!("build {}\n", build()) };
+    for (key, name) in &fresh {
+        text.push_str(&format!("{key:032x} {name:032x}\n"));
+    }
+    use std::io::Write;
+    let path = dir.join(NAMES_FILE);
+    let written = if ours {
+        std::fs::OpenOptions::new().append(true).create(true).open(&path)
+    } else {
+        std::fs::File::create(&path)
+    }
+    .and_then(|mut file| file.write_all(text.as_bytes()));
+    if let Err(e) = written {
+        tracing::warn!(error = %e, path = %path.display(), "pipeline blobs: the entries' names were not written");
+        let mut held = NAMES.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(names) = held.as_mut() {
+            names.ours = ours;
+            names.fresh.extend(fresh);
+        }
+    }
+}
+
 /// What the writer is given.
 enum Job {
     /// An entry: written unless one is there already, or over it
@@ -605,6 +751,7 @@ fn send(job: Job) -> bool {
                     }
                     Job::Created => {
                         save_created();
+                        save_names();
                         say("a save of the list");
                     }
                 }
@@ -671,7 +818,8 @@ pub(crate) fn save_soon() {
         return;
     }
     let written = COUNTS.written.load(Relaxed);
-    if !super::created::waiting() && WRITTEN.load(Relaxed) == written {
+    let names = NAMES.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|n| !n.fresh.is_empty());
+    if !super::created::waiting() && WRITTEN.load(Relaxed) == written && !names {
         return;
     }
     LAST.store(now, Relaxed);
@@ -686,6 +834,7 @@ pub(crate) fn end() {
     while COUNTS.queue.load(Relaxed) > 0 && began.elapsed() < Duration::from_secs(2) {
         std::thread::sleep(Duration::from_millis(10));
     }
+    save_names();
     say("the end");
 }
 
@@ -739,4 +888,21 @@ fn say(at: &str) {
 #[cfg(feature = "diagnostics")]
 pub(crate) fn report() {
     say("the diagnostics report");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_names;
+
+    #[test]
+    fn the_names_of_this_build_are_read_and_another_builds_are_not() {
+        let text = "build abc\n0000000000000000000000000000000a 0000000000000000000000000000000b\nnot a line\n";
+        let (known, ours) = parse_names(text, "abc");
+        assert!(ours);
+        assert_eq!(known.get(&0xa), Some(&0xb));
+        assert_eq!(known.len(), 1, "a line that does not read is passed over");
+        let (known, ours) = parse_names(text, "def");
+        assert!(!ours && known.is_empty());
+        assert!(!parse_names("", "abc").1);
+    }
 }

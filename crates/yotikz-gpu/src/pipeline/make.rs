@@ -142,8 +142,19 @@ impl Pending {
         // and released again, 102,687 in 43 to 47 s of the menu's hold
         // (two runs: 17 GB of blobs read). A draw asking for it
         // since makes it now; one asking later finds it released.
+        // An earlier run of this build named its entry, which is there: not
+        // made, nor its shaders translated (`super::blobs::named_on_disk`).
         let warming = !self.computes() && !self.for_draws();
-        let (mut made, passed) = super::blobs::unless_on_disk(warming, host);
+        super::blobs::clear_name();
+        let (mut made, passed) = if warming && super::blobs::named_on_disk(&self.key) {
+            super::blobs::PASSED_OVER.fetch_add(1, Ordering::Relaxed);
+            (None, true)
+        } else {
+            super::blobs::unless_on_disk(warming, host)
+        };
+        if let Some(name) = super::blobs::take_name() {
+            super::blobs::note_name(&self.key, name);
+        }
         if passed {
             let released = {
                 let _queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
@@ -161,6 +172,9 @@ impl Pending {
                 return;
             }
             made = host();
+            if let Some(name) = super::blobs::take_name() {
+                super::blobs::note_name(&self.key, name);
+            }
         }
         let compute = made.is_some() && self.computes();
         let keep = made.is_none() || compute || {
