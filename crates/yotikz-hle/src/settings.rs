@@ -589,11 +589,17 @@ pub unsafe fn applying(block: *mut u8) {
     let first = !s.applied;
     s.applied = true;
     let mut ours = Vec::new();
+    // Every option as the title had it at its first apply, ours or not: what its own
+    // settings hold, which tells what each of ours changed and what is left to change.
+    let mut titles = Vec::new();
     for o in &mut s.opts {
         // SAFETY: the caller's block.
         let Some(was) = (unsafe { get(block, o.def.target) }) else {
             continue;
         };
+        if first {
+            titles.push(format!("{}={}", o.def.key, o.number(was)));
+        }
         match o.written() {
             None => o.title = Some(was),
             Some(v) => {
@@ -621,6 +627,10 @@ pub unsafe fn applying(block: *mut u8) {
     // SAFETY: the caller's block, writable.
     unsafe { ui_layout(block, first) };
     if first {
+        for (i, part) in titles.chunks(8).enumerate() {
+            let head = if i == 0 { "settings       the title's own values at its first apply:" } else { "                 " };
+            println!("{head} {}", part.join(", "));
+        }
         println!(
             "settings       the title's first settings apply: {}",
             if ours.is_empty() {
