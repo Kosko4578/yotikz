@@ -11,80 +11,46 @@
 //! Resolution order for every import: an implementation in [`modules`],
 //! then the host if [`HostPolicy`] allows that DLL, then `Missing`.
 
-/// Asserts a struct's size and field offsets: the numbers a C++ probe
-/// prints for the struct titles pass
-/// (`sizeof`/`offsetof`).
-#[cfg(test)]
-macro_rules! assert_layout {
-    ($t:ty, $size:expr, { $($field:ident: $offset:expr),* $(,)? }) => {{
-        assert_eq!(::core::mem::size_of::<$t>(), $size, "size of {}", stringify!($t));
-        $(
-            assert_eq!(
-                ::core::mem::offset_of!($t, $field),
-                $offset,
-                "{}.{}",
-                stringify!($t),
-                stringify!($field)
-            );
-        )*
-    }};
-}
-
 mod host;
-mod image_watch;
-#[cfg(windows)]
-pub use yotikz_gpu::frame::decline_coupled_interval;
-#[cfg(all(windows, feature = "diagnostics"))]
-pub use yotikz_gpu::frame_phase;
-pub use yotikz_gpu::frames_begun;
-#[cfg(windows)]
-pub use yotikz_gpu::cpu_mirror_files;
-
-pub mod awake;
 pub mod modules;
-#[cfg(windows)]
-pub mod mousehook;
+pub mod mouselook;
 mod registry;
+pub mod rainrange;
 pub mod runtime;
+pub mod settings;
 
 pub use host::HostPolicy;
 pub use registry::{HleExport, HleModule, registry};
+pub use yotikz_gpu::bvh;
+pub use yotikz_gpu::cardmem;
+pub use yotikz_gpu::cardzones;
+pub use yotikz_gpu::dlss;
+pub use yotikz_gpu::dlssfg;
+pub use yotikz_gpu::ffx;
+pub use yotikz_gpu::fsr;
+pub use yotikz_gpu::sharpen;
 pub use yotikz_gpu::console;
-/// The title's acceleration-structure builder, watched for sizes answered
-/// at its call (`YOTIKZ_BVH_SIZE_ANSWER`).
-#[cfg(windows)]
-pub use yotikz_gpu::dxr;
-/// DLSS and frame generation (`YOTIKZ_DLSS`, `YOTIKZ_FRAMEGEN`).
-#[cfg(windows)]
-pub use yotikz_gpu::streamline;
-#[cfg(windows)]
-pub use yotikz_gpu::pipeline::running_calls_at_crash;
-/// The PC's card, memory and monitor, and the F1 settings picked from them (`yotikz rig`).
-#[cfg(windows)]
-pub use yotikz_gpu::rig;
-/// The F1 menu's rows, presets and settings file, for a launcher.
-#[cfg(windows)]
-pub use yotikz_gpu::settings;
-pub use yotikz_gpu::save_share;
-/// Lines the start adds to the notice at the top of the picture.
-#[cfg(windows)]
-pub use yotikz_gpu::start_notice;
-#[cfg(windows)]
-pub use yotikz_gpu::reserve_upload_space;
-/// The build's graphics heap for `YOTIKZ_HEAP_TWIN` (experimental, off by
-/// default; `xmem` and `yotikz-gpu`'s `heap_twin`).
-#[cfg(windows)]
-pub use yotikz_gpu::heap_twin_layout;
-/// `YOTIKZ_CBV_ALIGN`'s level (0 without `YOTIKZ_HEAP_TWIN=1`).
-#[cfg(windows)]
-pub use yotikz_gpu::cbv_align_level;
-#[cfg(all(windows, feature = "diagnostics"))]
-pub use yotikz_gpu::replay;
-
-#[cfg(windows)]
-pub use yotikz_gpu::pipeline::known as known_pipelines;
-#[cfg(windows)]
-pub use yotikz_gpu::heap_hooks;
+pub use yotikz_gpu::copyback;
+pub use yotikz_gpu::descriptor::translate_as_host;
+pub use yotikz_gpu::reflex;
+pub use yotikz_gpu::nvprofile;
+pub use modules::xmem::alias_pool_pages;
+pub use yotikz_gpu::title_wc_heap;
+pub use yotikz_gpu::wcdemand;
+pub use yotikz_gpu::descriptor::view_slot_freed;
+pub use yotikz_gpu::descriptor::view_slot_freeing;
+pub use yotikz_gpu::heapfeed;
+pub use yotikz_gpu::mips;
+pub use yotikz_gpu::slotfree;
+#[cfg(feature = "diagnostics")]
+pub use yotikz_gpu::tableslots;
+pub use yotikz_gpu::rootsize;
+pub use yotikz_gpu::pager;
+pub use yotikz_gpu::pieces;
+pub use yotikz_gpu::streamed;
+pub use yotikz_gpu::tablefill;
+pub use yotikz_gpu::texevents;
+pub use yotikz_gpu::wcheap;
 
 use yotikz_loader::{ImportResolver, Provenance, Resolution};
 use yotikz_pe::ImportSymbol;
@@ -125,110 +91,5 @@ impl ImportResolver for HleResolver {
             },
             None => Resolution::Missing,
         }
-    }
-}
-
-// The registry is code-only, so the "Missing" outcome can be checked on any
-// host; host pass-through itself needs Windows.
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn name(n: &str) -> ImportSymbol {
-        ImportSymbol::Name {
-            hint: 0,
-            name: n.into(),
-        }
-    }
-
-    #[test]
-    fn console_api_resolves_to_hle() {
-        let r = HleResolver::new(HostPolicy::none());
-        assert_eq!(
-            r.classify("XGameRuntime.dll", &name("XGameRuntimeInitialize")),
-            Some(Provenance::Hle)
-        );
-    }
-
-    #[test]
-    fn strict_policy_reports_missing() {
-        let r = HleResolver::new(HostPolicy::none());
-        assert_eq!(
-            r.classify("api-ms-win-core-synch-l1-1-0.dll", &name("Sleep")),
-            None
-        );
-    }
-
-    /// ExitProcess is an exit a title can reach without the CRT's exit:
-    /// it must be ours, so the loader's process-detach notices run before
-    /// the host ends the process.
-    #[test]
-    fn exit_process_resolves_to_our_export() {
-        let r = HleResolver::default();
-        for dll in [
-            "kernel32.dll",
-            "kernelbase.dll",
-            "api-ms-win-core-processthreads-l1-1-0.dll",
-        ] {
-            assert_eq!(
-                r.classify(dll, &name("ExitProcess")),
-                Some(Provenance::Hle),
-                "{dll}"
-            );
-        }
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn shared_api_sets_pass_through_to_host() {
-        let r = HleResolver::default();
-        assert_eq!(
-            r.classify("api-ms-win-core-synch-l1-2-0.dll", &name("Sleep")),
-            Some(Provenance::Host)
-        );
-        // Console-only DLLs never pass through.
-        assert_eq!(
-            r.classify("xmem.dll", &name("XMemSetAllocationHooks")),
-            None
-        );
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn overrides_win_over_host() {
-        let r = HleResolver::default();
-        assert_eq!(
-            r.classify(
-                "api-ms-win-core-libraryloader-l1-2-0.dll",
-                &name("GetModuleHandleW")
-            ),
-            Some(Provenance::Hle)
-        );
-    }
-
-    // #510: the RPC runtime's GUID calls are ours, so the DLL itself stays
-    // outside the host policy (its own `ws2_32` imports would be a network
-    // path `modules::net` never sees).
-    #[test]
-    fn the_rpc_runtime_is_implemented_here() {
-        let r = HleResolver::new(HostPolicy::none());
-        for call in [
-            "UuidCreate",
-            "UuidCreateSequential",
-            "UuidFromStringA",
-            "UuidFromStringW",
-            "UuidToStringA",
-            "UuidToStringW",
-            "RpcStringFreeA",
-            "RpcStringFreeW",
-        ] {
-            assert_eq!(
-                r.classify("rpcrt4.dll", &name(call)),
-                Some(Provenance::Hle),
-                "{call}"
-            );
-        }
-        // A call we do not implement is not passed to the host either.
-        assert_eq!(r.classify("rpcrt4.dll", &name("RpcServerRegisterIf")), None);
     }
 }

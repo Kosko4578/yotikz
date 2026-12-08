@@ -1,88 +1,156 @@
-//! yotikz.exe exports `D3D12SDKVersion` and `D3D12SDKPath` (main.rs): Windows'
-//! Direct3D 12 reads them from the process's executable to load Microsoft's
-//! newer runtime from `D3D12\` beside it. An executable exports nothing by
-//! itself, so the linker is told to.
+//! Exports the two data symbols the D3D12 loader reads to pick the Agility
+//! SDK's runtime (`src/agility.rs`), and compiles the replacement shaders.
 //!
-//! Direct3D 12 reads `D3D12SDKVersion` when `d3d12.dll` is loaded. Imported the
-//! usual way, it is loaded before `main` runs, so the version `main` sets from
-//! the `D3D12` folder (or Windows' own, without one) came too late and every
-//! start asked for 614. Loaded on its first use instead, it reads that version.
+//! The replacement shaders (`shaders/replace/`, its `README.md`) are loaded
+//! by the layer from `target/shader-replace/`, compiled. They are compiled
+//! here so that no build of the program leaves them out or behind their
+//! sources: each `<16 hex>.<stage>.hlsl` into `<16 hex>.<stage>.dxil` when
+//! that is missing or older than the source or than any include (`*.hlsli`,
+//! `*.h` under `shaders/`); and a `.views` or `.interface` file beside a
+//! source is copied beside the output. A file that fails, or is misnamed,
+//! fails the build.
 //!
-//! `/EXPORT:` and `/DELAYLOAD:` are MSVC's. A GNU linker takes the same two
-//! names from a module definition file, and exporting them there also keeps
-//! them from `--gc-sections`; without it the executable's export directory is
-//! empty, Windows never sees a version, and every start asks its own Direct3D
-//! 12 for shader model 6.6 — which Windows 10's stops at 6.5, so the game is
-//! refused before a frame is drawn. `d3d12.dll` is imported the usual way
-//! there: loaded before `main`, it reads the 614 the static starts with, which
-//! is the version the `D3D12` folder holds.
+//! The compiler is dxc: the one `DXC` names, else on a Windows host the
+//! newest of the Windows Kits, else `dxc` on the path. Flags: `-O3` (dxc's
+//! default, stated); validation on, which also writes the container's hash
+//! (native D3D12 refuses a container without one outside developer mode);
+//! `-Qstrip_reflect` drops the reflection part, which no runtime reads.
 //!
-//! The program's icon (`yotikz.ico` beside this file, when there is one) goes in as a compiled
-//! resource file written here, so no resource compiler is needed. It is the icon of the file
-//! in Explorer and on the taskbar; a launcher that starts yotikz.exe shows its own.
+//! The script runs again when anything under `shaders/` changes, and when
+//! the output folder does: a compiled file taken out of it (to see a fault
+//! go with a replacement) is put back by the next build. A build that
+//! wrote into that folder is therefore followed by one more run of the
+//! script, which writes nothing.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::SystemTime;
+
 fn main() {
-    match std::env::var("CARGO_CFG_TARGET_ENV").as_deref() {
-        Ok("msvc") => {
-            icon();
-            println!("cargo:rustc-link-arg-bins=/EXPORT:D3D12SDKVersion,DATA");
-            println!("cargo:rustc-link-arg-bins=/EXPORT:D3D12SDKPath,DATA");
-            println!("cargo:rustc-link-arg-bins=/DELAYLOAD:d3d12.dll");
-            println!("cargo:rustc-link-arg-bins=delayimp.lib");
-        }
-        _ => {
-            let out = std::env::var("OUT_DIR").expect("cargo sets OUT_DIR");
-            let def = std::path::Path::new(&out).join("yotikz-exports.def");
-            std::fs::write(&def, "EXPORTS\nD3D12SDKVersion DATA\nD3D12SDKPath DATA\n")
-                .expect("the .def is written into OUT_DIR");
-            println!("cargo:rustc-link-arg-bins={}", def.display());
+    println!("cargo:rerun-if-changed=build.rs");
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        println!("cargo:rustc-link-arg-bins=/EXPORT:D3D12SDKVersion,DATA");
+        println!("cargo:rustc-link-arg-bins=/EXPORT:D3D12SDKPath,DATA");
+    }
+    replacements();
+}
+
+/// A replacement's stage names and dxc's target profiles.
+const STAGES: [(&str, &str); 4] = [("compute", "cs_6_6"), ("pixel", "ps_6_6"), ("vertex", "vs_6_6"), ("mesh", "ms_6_6")];
+
+/// The target profile of a file named `<16 hex>.<stage>` (without its
+/// extension); `None` for any other name.
+fn profile(name: &str) -> Option<&'static str> {
+    let (hash, stage) = name.split_once('.')?;
+    if hash.len() != 16 || !hash.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+        return None;
+    }
+    STAGES.iter().find(|(s, _)| *s == stage).map(|(_, p)| *p)
+}
+
+fn modified(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+/// The newest include under `dir`, by modification time.
+fn newest_include(dir: &Path, newest: &mut Option<SystemTime>) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            newest_include(&path, newest);
+        } else if matches!(path.extension().and_then(|e| e.to_str()), Some("hlsli" | "h")) {
+            *newest = (*newest).max(modified(&path));
         }
     }
 }
-/// Writes `yotikz.ico` as a `.res` (an empty first entry, each picture as RT_ICON, then the
-/// RT_GROUP_ICON that lists them) and hands it to the linker.
-fn icon() {
-    let dir = std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR");
-    let file = std::path::Path::new(&dir).join("yotikz.ico");
-    println!("cargo:rerun-if-changed={}", file.display());
-    let Ok(ico) = std::fs::read(&file) else { return };
-    let word = |at: usize| u16::from_le_bytes([ico[at], ico[at + 1]]) as usize;
-    let long = |at: usize| u32::from_le_bytes([ico[at], ico[at + 1], ico[at + 2], ico[at + 3]]) as usize;
-    if ico.len() < 6 || word(0) != 0 || word(2) != 1 || ico.len() < 6 + 16 * word(4) {
-        println!("cargo:warning=yotikz.ico is not an icon file: no icon");
+
+fn dxc() -> PathBuf {
+    if let Some(named) = std::env::var_os("DXC").filter(|d| !d.is_empty()) {
+        return named.into();
+    }
+    #[cfg(windows)]
+    {
+        let kits = Path::new(r"C:\Program Files (x86)\Windows Kits\10\bin");
+        let mut found: Vec<PathBuf> = std::fs::read_dir(kits)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|version| version.path().join("x64").join("dxc.exe"))
+            .filter(|exe| exe.is_file())
+            .collect();
+        found.sort();
+        if let Some(newest) = found.pop() {
+            return newest;
+        }
+    }
+    "dxc".into()
+}
+
+/// One file compiled; written beside the output and renamed, so a reader
+/// never sees half a file, and on failure the old output stays.
+fn compile(dxc: &Path, from: &Path, to: &Path, profile: &str) -> Result<(), String> {
+    let part = to.with_extension("dxil.part");
+    let run = Command::new(dxc)
+        .args(["-nologo", "-T", profile, "-E", "main", "-HV", "2021", "-O3", "-Qstrip_reflect"])
+        .arg(from)
+        .arg("-Fo")
+        .arg(&part)
+        .output()
+        .map_err(|e| format!("dxc ({}) did not start: {e}; name the compiler in DXC", dxc.display()))?;
+    if !run.status.success() {
+        return Err(format!("{}:\n{}", from.display(), String::from_utf8_lossy(&run.stderr)));
+    }
+    std::fs::rename(&part, to).map_err(|e| format!("{}: {e}", to.display()))
+}
+
+fn replacements() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+    let shaders = repo.join("shaders");
+    let sources = shaders.join("replace");
+    let out = repo.join("target").join("shader-replace");
+    println!("cargo:rerun-if-changed={}", shaders.display());
+    println!("cargo:rerun-if-changed={}", out.display());
+    println!("cargo:rerun-if-env-changed=DXC");
+    let Ok(entries) = std::fs::read_dir(&sources) else {
         return;
-    }
-    fn entry(out: &mut Vec<u8>, kind: u16, id: u16, data: &[u8]) {
-        out.extend((data.len() as u32).to_le_bytes());
-        out.extend(32u32.to_le_bytes());
-        for n in [0xFFFF, kind, 0xFFFF, id] {
-            out.extend(n.to_le_bytes());
-        }
-        out.extend(0u32.to_le_bytes()); // data version
-        out.extend(0x1030u16.to_le_bytes()); // moveable, pure, discardable
-        out.extend(0x0409u16.to_le_bytes()); // language
-        out.extend([0u8; 8]); // version, characteristics
-        out.extend(data);
-        while !out.len().is_multiple_of(4) {
-            out.push(0);
-        }
-    }
-    let mut res = Vec::new();
-    entry(&mut res, 0, 0, &[]);
-    let count = word(4);
-    let mut group = ico[..6].to_vec();
-    for i in 0..count {
-        let at = 6 + 16 * i;
-        let (size, offset) = (long(at + 8), long(at + 12));
-        let Some(picture) = ico.get(offset..offset + size) else {
-            println!("cargo:warning=yotikz.ico is cut short: no icon");
-            return;
+    };
+    let mut files: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    files.sort();
+    std::fs::create_dir_all(&out).unwrap_or_else(|e| panic!("{}: {e}", out.display()));
+    let mut include = None;
+    newest_include(&shaders, &mut include);
+    let mut compiler: Option<PathBuf> = None;
+    let mut failed: Vec<String> = Vec::new();
+    for path in &files {
+        let (Some(name), Some(kind)) =
+            (path.file_stem().and_then(|s| s.to_str()), path.extension().and_then(|e| e.to_str()))
+        else {
+            continue;
         };
-        entry(&mut res, 3, i as u16 + 1, picture);
-        group.extend(&ico[at..at + 12]);
-        group.extend((i as u16 + 1).to_le_bytes());
+        if !matches!(kind, "hlsl" | "views" | "interface") {
+            continue;
+        }
+        let Some(profile) = profile(name) else {
+            failed.push(format!("{}: not named <16 hex digits>.<compute|pixel|vertex|mesh>.{kind}", path.display()));
+            continue;
+        };
+        let from = modified(path);
+        if kind != "hlsl" {
+            let to = out.join(format!("{name}.{kind}"));
+            if modified(&to) < from
+                && let Err(e) = std::fs::copy(path, &to)
+            {
+                failed.push(format!("{}: {e}", to.display()));
+            }
+            continue;
+        }
+        let to = out.join(format!("{name}.dxil"));
+        if modified(&to).is_some_and(|made| Some(made) >= from && Some(made) >= include) {
+            continue;
+        }
+        if let Err(e) = compile(compiler.get_or_insert_with(dxc), path, &to, profile) {
+            failed.push(e);
+        }
     }
-    entry(&mut res, 14, 1, &group);
-    let out = std::path::Path::new(&std::env::var("OUT_DIR").expect("cargo sets OUT_DIR")).join("yotikz-icon.res");
-    std::fs::write(&out, res).expect("the .res is written into OUT_DIR");
-    println!("cargo:rustc-link-arg-bins={}", out.display());
+    assert!(failed.is_empty(), "replacement shaders:\n{}", failed.join("\n"));
 }
