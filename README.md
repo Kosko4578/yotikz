@@ -1,8 +1,8 @@
 # Yotikz
 
-Yotikz runs an Xbox Series title on a Windows PC, from a copy of the game you own. It is
-tuned for average PCs (an 8 GB graphics card, 16 GB of RAM, a 6-core CPU) and comes with its
-own launcher: unpack it, start it, press PLAY.
+Yotikz, by **yotikz_0**, runs an Xbox Series title on a Windows PC, from a copy of the game
+you own. It is tuned for average PCs (an 8 GB graphics card, 16 GB of RAM, a 6-core CPU) and
+comes with its own launcher: unpack it, start it, press PLAY.
 
 **This repository contains no game files, code or assets.** You need your own copy of the
 game. Yotikz is not affiliated with or endorsed by the game's developer or publisher.
@@ -103,7 +103,7 @@ layer, the replacement shaders, the pipeline lists and the redistributables the 
 
 ## Credits
 
-Yotikz's layer is built on larp, a modified [VIctory](https://github.com/Marvisak/VIctory).
+Yotikz is made by **yotikz_0**. Its layer is built on larp, a modified [VIctory](https://github.com/Marvisak/VIctory).
 [CREDITS.md](CREDITS.md) names everyone whose work is in Yotikz.
 
 ## License

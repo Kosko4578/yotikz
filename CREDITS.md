@@ -1,6 +1,8 @@
 # Credits
 
-Yotikz's layer is built on **larp** (its commit 67a25de, 2026-12-05), itself a modified
+Yotikz is made by **yotikz_0**.
+
+Its layer is built on **larp** (its commit 67a25de, 2026-12-05), itself a modified
 [VIctory](https://github.com/Marvisak/VIctory) by Marvisak and its contributors, under the GNU
 General Public License, version 3 or later. Thank you to them, and to everyone larp names:
 
