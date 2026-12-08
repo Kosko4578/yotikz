@@ -51,6 +51,10 @@ pub(crate) struct Pending {
     /// ([`Pending::make`]): the title's creation of it queues it no more
     /// ([`queue`]), the first draw or dispatch with it does.
     warmed: AtomicBool,
+    /// Draws of earlier runs asked for it (`super::created::drawn`): made
+    /// at the start, ahead of the rest, and kept like one a draw asked for
+    /// ([`listed`]).
+    wanted: AtomicBool,
     /// Draws and dispatches dropped while it was being made: how many, the
     /// first and the last frame ([`note_dropped`]).
     #[cfg(feature = "diagnostics")]
@@ -77,6 +81,7 @@ impl Pending {
             key,
             asked: AtomicU64::new(u64::MAX),
             warmed: AtomicBool::new(false),
+            wanted: AtomicBool::new(false),
             #[cfg(feature = "diagnostics")]
             dropped: Mutex::new(None),
             base: None,
@@ -95,6 +100,7 @@ impl Pending {
             key: quad_key(&base.key),
             asked: AtomicU64::new(u64::MAX),
             warmed: AtomicBool::new(false),
+            wanted: AtomicBool::new(false),
             #[cfg(feature = "diagnostics")]
             dropped: Mutex::new(None),
             base: Some(base.clone()),
@@ -136,12 +142,12 @@ impl Pending {
         // and released again, 102,687 in 43 to 47 s of the menu's hold
         // (two runs: 17 GB of blobs read). A draw asking for it
         // since makes it now; one asking later finds it released.
-        let warming = !self.computes() && self.asked.load(Ordering::Relaxed) == u64::MAX;
+        let warming = !self.computes() && !self.for_draws();
         let (mut made, passed) = super::blobs::unless_on_disk(warming, host);
         if passed {
             let released = {
                 let _queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
-                let asked = self.asked.load(Ordering::Relaxed) != u64::MAX;
+                let asked = self.for_draws();
                 if !asked {
                     self.warmed.store(true, Ordering::Relaxed);
                     self.queue_state.store(NOT_QUEUED, Ordering::Relaxed);
@@ -159,7 +165,7 @@ impl Pending {
         let compute = made.is_some() && self.computes();
         let keep = made.is_none() || compute || {
             let _queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
-            let asked = self.asked.load(Ordering::Relaxed) != u64::MAX;
+            let asked = self.for_draws();
             if !asked {
                 self.warmed.store(true, Ordering::Relaxed);
                 self.queue_state.store(NOT_QUEUED, Ordering::Relaxed);
@@ -189,6 +195,12 @@ impl Pending {
                 "pipeline: made after draws or dispatches with it were dropped while it was being made"
             );
         }
+    }
+
+    /// Whether it is made for draws, and kept: a draw asked for it, or
+    /// draws of earlier runs did ([`Pending::wanted`]).
+    fn for_draws(&self) -> bool {
+        self.asked.load(Ordering::Relaxed) != u64::MAX || self.wanted.load(Ordering::Relaxed)
     }
 
     /// Whether it is a compute pipeline.
@@ -316,12 +328,18 @@ pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
     let frame = crate::frame::current();
     if p.asked.load(Ordering::Relaxed) == u64::MAX
         && p.asked.compare_exchange(u64::MAX, frame, Ordering::Relaxed, Ordering::Relaxed).is_ok()
-        && let Some(base) = &p.base
     {
-        // The next start makes the variant with its pipeline ([`listed`]).
-        super::created::note_quad(&base.key);
+        if let Some(base) = &p.base {
+            // The next start makes the variant with its pipeline ([`listed`]).
+            super::created::note_quad(&base.key);
+        }
+        if !p.computes() {
+            // The next start makes it and keeps it ([`listed`]).
+            super::created::note_drawn(&p.key);
+        }
     }
     if p.made.get().is_none() {
+        let _spent = Spent::begin();
         start(p, REQUESTED);
         if waits_for_all() {
             wait_for(p, frame);
@@ -796,8 +814,9 @@ pub(crate) fn shared(p: Pending) -> Arc<Pending> {
 /// Hands `p` to the workers unless it is queued or made, or one of its
 /// shaders is skipped (`YOTIKZ_SKIP_PIPELINES`).
 fn queue(p: &Arc<Pending>) {
-    // One made and released already has its blob: its first draw makes it.
-    if p.warmed.load(Ordering::Relaxed) {
+    // One made and released already has its blob: its first draw makes it,
+    // unless draws of earlier runs asked for it ([`listed`]).
+    if p.warmed.load(Ordering::Relaxed) && !p.wanted.load(Ordering::Relaxed) {
         return;
     }
     if super::skipped_shader(&p.shaders).is_none() && !p.shaders.is_empty() {
@@ -844,7 +863,26 @@ fn listed() {
             .filter(|listed| with_variant.contains(&listed.key()))
             .filter_map(|listed| Some(listed.graphics()?.target_set()))
             .collect();
-        let [mut queued, mut variants, mut without_shader] = [0u64; 3];
+        let (drawn, drawn_listed) = super::created::drawn();
+        let [mut queued, mut variants, mut without_shader, mut wanted] = [0u64; 4];
+        // Those draws of earlier runs asked for are queued first and kept
+        // ([`Pending::wanted`]), the rest after them. Marked under the
+        // queue's lock, where a worker making it chooses to release it: one
+        // released before is queued again ([`queue`]), one released after
+        // is not.
+        let mut later = Vec::with_capacity(list.len());
+        let mut put = |p: Arc<Pending>| {
+            if drawn.contains(&p.key) {
+                {
+                    let _queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
+                    p.wanted.store(true, Ordering::Relaxed);
+                }
+                queue(&p);
+                wanted += 1;
+            } else {
+                later.push(p);
+            }
+        };
         for listed in &list {
             let shaders: Option<Vec<Arc<Shader>>> = listed
                 .shaders
@@ -858,12 +896,16 @@ fn listed() {
             let graphics = listed.graphics();
             let variant = graphics.as_ref().is_some_and(|g| target_sets.contains(&g.target_set()));
             let p = shared(Pending::new(shaders, graphics));
-            queue(&p);
             queued += 1;
             if variant {
-                queue(&shared(Pending::quad_of(&p)));
+                put(shared(Pending::quad_of(&p)));
                 variants += 1;
             }
+            put(p);
+        }
+        drop(put);
+        for p in &later {
+            queue(p);
         }
         tracing::info!(
             listed = list.len(),
@@ -871,6 +913,8 @@ fn listed() {
             quad_mask_variants = variants,
             their_target_sets = target_sets.len(),
             without_a_stored_shader = without_shader,
+            drawn_with_in_earlier_runs = drawn_listed,
+            made_first_and_kept = wanted,
             ms = began.elapsed().as_millis() as u64,
             "pipelines: those of the title's creations in earlier runs are queued"
         );
@@ -933,6 +977,69 @@ pub fn wait_until_all_made() {
         queued_at_its_start = waiting,
         ms = began.elapsed().as_millis() as u64,
         "pipelines: the title's render phases are built, it was held until every queued pipeline was made"
+    );
+}
+
+/// What title threads spent on pipelines a draw or dispatch asked for
+/// before they were made ([`ready`]): the time, summed over the threads, in
+/// microseconds, and the asks.
+static SPENT_US: AtomicU64 = AtomicU64::new(0);
+static SPENT_ASKS: AtomicU64 = AtomicU64::new(0);
+
+/// An ask for a pipeline not made yet, counted into [`SPENT_US`] when dropped.
+struct Spent(Instant);
+
+impl Spent {
+    fn begin() -> Spent {
+        SPENT_ASKS.fetch_add(1, Ordering::Relaxed);
+        Spent(Instant::now())
+    }
+}
+
+impl Drop for Spent {
+    fn drop(&mut self) {
+        SPENT_US.fetch_add(self.0.elapsed().as_micros() as u64, Ordering::Relaxed);
+    }
+}
+
+/// A present this long or longer after the one before is a hitch ([`presented`]).
+const HITCH: Duration = Duration::from_millis(250);
+
+/// Called at each of the title's presents with the time since the one
+/// before. After a hitch in play (not while the title is held at its menu or
+/// its loading screen), a line says what title threads spent meanwhile on
+/// pipelines not made yet, how many of those they made themselves, and the
+/// host pipelines made meanwhile by anyone, from their blobs and compiled:
+/// a hitch they do not account for was something else. The first 100 are
+/// said, then one in ten.
+pub(crate) fn presented(since: Duration) {
+    static AT: Mutex<[u64; 5]> = Mutex::new([0; 5]);
+    static SAID: AtomicU64 = AtomicU64::new(0);
+    let now = [
+        SPENT_US.load(Ordering::Relaxed),
+        SPENT_ASKS.load(Ordering::Relaxed),
+        MADE_HERE.load(Ordering::Relaxed),
+        super::blobs::LOADED.load(Ordering::Relaxed),
+        super::blobs::MADE.load(Ordering::Relaxed),
+    ];
+    let before = std::mem::replace(&mut *AT.lock().unwrap_or_else(|e| e.into_inner()), now);
+    if since < HITCH || HOLD.load(Ordering::Relaxed) || AT_PHASES.load(Ordering::Relaxed) {
+        return;
+    }
+    let n = SAID.fetch_add(1, Ordering::Relaxed);
+    if n >= 100 && n % 10 != 0 {
+        return;
+    }
+    let d = |i: usize| now[i].saturating_sub(before[i]);
+    tracing::info!(
+        "hitch: {:.0} ms between presents; title threads meanwhile: {:.0} ms (summed over threads) on {} pipelines          not made yet, {} made by them; host pipelines made meanwhile: {} from their blobs, {} compiled; {} queued",
+        since.as_secs_f64() * 1e3,
+        d(0) as f64 / 1e3,
+        d(1),
+        d(2),
+        d(3),
+        d(4),
+        waiting(),
     );
 }
 
@@ -1006,11 +1113,11 @@ fn progress_panel(made: u64, of: u64) -> crate::overlay::Panel {
             Row {
                 band: Band::Plain,
                 spans: vec![
-                    Span { column: 0, text: "Compiling pipelines".into(), tone: Tone::Text },
+                    Span { column: 0, text: "Preparing shaders".into(), tone: Tone::Text },
                     Span { column: COLUMNS - count.len() as u16, text: count, tone: Tone::Value },
                 ],
             },
-            Row { band: Band::Meter { parts: vec![(filled, [120, 170, 255])], mark: None, thick: 4 }, spans: Vec::new() },
+            Row { band: Band::Meter { parts: vec![(filled, [34, 197, 94])], mark: None, thick: 4 }, spans: Vec::new() },
         ],
     }
 }

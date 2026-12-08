@@ -1,6 +1,6 @@
 //! Panels of text the layer draws over the frame it presents: the settings
 //! menu (`yotikz_hle::settings`) in the middle, the performance panel
-//! ([`perf`]) in the top left corner, and the pipelines' progress
+//! ([`perf`]) in the top right corner, and the pipelines' progress
 //! (`crate::pipeline`) in the middle of the top, each shown and hidden on
 //! its own.
 //! Drawn on the host side, at the output size, after the title's frame is
@@ -88,7 +88,7 @@ pub struct Panel {
 }
 
 /// A place a panel is drawn at, each with a panel of its own: the middle
-/// of the output (the menu's, [`show`]), its top left corner
+/// of the output (the menu's, [`show`]), its top right corner
 /// ([`show_in_corner`]) and the middle of its top ([`show_at_top`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Place {
@@ -140,7 +140,7 @@ pub fn hide() {
     take_away(Place::Middle);
 }
 
-/// Shows `panel` in the top left corner from the next present on, in place
+/// Shows `panel` in the top right corner from the next present on, in place
 /// of the one shown there.
 pub(crate) fn show_in_corner(panel: Panel) {
     put(Place::Corner, panel);
@@ -187,19 +187,22 @@ struct Look {
     margin: u32,
     /// A plain row's height.
     row: u32,
-    /// A line around the panel.
+    /// A thin line around the panel.
     border: bool,
+    /// The width of the green stripe down the panel's left side, inside its
+    /// margin (0: none).
+    stripe: u32,
 }
 
 impl Look {
     /// The settings menu's, at a whole scale.
     fn menu(scale: u32) -> Look {
-        Look { scale: scale as f32, margin: MARGIN, row: ROW_H, border: true }
+        Look { scale: scale as f32, margin: MARGIN, row: ROW_H, border: true, stripe: 6 }
     }
 
     /// The corner panel's: closer set, with no line around it.
     fn corner(scale: f32) -> Look {
-        Look { scale, margin: 12, row: 22, border: false }
+        Look { scale, margin: 12, row: 22, border: false, stripe: 3 }
     }
 
     /// A length before scaling, in the picture's pixels.
@@ -208,12 +211,14 @@ impl Look {
     }
 }
 
-// Yotikz's colours: the app's dark ground with its green (PLAY's) for the frame, the title
-// and the row the cursor is on, and values in green as the app shows them.
+// Yotikz's look, the app's: its dark ground, a stripe of its green (PLAY's) down the left side
+// in place of a frame all round, the title row underlined in that green, the cursor's row a
+// green band with a mark at its left end, dashed rules, and values in green.
 const BACKGROUND: [u8; 3] = [13, 16, 23];
-const BORDER: [u8; 3] = [34, 160, 84];
+const BORDER: [u8; 3] = [36, 44, 60];
+const ACCENT: [u8; 3] = [34, 197, 94];
 const TITLE_BAND: [u8; 3] = [18, 40, 30];
-const SELECTED_BAND: [u8; 3] = [26, 78, 52];
+const SELECTED_BAND: [u8; 3] = [24, 62, 44];
 const RULE: [u8; 3] = [44, 53, 72];
 const MARK: [u8; 3] = [240, 244, 250];
 
@@ -294,9 +299,10 @@ fn raster(panel: &Panel, look: Look) -> Picture {
     if look.border {
         fill(0, 0, width, one, BORDER);
         fill(0, height - one, width, height, BORDER);
-        fill(0, 0, one, height, BORDER);
         fill(width - one, 0, width, height, BORDER);
     }
+    let stripe = px(look.stripe);
+    fill(0, 0, stripe, height, ACCENT);
     let mut y = top(panel, &look);
     // Text, drawn once the bands are down: column, top before scaling, the
     // glyphs' size (1, or 2 for a head row's first span), text, colour.
@@ -305,11 +311,24 @@ fn raster(panel: &Panel, look: Look) -> Picture {
         let rh = row_height(&row.band, &look);
         let (y0, y1) = (px(y), px(y + rh));
         match &row.band {
-            Band::Title => fill(one, y0, width - one, y1, TITLE_BAND),
-            Band::Selected => fill(px(look.margin / 2), y0, width - px(look.margin / 2), y1, SELECTED_BAND),
+            Band::Title => {
+                fill(stripe, y0, width - one, y1, TITLE_BAND);
+                fill(stripe, y1.saturating_sub(2 * one), width - one, y1, ACCENT);
+            }
+            Band::Selected => {
+                fill(stripe, y0, width - px(look.margin / 2), y1, SELECTED_BAND);
+                // The mark, between the stripe and the text.
+                let (x0, x1) = (px(look.stripe + 4), px(look.stripe + 8));
+                fill(x0, px(y + 5), x1.max(x0 + one), px(y + rh - 5), ACCENT);
+            }
             Band::Rule => {
+                // Dashes of four, two apart, before scaling.
                 let line = px(y + rh / 2);
-                fill(px(look.margin), line, width - px(look.margin), line + one, RULE);
+                let mut x = look.margin;
+                while x < w - look.margin {
+                    fill(px(x), line, px((x + 4).min(w - look.margin)), line + one, RULE);
+                    x += 6;
+                }
             }
             Band::Bars(bars) => {
                 // A baseline, and the bars standing on it in slots of three
@@ -637,7 +656,7 @@ mod copy {
         }
         let (x, y) = match place {
             Place::Middle => ((width - f.Width) / 2, (height - f.Height) / 2),
-            Place::Corner => (inset, inset),
+            Place::Corner => (width - f.Width - inset, inset),
             Place::Top => ((width - f.Width) / 2, inset),
         };
         let from = D3D12_TEXTURE_COPY_LOCATION {

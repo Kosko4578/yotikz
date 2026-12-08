@@ -594,6 +594,11 @@ pub(crate) fn making() -> u64 {
     make::waiting()
 }
 
+/// The title presented a frame `since` the one before (`make::presented`).
+pub(crate) fn presented(since: std::time::Duration) {
+    make::presented(since);
+}
+
 /// Host pipelines, for the performance panel: made (compiled by the
 /// driver) and loaded from the library since the start; being made now (our
 /// translation and the driver's compile), and queued and not made yet.

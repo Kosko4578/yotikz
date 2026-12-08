@@ -5,7 +5,7 @@
 
 use crate::find::GAME_EXE;
 use crate::libraries::{SETS, missing};
-use crate::options::Options;
+use crate::options::{Options, game_frame_rate};
 use std::ffi::OsString;
 use std::io::Write;
 use std::os::windows::process::CommandExt;
@@ -69,15 +69,19 @@ pub fn args(o: &Options, exe: &Path) -> Vec<OsString> {
     args
 }
 
-/// The layer's switches: its folders, the frame-rate cap, the output size, DLSS's and FSR's
+/// The layer's switches: its folders, the frame-rate cap (the game's step, and the layer's clock's
+/// cap for one between its steps), the output size, DLSS's and FSR's
 /// folders (Streamline's, `bin\streamline`, it finds by itself), the add-ons owned, and the
 /// bindings of mouse and keyboard.
 pub fn env(l: &Layout, o: &Options) -> Vec<(&'static str, OsString)> {
     let mut env: Vec<(&'static str, OsString)> = vec![
         ("YOTIKZ_CACHE_DIR", l.here.join("cache").into()),
         ("YOTIKZ_DATA_DIR", l.data().into()),
-        ("YOTIKZ_FRAME_RATE", o.frame_rate.to_string().into()),
+        ("YOTIKZ_FRAME_RATE", game_frame_rate(o.frame_rate).to_string().into()),
     ];
+    if game_frame_rate(o.frame_rate) != o.frame_rate {
+        env.push(("YOTIKZ_FRAME_CAP", o.frame_rate.to_string().into()));
+    }
     if let Some(size) = &o.resolution {
         env.push(("YOTIKZ_RESOLUTION", size.into()));
     }
@@ -230,6 +234,7 @@ mod tests {
         assert_eq!(get("YOTIKZ_CACHE_DIR"), Some("D:\\yotikz\\cache"));
         assert_eq!(get("YOTIKZ_DATA_DIR"), Some("D:\\yotikz\\data"));
         assert_eq!(get("YOTIKZ_FRAME_RATE"), Some("30"));
+        assert_eq!(get("YOTIKZ_FRAME_CAP"), None, "30 is a step of the game's");
         assert_eq!(get("YOTIKZ_RESOLUTION"), Some("1920x1080"));
         assert_eq!(get("YOTIKZ_DLSS_PATH"), Some("D:\\yotikz\\bin\\dlss"));
         assert_eq!(get("YOTIKZ_FSR_PATH"), Some("D:\\yotikz\\bin\\fsr"));
@@ -237,6 +242,10 @@ mod tests {
         assert_eq!(get("YOTIKZ_MNK_BINDINGS"), None, "mouse and keyboard off");
         let plain: Vec<&str> = super::env(&l, &Options::default()).into_iter().map(|(k, _)| k).collect();
         assert!(!plain.contains(&"YOTIKZ_RESOLUTION") && !plain.contains(&"YOTIKZ_OWNED"));
+        let fifty = Options { frame_rate: 50, ..Options::default() };
+        let env: Vec<(&str, String)> = super::env(&l, &fifty).into_iter().map(|(k, v)| (k, v.to_string_lossy().into_owned())).collect();
+        let get = |k: &str| env.iter().find(|(n, _)| *n == k).map(|(_, v)| v.as_str());
+        assert_eq!((get("YOTIKZ_FRAME_RATE"), get("YOTIKZ_FRAME_CAP")), (Some("60"), Some("50")));
     }
 
     #[test]

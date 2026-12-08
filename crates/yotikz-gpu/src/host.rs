@@ -11924,6 +11924,7 @@ impl Meter {
         let now = std::time::Instant::now();
         if let Some(before) = self.presented.replace(now) {
             self.intervals.push((now - before).as_micros().min(u128::from(u32::MAX)) as u32);
+            crate::pipeline::presented(now - before);
         }
         #[cfg(feature = "diagnostics")]
         tracing::trace!(target: "yotikz_gpu::frame", token = crate::frame::current(), "present: counted");

@@ -15,6 +15,15 @@ pub const RESOLUTIONS: [&str; 5] = ["3840x2160", "2560x1440", "1920x1080", "1664
 pub const ADDONS: [(&str, &str, &str); 2] =
     [("ultimate", "9PN4LLBR8RCH", "the Ultimate upgrade"), ("vcp", "9PLVSSH8849X", "the VCP add-on")];
 
+/// The frame-rate caps offered: the game's own steps (30, 40, 60) and 50, between them, which the
+/// layer's clock keeps to while the game is set to the step above it ([`game_frame_rate`]).
+pub const FRAME_RATES: [u32; 4] = [30, 40, 50, 60];
+
+/// The game's own setting for the cap `fps`: the least of its steps at or above it.
+pub fn game_frame_rate(fps: u32) -> u32 {
+    [30, 40, 60].into_iter().find(|&step| step >= fps).unwrap_or(60)
+}
+
 /// The stream budgets offered in the app, in MB (any other number can be written by hand).
 pub const STREAM_BUDGETS: [u64; 8] = [1500, 2000, 2500, 3000, 3500, 4000, 5000, 6000];
 
@@ -63,8 +72,8 @@ game_dir =
 ; 16 GB of RAM).
 console = series-x
 
-; Frames a second the game aims for: 30, 40, 60. The game's own is 30. It wins over the
-; frame-rate cap of the menu in the game (F10).
+; Frames a second the game aims for: 30, 40, 50, 60. The game's own is 30. 50 sets the game to
+; 60 and the layer's clock to 50. It wins over the frame-rate cap of the menu in the game (F10).
 frame_rate = 60
 
 ; The output size the game renders at: default, or one of 3840x2160, 2560x1440, 1920x1080,
@@ -115,9 +124,9 @@ impl Options {
             let value = value.split([';', '#']).next().unwrap_or("").trim().to_ascii_lowercase();
             match key.as_str() {
                 "frame_rate" => {
-                    o.frame_rate = match value.as_str() {
-                        "30" | "40" | "60" => value.parse().unwrap_or(60),
-                        _ => return Err(format!("frame_rate is 30, 40 or 60, not {value}")),
+                    o.frame_rate = match value.parse() {
+                        Ok(fps) if FRAME_RATES.contains(&fps) => fps,
+                        _ => return Err(format!("frame_rate is 30, 40, 50 or 60, not {value}")),
                     }
                 }
                 "resolution" => {

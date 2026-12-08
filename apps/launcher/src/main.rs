@@ -18,7 +18,7 @@ mod options;
 mod play;
 mod system;
 
-use options::{ADDONS, Options, RESOLUTIONS, STREAM_BUDGETS};
+use options::{ADDONS, FRAME_RATES, Options, RESOLUTIONS, STREAM_BUDGETS};
 use play::Layout;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -521,7 +521,7 @@ fn step(o: &mut Options, i: usize, back: bool) {
             sizes.extend(RESOLUTIONS.iter().map(|s| Some((*s).to_owned())));
             o.resolution = cycle(&sizes, &o.resolution, back);
         }
-        2 => o.frame_rate = cycle(&[30, 40, 60], &o.frame_rate, back),
+        2 => o.frame_rate = cycle(&FRAME_RATES, &o.frame_rate, back),
         3 => {
             let mut budgets: Vec<Option<u64>> = vec![None];
             budgets.extend(STREAM_BUDGETS.iter().map(|&mb| Some(mb)));
@@ -951,7 +951,7 @@ mod tests {
     /// `options.ini` takes.
     #[test]
     fn every_row_cycles_through_its_values() {
-        for (i, count) in [(0, 2), (1, 1 + RESOLUTIONS.len()), (2, 3), (3, 1 + STREAM_BUDGETS.len()), (4, 2), (5, 2), (6, 2 + ADDONS.len())] {
+        for (i, count) in [(0, 2), (1, 1 + RESOLUTIONS.len()), (2, FRAME_RATES.len()), (3, 1 + STREAM_BUDGETS.len()), (4, 2), (5, 2), (6, 2 + ADDONS.len())] {
             let start = Options::default();
             let mut o = start.clone();
             let mut seen = Vec::new();

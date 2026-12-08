@@ -1,4 +1,4 @@
-//! The performance panel, in the output's top left corner
+//! The performance panel, in the output's top right corner
 //! ([`super::show_in_corner`]): the title's frame rate and frame time over
 //! the last second (with the rate frame generation presents at, while it
 //! runs, in brackets after the title's) and a graph of the last frames'

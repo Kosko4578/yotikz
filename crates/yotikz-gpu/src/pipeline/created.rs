@@ -25,10 +25,12 @@
 //! those creations again, and the files are then to be deleted for a run
 //! to write anew.
 //!
-//! Three files beside the pipelines' blobs. [`FILE`]: [`TAG`], then each record
+//! Four files beside the pipelines' blobs. [`FILE`]: [`TAG`], then each record
 //! behind its length. [`SHADERS_FILE`]: the containers the records name.
 //! [`QUADS_FILE`]: the keys of the pipelines a draw asked a quad mask
-//! variant of, which the title says only at the draw ([`note_quad`]). A
+//! variant of, which the title says only at the draw ([`note_quad`]).
+//! [`DRAWN_FILE`]: the keys of the graphics pipelines draws asked for, once
+//! per run ([`note_drawn`]), which the next start makes and keeps ([`drawn`]). A
 //! run appends what the files lack; creations are told apart by the key a
 //! title pipeline has across runs (`make::key_of`: the title's bytes can
 //! differ in their padding). The creating thread only puts its record
@@ -58,6 +60,17 @@ const SHADERS_FILE: &str = "created-shaders.bin";
 const SHADERS_TAG: &[u8; 8] = b"VICPSHD1";
 /// The keys of the pipelines a draw asked a quad mask variant of, a line each.
 const QUADS_FILE: &str = "quad-pipelines.txt";
+/// The keys of the graphics pipelines draws asked for: a line each, a run
+/// appending each key once (a key's lines are the runs that drew with it);
+/// a line can carry such a count after the key, as [`drawn`] writes when it
+/// folds the file.
+const DRAWN_FILE: &str = "drawn-pipelines.txt";
+/// The most pipelines [`drawn`] names, those drawn with in the most runs:
+/// each is made from its blob at the start and kept for the run (the
+/// driver's code, some 40 KB each on the RTX 4060: 74,524 blobs in 2.9 GB).
+const DRAWN_MOST: usize = 20_000;
+/// Lines past which [`drawn`] folds the file into one line a key.
+const DRAWN_FOLD_PAST: usize = 200_000;
 
 /// The stages a record names, by their number in it.
 const STAGES: [&str; 8] = ["vertex", "pixel", "domain", "hull", "geometry", "compute", "amplification", "mesh"];
@@ -143,7 +156,8 @@ impl Record {
 
 /// This run's creations: their keys and their shaders' hashes, and what
 /// of them is not looked up in the files yet (records by key, containers
-/// by hash); and the pipelines a draw asked a quad mask variant of.
+/// by hash); the pipelines a draw asked a quad mask variant of; and the
+/// graphics pipelines draws asked for, and those not written yet.
 #[derive(Default)]
 struct Noted {
     keys: HashSet<String>,
@@ -152,6 +166,8 @@ struct Noted {
     fresh_shaders: Vec<(String, Vec<u8>)>,
     quads: HashSet<String>,
     fresh_quads: Vec<String>,
+    drawn: HashSet<String>,
+    fresh_drawn: Vec<String>,
 }
 
 static NOTED: Mutex<Option<Noted>> = Mutex::new(None);
@@ -188,13 +204,23 @@ pub(crate) fn note_quad(key: &str) {
     }
 }
 
+/// A draw asked for the graphics pipeline with `key`, the first time this run.
+pub(crate) fn note_drawn(key: &str) {
+    if super::blobs::dir().is_none() {
+        return;
+    }
+    let mut noted = NOTED.lock().unwrap_or_else(|e| e.into_inner());
+    let noted = noted.get_or_insert_with(Noted::default);
+    if noted.drawn.insert(key.to_owned()) {
+        noted.fresh_drawn.push(key.to_owned());
+    }
+}
+
 /// Whether anything waits for a save.
 pub(crate) fn waiting() -> bool {
-    NOTED
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_ref()
-        .is_some_and(|n| !n.fresh.is_empty() || !n.fresh_shaders.is_empty() || !n.fresh_quads.is_empty())
+    NOTED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|n| {
+        !n.fresh.is_empty() || !n.fresh_shaders.is_empty() || !n.fresh_quads.is_empty() || !n.fresh_drawn.is_empty()
+    })
 }
 
 /// The files as the saves of this run know them: the keys of the list's
@@ -238,17 +264,33 @@ pub(crate) fn save() -> Option<std::io::Result<(usize, usize)>> {
     let dir = super::blobs::dir()?;
     // Held over the writes: one save at a time.
     let mut disk = DISK.lock().unwrap_or_else(|e| e.into_inner());
-    let (fresh, fresh_shaders, fresh_quads) = {
+    let (fresh, fresh_shaders, fresh_quads, fresh_drawn) = {
         let mut noted = NOTED.lock().unwrap_or_else(|e| e.into_inner());
         let noted = noted.as_mut()?;
         (
             std::mem::take(&mut noted.fresh),
             std::mem::take(&mut noted.fresh_shaders),
             std::mem::take(&mut noted.fresh_quads),
+            std::mem::take(&mut noted.fresh_drawn),
         )
     };
-    if fresh.is_empty() && fresh_shaders.is_empty() && fresh_quads.is_empty() {
+    if fresh.is_empty() && fresh_shaders.is_empty() && fresh_quads.is_empty() && fresh_drawn.is_empty() {
         return None;
+    }
+    // This run's lines, whatever the file holds: a key's lines count the runs that drew with it.
+    if !fresh_drawn.is_empty() {
+        let written = std::fs::OpenOptions::new().create(true).append(true).open(dir.join(DRAWN_FILE)).and_then(|mut file| {
+            file.write_all(fresh_drawn.iter().map(|key| format!("{key}\n")).collect::<String>().as_bytes())
+        });
+        if let Err(e) = written {
+            if let Some(noted) = NOTED.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                noted.fresh_shaders.extend(fresh_shaders);
+                noted.fresh.extend(fresh);
+                noted.fresh_quads.extend(fresh_quads);
+                noted.fresh_drawn.extend(fresh_drawn);
+            }
+            return Some(Err(e));
+        }
     }
     let disk = disk.get_or_insert_with(|| {
         let (records, whole) = parse(&std::fs::read(dir.join(FILE)).unwrap_or_default());
@@ -338,6 +380,55 @@ pub(crate) fn quads() -> HashSet<String> {
     let Some(dir) = super::blobs::dir() else { return HashSet::new() };
     let listed = std::fs::read_to_string(dir.join(QUADS_FILE)).unwrap_or_default();
     listed.lines().filter(|l| !l.is_empty()).map(str::to_owned).collect()
+}
+
+/// The keys of the graphics pipelines the start makes and keeps: of those
+/// draws asked for in earlier runs ([`DRAWN_FILE`]), the [`DRAWN_MOST`]
+/// drawn with in the most runs, the latest first among equals; and how many
+/// keys the file names. A file of more than [`DRAWN_FOLD_PAST`] lines is
+/// written anew with a line a key, its count after it.
+pub(crate) fn drawn() -> (HashSet<String>, usize) {
+    let Some(dir) = super::blobs::dir() else { return (HashSet::new(), 0) };
+    // A save appends under the same lock.
+    let _disk = DISK.lock().unwrap_or_else(|e| e.into_inner());
+    let path = dir.join(DRAWN_FILE);
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    let (ranked, lines) = rank_drawn(&text);
+    if lines > DRAWN_FOLD_PAST {
+        // Least first, so that the order among equals stays the latest last.
+        let folded: String = ranked.iter().rev().map(|(key, runs)| format!("{key} {runs}\n")).collect();
+        let tmp = path.with_extension("tmp");
+        if let Err(e) = std::fs::write(&tmp, folded).and_then(|()| std::fs::rename(&tmp, &path)) {
+            let _ = std::fs::remove_file(&tmp);
+            tracing::warn!(error = %e, "pipelines drawn with: the list was not folded, it is read whole at each start");
+        }
+    }
+    let total = ranked.len();
+    (ranked.into_iter().take(DRAWN_MOST).map(|(key, _)| key.to_owned()).collect(), total)
+}
+
+/// The keys of a [`DRAWN_FILE`]'s text with the runs that drew with each,
+/// the most first and the latest first among equals; and its lines with a
+/// key. A line is a key (32 hex digits), then a count of runs or nothing
+/// (one run); other lines are passed over.
+fn rank_drawn(text: &str) -> (Vec<(&str, u64)>, usize) {
+    // Per key: its runs, and the last line it is on.
+    let mut runs: HashMap<&str, (u64, usize)> = HashMap::new();
+    let mut lines = 0;
+    for (at, line) in text.lines().enumerate() {
+        let mut words = line.split_whitespace();
+        let Some(key) = words.next().filter(|k| k.len() == 32 && k.bytes().all(|b| b.is_ascii_hexdigit())) else {
+            continue;
+        };
+        let count = words.next().and_then(|c| c.parse::<u64>().ok()).unwrap_or(1).max(1);
+        let entry = runs.entry(key).or_insert((0, at));
+        entry.0 += count;
+        entry.1 = at;
+        lines += 1;
+    }
+    let mut ranked: Vec<(&str, u64, usize)> = runs.into_iter().map(|(key, (n, at))| (key, n, at)).collect();
+    ranked.sort_unstable_by(|a, b| b.1.cmp(&a.1).then(b.2.cmp(&a.2)));
+    (ranked.into_iter().map(|(key, n, _)| (key, n)).collect(), lines)
 }
 
 /// One creation read back from the file.
@@ -483,4 +574,29 @@ fn parse(bytes: &[u8]) -> (Vec<Listed>, u64) {
 pub(crate) fn list() -> Vec<Listed> {
     let Some(dir) = super::blobs::dir() else { return Vec::new() };
     parse(&std::fs::read(dir.join(FILE)).unwrap_or_default()).0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rank_drawn;
+
+    const A: &str = "0123456789abcdef0123456789abcdef";
+    const B: &str = "fedcba9876543210fedcba9876543210";
+    const C: &str = "00000000000000000000000000000000";
+
+    #[test]
+    fn the_keys_drawn_with_in_the_most_runs_come_first() {
+        let text = format!("{A}\n{B}\n{C}\n{B}\nnot a key\n{C} 1\n{A} 0\n");
+        let (ranked, lines) = rank_drawn(&text);
+        assert_eq!(lines, 6, "the line that is no key is passed over");
+        // B and C two runs each, C the later; A two (a count of 0 is one run), on the last line.
+        assert_eq!(ranked, vec![(A, 2), (C, 2), (B, 2)]);
+    }
+
+    #[test]
+    fn a_folded_line_carries_its_runs() {
+        let text = format!("{B} 5\n{A} 2\n{A}\n");
+        let (ranked, lines) = rank_drawn(&text);
+        assert_eq!((ranked, lines), (vec![(B, 5), (A, 3)], 3));
+    }
 }

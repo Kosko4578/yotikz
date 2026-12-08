@@ -275,14 +275,14 @@ fn show(s: &State) {
     let at = s.menu.cursor[page].min(list.len().saturating_sub(1));
     let top = s.menu.top[page];
     let mut rows = Vec::new();
-    let mut title = vec![span(1, "Settings", Tone::Heading)];
+    let mut title = vec![span(1, "YOTIKZ", Tone::Value), span(8, "Settings", Tone::Heading)];
     let mut column = 46;
     for (i, name) in ["Picture", "Untested"].iter().enumerate() {
         let tone = if i == page { Tone::Value } else { Tone::Dim };
         let text = if i == page {
-            format!("[{name}]")
+            name.to_ascii_uppercase()
         } else {
-            format!(" {name} ")
+            (*name).to_owned()
         };
         let width = text.len() as u16 + 2;
         title.push(span(column, text, tone));

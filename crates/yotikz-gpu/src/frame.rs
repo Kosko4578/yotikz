@@ -49,11 +49,16 @@ pub(crate) extern "system" fn set_interval(
     _period: u32,
     _flags: u32,
 ) -> HRESULT {
-    let interval = match length {
+    let asked = match length {
         0 => SIXTIETH,
         us => Duration::from_micros(u64::from(us)),
     };
-    tracing::info!(?interval, "frame interval: asked by the title");
+    let interval = paced(asked);
+    if interval == asked {
+        tracing::info!(interval = ?asked, "frame interval: asked by the title");
+    } else {
+        tracing::info!(?asked, ?interval, "frame interval: asked by the title, the clock ticks at the cap (YOTIKZ_FRAME_CAP)");
+    }
     // A new interval starts from now, after the last tick handed out.
     let first = LAST
         .iter()
@@ -70,7 +75,22 @@ pub(crate) extern "system" fn set_interval(
 
 /// The clock's interval now (a sixtieth before the title set one).
 fn clock_interval() -> Duration {
-    clock().as_ref().map_or(SIXTIETH, |c| c.interval)
+    clock().as_ref().map_or_else(|| paced(SIXTIETH), |c| c.interval)
+}
+
+/// The interval the clock ticks at for one the title asks for: never
+/// shorter than `YOTIKZ_FRAME_CAP` frames a second allow. A cap between the
+/// title's own steps (30, 40 and 60, from which it makes its game clock's
+/// least step as well): the title is given the step above it, and a frame
+/// that takes longer than that step is one it moves its world for, as when
+/// the card is slow. The clock never ticks faster than the title asks.
+fn paced(asked: Duration) -> Duration {
+    static LEAST: std::sync::OnceLock<Option<Duration>> = std::sync::OnceLock::new();
+    let least = *LEAST.get_or_init(|| {
+        let cap = std::env::var("YOTIKZ_FRAME_CAP").ok()?.trim().parse::<u32>().ok().filter(|c| (1..=1000).contains(c))?;
+        Some(Duration::from_nanos(1_000_000_000 / u64::from(cap)))
+    });
+    least.map_or(asked, |least| asked.max(least))
 }
 
 /// Device method: events are scheduled at every tick.
@@ -104,7 +124,7 @@ fn next_tick(kind: u32) -> (u64, Duration) {
     let mut clock = clock();
     let c = clock.get_or_insert_with(|| Clock {
         start: Instant::now(),
-        interval: SIXTIETH,
+        interval: paced(SIXTIETH),
         first: 0,
     });
     let elapsed = c.start.elapsed().as_nanos();
