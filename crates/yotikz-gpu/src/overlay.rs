@@ -208,22 +208,24 @@ impl Look {
     }
 }
 
-const BACKGROUND: [u8; 3] = [16, 18, 24];
-const BORDER: [u8; 3] = [58, 74, 102];
-const TITLE_BAND: [u8; 3] = [26, 32, 46];
-const SELECTED_BAND: [u8; 3] = [36, 54, 86];
-const RULE: [u8; 3] = [46, 54, 70];
-const MARK: [u8; 3] = [238, 241, 246];
+// Yotikz's colours: the app's dark ground with its green (PLAY's) for the frame, the title
+// and the row the cursor is on, and values in green as the app shows them.
+const BACKGROUND: [u8; 3] = [13, 16, 23];
+const BORDER: [u8; 3] = [34, 160, 84];
+const TITLE_BAND: [u8; 3] = [18, 40, 30];
+const SELECTED_BAND: [u8; 3] = [26, 78, 52];
+const RULE: [u8; 3] = [44, 53, 72];
+const MARK: [u8; 3] = [240, 244, 250];
 
 fn tone(tone: Tone) -> [u8; 3] {
     match tone {
-        Tone::Heading => [238, 241, 246],
-        Tone::Text => [214, 220, 230],
-        Tone::Dim => [128, 138, 152],
-        Tone::Value => [146, 210, 255],
-        Tone::Fixed => [228, 182, 100],
-        Tone::Now => [132, 204, 148],
-        Tone::Later => [212, 170, 112],
+        Tone::Heading => [240, 244, 250],
+        Tone::Text => [214, 222, 234],
+        Tone::Dim => [116, 128, 148],
+        Tone::Value => [110, 231, 160],
+        Tone::Fixed => [240, 182, 84],
+        Tone::Now => [96, 170, 245],
+        Tone::Later => [224, 168, 104],
         Tone::Rgb(colour) => colour,
     }
 }

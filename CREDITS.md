@@ -1,8 +1,24 @@
 # Credits
 
-This repository was restarted with a single first commit on 2026-12-01. The code is the work of
-everyone below, who wrote the commits of the history before that, and of the projects named in
-the README's Credits section. Thank you.
+Yotikz is a fork of **larp** (its commit 67a25de, 2026-12-05), itself a modified
+[VIctory](https://github.com/Marvisak/VIctory) by Marvisak and its contributors. Nearly all of the
+layer is their work, under the GNU General Public License, version 3 or later. larp names, and
+Yotikz keeps naming:
+
+- **VIctory** by Marvisak and its contributors: the base of everything here.
+- **[XCL](https://github.com/ivall/xcl)** by ivall and its contributors (GPL-2.0-only): a reference
+  for how the same title behaves under another layer; fixes inspired by it were written anew.
+- **[Darner](https://git.gtahub.st/TrustNo1/Darner)** by TrustNo1 and its contributors (GPL-3.0):
+  the mouse and keyboard support (the bindings, the 1:1 look hook, the map and menu hooks) came
+  from its v2026.12.04.01 release. Its contributors are listed below.
+
+What Yotikz adds: the app (`apps/launcher`), its own look for the layer's panels, and the changes
+listed in the history of this repository.
+
+## Darner's contributors
+
+Darner's repository was restarted with a single first commit on 2026-12-01. Its code is the work of
+everyone below, who wrote the commits of the history before that. Thank you.
 
 The graphics-heap twin, the 256-byte constant buffers and the conditional flag stores come from a contributor's performance fork (the "scarlett" branch, 2026-12-02).
 
