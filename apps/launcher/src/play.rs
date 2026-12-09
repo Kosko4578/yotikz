@@ -115,6 +115,9 @@ pub fn env(l: &Layout, o: &Options) -> Vec<(&'static str, OsString)> {
     if o.mouse_keyboard && l.bindings().is_file() {
         env.push(("YOTIKZ_MNK_BINDINGS", l.bindings().into()));
     }
+    if o.fast_math {
+        env.push(("YOTIKZ_FAST_MATH", "1".into()));
+    }
     env
 }
 

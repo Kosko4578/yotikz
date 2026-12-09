@@ -45,6 +45,9 @@ pub struct Options {
     /// Whether frame generation is on from the start (`crate::play::stream_budget` makes room for
     /// it on an 8 GB card).
     pub frame_generation: bool,
+    /// Whether the translated shaders take the host's own products and 16-bit conversions
+    /// (`YOTIKZ_FAST_MATH`): faster, not the console's bits everywhere.
+    pub fast_math: bool,
 }
 
 impl Default for Options {
@@ -59,6 +62,7 @@ impl Default for Options {
             intro: false,
             mouse_keyboard: true,
             frame_generation: false,
+            fast_math: false,
         }
     }
 }
@@ -112,6 +116,13 @@ intro = skip
 
 ; Mouse and keyboard as a pad, bound as bindings.ini (beside this file) says: on or off (pads only).
 mouse_keyboard = on
+
+; Fast math in the translated shaders: off or on. On, the graphics card does two kinds of the
+; console's arithmetic its own way (a product with zero, and the 16-bit conversions): fewer
+; instructions, about a tenth less work in the heaviest draws, but not the console's results in
+; every case (where the game multiplies zero by an infinity, a pixel can turn black). A change
+; translates the shaders again once, at the next start.
+fast_math = off
 ";
 
 impl Options {
@@ -190,6 +201,13 @@ impl Options {
                         _ => return Err(format!("frame_generation is on or off, not {value}")),
                     }
                 }
+                "fast_math" => {
+                    o.fast_math = match value.as_str() {
+                        "on" => true,
+                        "off" => false,
+                        _ => return Err(format!("fast_math is on or off, not {value}")),
+                    }
+                }
                 _ => return Err(format!("not an option: {line}")),
             }
         }
@@ -208,6 +226,7 @@ impl Options {
             ("intro", if self.intro { "play" } else { "skip" }.to_owned()),
             ("mouse_keyboard", if self.mouse_keyboard { "on" } else { "off" }.to_owned()),
             ("frame_generation", if self.frame_generation { "on" } else { "off" }.to_owned()),
+            ("fast_math", if self.fast_math { "on" } else { "off" }.to_owned()),
         ]
     }
 
@@ -327,6 +346,7 @@ mod tests {
             intro: true,
             mouse_keyboard: false,
             frame_generation: true,
+            fast_math: true,
         };
         let text = o.write_into("");
         assert_eq!(Options::parse(&text), Ok(o.clone()));

@@ -1980,6 +1980,18 @@ pub fn set_host_max_wave(lanes: u32) {
     HOST_MAX_WAVE.store(lanes, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// `YOTIKZ_FAST_MATH=1`, off unless asked for: the host's own product and 16-bit
+/// conversion in place of the console's (`Lower::legacy_mul`, `Lower::f16_bits`). Fewer
+/// instructions (measured in game, every other frame on the same scenes: -10% on the
+/// pipelines with legacy products, -14% more on those that convert), but not the same
+/// bits everywhere: a product of 0 and an infinity or a NaN is a NaN where the console's is
+/// 0, and a conversion rounds as the host's does and keeps no NaN payload. Part of a kept
+/// translation's key (`crate::SWITCHES`).
+fn fast_math() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("YOTIKZ_FAST_MATH").is_some_and(|v| v == "1"))
+}
+
 thread_local! {
     /// See [`take_needs`].
     static NEEDS: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
@@ -4718,74 +4730,64 @@ impl<'a> Lower<'a> {
     /// toward zero; NVIDIA's, AMD's and WARP's do). f32 denormals read as zero (they round
     /// to a zero either way); an overflow is infinity to nearest, the largest half toward
     /// zero; a NaN keeps the top of its payload, quieted (as RDNA2 converts).
+    ///
+    /// A normal half is the exponent rebased and the mantissa rounded, the overflow to
+    /// infinity an unsigned minimum; a denormal half is the number of units of 2^-24, by a
+    /// scaling that is exact (a power of two; an f32 denormal scales far below one unit, a
+    /// zero either way) and an integer rounding. The same bits as the conversion done
+    /// field by field, for every f32 and both roundings (all 2^32 checked), in about 19
+    /// steps where that took 45: the title's packed 16-bit exports and interpolants pass
+    /// through here, a third of some mesh programs' instructions (CPU-checked, 2026-12).
+    /// With [`fast_math`], the host's own conversion.
     fn f16_bits(&mut self, f: V, rtz: bool) -> V {
         let c = self.cur;
+        if fast_math() {
+            let f = self.as_float(f);
+            return self.s.op(c, "legacyF32ToF16", Attr::ReadNone, self.s.t.i32, 130, &[f]);
+        }
         let x = self.as_int(f);
         let k = |l: &mut Self, v: u32| l.s.m.i32(v);
-        let (k13, k16, k31) = (k(self, 13), k(self, 16), k(self, 31));
+        let (k1, k13, k16) = (k(self, 1), k(self, 13), k(self, 16));
+        let (sign_bit, abs_mask) = (k(self, 0x8000), k(self, 0x7FFF_FFFF));
+        let (inf16, inf32, least_normal) = (k(self, 0x7C00), k(self, 0x7F80_0000), k(self, 0x3880_0000));
         let t = self.s.m.bin(c, Bin::LShr, x, k16);
-        let m = k(self, 0x8000);
-        let sign = self.s.m.bin(c, Bin::And, t, m);
-        let m = k(self, 0x7FFF_FFFF);
-        let a = self.s.m.bin(c, Bin::And, x, m);
-        // Normal halves: the exponent rebased, the mantissa rounded.
-        let bias = k(self, 0x3800_0000);
-        let rebased = self.s.m.bin(c, Bin::Sub, a, bias);
+        let sign = self.s.m.bin(c, Bin::And, t, sign_bit);
+        let a = self.s.m.bin(c, Bin::And, x, abs_mask);
+        let top = self.s.m.bin(c, Bin::LShr, a, k13);
+        // Normal halves; past the largest, infinity to nearest, the largest half toward zero
+        // (infinity stays infinity).
         let normal = if rtz {
-            self.s.m.bin(c, Bin::LShr, rebased, k13)
+            let (bias, largest) = (k(self, 0x3800_0000), k(self, 0x7BFF));
+            let rebased = self.s.m.bin(c, Bin::Sub, a, bias);
+            let h = self.s.m.bin(c, Bin::LShr, rebased, k13);
+            let over = self.s.m.cmp(c, pred::IUGE, h, inf16);
+            let h = self.s.m.select(c, over, largest, h);
+            let is_inf = self.s.m.cmp(c, pred::EQ, a, inf32);
+            self.s.m.select(c, is_inf, inf16, h)
         } else {
-            let one = k(self, 1);
-            let lsb = self.s.m.bin(c, Bin::LShr, rebased, k13);
-            let lsb = self.s.m.bin(c, Bin::And, lsb, one);
-            let half = k(self, 0xFFF);
-            let up = self.s.m.bin(c, Bin::Add, rebased, half);
+            // (rebased and the rounding's half unit in one constant)
+            let rebased_half = k(self, 0xFFF_u32.wrapping_sub(0x3800_0000));
+            let lsb = self.s.m.bin(c, Bin::And, top, k1);
+            let up = self.s.m.bin(c, Bin::Add, a, rebased_half);
             let up = self.s.m.bin(c, Bin::Add, up, lsb);
-            self.s.m.bin(c, Bin::LShr, up, k13)
+            let h = self.s.m.bin(c, Bin::LShr, up, k13);
+            // UMin
+            self.s.op(c, "binary.i32", Attr::ReadNone, self.s.t.i32, 40, &[h, inf16])
         };
-        let (inf, big) = (k(self, 0x7C00), k(self, if rtz { 0x7BFF } else { 0x7C00 }));
-        let over = self.s.m.cmp(c, pred::IUGE, normal, inf);
-        let normal = self.s.m.select(c, over, big, normal);
-        let infinity = k(self, 0x7F80_0000);
-        let is_inf = self.s.m.cmp(c, pred::EQ, a, infinity);
-        let normal = self.s.m.select(c, is_inf, inf, normal);
-        // Denormal halves: the mantissa shifted into units of 2^-24.
-        let k23 = k(self, 23);
-        let e = self.s.m.bin(c, Bin::LShr, a, k23);
-        let k126 = k(self, 126);
-        let s = self.s.m.bin(c, Bin::Sub, k126, e);
-        let far = self.s.m.cmp(c, pred::IUGT, s, k31);
-        let s = self.s.m.select(c, far, k31, s);
-        let (frac, hidden, zero) = (k(self, 0x7F_FFFF), k(self, 0x80_0000), k(self, 0));
-        let mant = self.s.m.bin(c, Bin::And, a, frac);
-        let mant = self.s.m.bin(c, Bin::Or, mant, hidden);
-        let f32_denormal = self.s.m.cmp(c, pred::EQ, e, zero);
-        let mant = self.s.m.select(c, f32_denormal, zero, mant);
-        let q = self.s.m.bin(c, Bin::LShr, mant, s);
-        let den = if rtz {
-            q
-        } else {
-            let one = k(self, 1);
-            let s1 = self.s.m.bin(c, Bin::Sub, s, one);
-            let half = self.s.m.bin(c, Bin::LShr, mant, s1);
-            let half = self.s.m.bin(c, Bin::And, half, one);
-            let below = self.s.m.bin(c, Bin::Shl, one, s1);
-            let below = self.s.m.bin(c, Bin::Sub, below, one);
-            let rest = self.s.m.bin(c, Bin::And, mant, below);
-            let rest = self.s.m.cmp(c, pred::NE, rest, zero);
-            let rest = self.s.m.cast(c, Cast::ZExt, rest, self.s.t.i32);
-            let lsb = self.s.m.bin(c, Bin::And, q, one);
-            let tie = self.s.m.bin(c, Bin::Or, rest, lsb);
-            let up = self.s.m.bin(c, Bin::And, half, tie);
-            self.s.m.bin(c, Bin::Add, q, up)
-        };
-        let min_normal = k(self, 0x3880_0000);
-        let small = self.s.m.cmp(c, pred::IULT, a, min_normal);
+        // Denormal halves: units of 2^-24 (Round_ne; toward zero the conversion's own
+        // truncation).
+        let fa = self.as_float(a);
+        let unit = self.s.m.f32(0x4B80_0000);
+        let scaled = self.s.m.bin(c, Bin::Mul, fa, unit);
+        let scaled = if rtz { scaled } else { self.unary(26, scaled) };
+        let den = self.s.m.cast(c, Cast::FpToUi, scaled, self.s.t.i32);
+        let small = self.s.m.cmp(c, pred::IULT, a, least_normal);
         let r = self.s.m.select(c, small, den, normal);
-        let is_nan = self.s.m.cmp(c, pred::IUGT, a, infinity);
-        let payload = self.s.m.bin(c, Bin::LShr, a, k13);
+        // A NaN keeps the top of its payload, quieted.
         let (low10, quiet) = (k(self, 0x3FF), k(self, 0x7E00));
-        let payload = self.s.m.bin(c, Bin::And, payload, low10);
+        let payload = self.s.m.bin(c, Bin::And, top, low10);
         let nan = self.s.m.bin(c, Bin::Or, payload, quiet);
+        let is_nan = self.s.m.cmp(c, pred::IUGT, a, inf32);
         let r = self.s.m.select(c, is_nan, nan, r);
         self.s.m.bin(c, Bin::Or, r, sign)
     }
@@ -4921,6 +4923,9 @@ impl<'a> Lower<'a> {
         let c = self.cur;
         if self.same_fsrc(inst, 0, 1) {
             return self.s.m.bin(c, Bin::Mul, a, a);
+        }
+        if fast_math() {
+            return self.s.m.bin(c, Bin::Mul, a, b);
         }
         let m = self.s.m.bin(c, Bin::Mul, a, b);
         let zero = self.s.m.f32(0);
