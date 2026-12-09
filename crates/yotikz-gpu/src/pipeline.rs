@@ -133,6 +133,36 @@ pub(crate) struct Translated {
 }
 
 impl Shader {
+    /// This program with the A/B folder's code in place of its translation's (`crate::ab`),
+    /// all else of the translation kept; known by its hash and `~b`. None without such code,
+    /// and for a program that does not translate or whose code is a replacement's.
+    fn ab_of(&self) -> Option<Arc<Shader>> {
+        let code = crate::ab::code(&self.hash, self.stage)?;
+        let t = self.translated()?;
+        if t.replaced {
+            return None;
+        }
+        let mut host = t.host.clone();
+        host.dxil = code.to_vec();
+        let translated = OnceLock::new();
+        let _ = translated.set(Some(Translated {
+            host,
+            used: t.used.clone(),
+            stores: t.stores,
+            stores_by_address: t.stores_by_address,
+            stores_images: t.stores_images,
+            threads: t.threads,
+            replaced: false,
+        }));
+        Some(Arc::new(Shader {
+            stage: self.stage,
+            hash: format!("{}~b", self.hash),
+            container: self.container.clone(),
+            translated,
+            quad: OnceLock::new(),
+        }))
+    }
+
     /// The translation, made on first use; a shader that does not
     /// translate is logged once.
     pub(crate) fn translated(&self) -> Option<&Translated> {
@@ -536,6 +566,8 @@ struct Pipeline {
     /// start if the list had it (`make::listed`), else queued when a draw
     /// first asks for it.
     quad: OnceLock<Arc<make::Pending>>,
+    /// Its A/B variant's (`crate::ab`), where a program of it has the folder's code.
+    ab: OnceLock<Option<Arc<make::Pending>>>,
     /// One of the ray-tracing structure builder's ([`of_builder`]): never made nor run.
     builder: bool,
 }
@@ -572,7 +604,27 @@ pub(crate) fn host_pipeline<'a>(this: This) -> Option<&'a host::HostPipeline> {
     if this.is_null() {
         return None;
     }
-    make::ready(&pipeline(this).host)
+    let p = pipeline(this);
+    // Every other frame, its A/B variant once made (`crate::ab`).
+    if crate::ab::on()
+        && crate::ab::second()
+        && !p.builder
+        && let Some(ab) = p.ab.get_or_init(|| ab_variant(p))
+        && let Some(made) = make::ab_ready(ab)
+    {
+        return Some(made);
+    }
+    make::ready(&p.host)
+}
+
+/// What `p`'s A/B variant is made from: its shaders, those with the folder's code as
+/// [`Shader::ab_of`] makes them; none if no program of it has any.
+fn ab_variant(p: &Pipeline) -> Option<Arc<make::Pending>> {
+    let shaders: Vec<Arc<Shader>> = p.shaders.iter().map(|s| s.ab_of().unwrap_or_else(|| s.clone())).collect();
+    if shaders.iter().zip(&p.shaders).all(|(a, s)| Arc::ptr_eq(a, s)) {
+        return None;
+    }
+    Some(make::shared(make::Pending::ab_of(&p.host, shaders)))
 }
 
 /// The quad mask variant of a title pipeline's host pipeline: its pixel
@@ -750,6 +802,7 @@ fn hand_out(
         packet: [0; 8],
         host,
         quad,
+        ab: OnceLock::new(),
         builder,
         shaders,
         bound: std::sync::atomic::AtomicBool::new(false),

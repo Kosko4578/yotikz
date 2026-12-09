@@ -62,6 +62,9 @@ pub(crate) struct Pending {
     /// The quad mask variant of this one's pipeline ([`Pending::quad_of`]),
     /// made with its graphics state.
     base: Option<Arc<Pending>>,
+    /// The pipeline whose graphics state this one is made with, having none
+    /// of its own ([`Pending::ab_of`]).
+    state_of: Option<Arc<Pending>>,
 }
 
 // SAFETY: D3D12 objects are free-threaded; the graphics state (whose input
@@ -85,6 +88,7 @@ impl Pending {
             #[cfg(feature = "diagnostics")]
             dropped: Mutex::new(None),
             base: None,
+            state_of: None,
         }
     }
 
@@ -104,6 +108,27 @@ impl Pending {
             #[cfg(feature = "diagnostics")]
             dropped: Mutex::new(None),
             base: Some(base.clone()),
+            state_of: None,
+        }
+    }
+
+    /// What the A/B variant of `base`'s host pipeline is made from (`crate::ab`):
+    /// `shaders`, the same as `base`'s but for those with the folder's code, its
+    /// graphics state, and a key of its own.
+    pub(crate) fn ab_of(base: &Arc<Pending>, shaders: Vec<Arc<Shader>>) -> Pending {
+        Pending {
+            shaders,
+            graphics: None,
+            queue_state: AtomicU8::new(NOT_QUEUED),
+            made: OnceLock::new(),
+            key: format!("{}~b", base.key),
+            asked: AtomicU64::new(u64::MAX),
+            warmed: AtomicBool::new(false),
+            wanted: AtomicBool::new(false),
+            #[cfg(feature = "diagnostics")]
+            dropped: Mutex::new(None),
+            base: None,
+            state_of: Some(base.clone()),
         }
     }
 
@@ -124,7 +149,10 @@ impl Pending {
             return;
         }
         let host = || match &self.base {
-            None => HostPipeline::new(&self.shaders, self.graphics.as_deref(), false),
+            None => {
+                let graphics = self.graphics.as_deref().or_else(|| self.state_of.as_ref()?.graphics.as_deref());
+                HostPipeline::new(&self.shaders, graphics, false)
+            }
             Some(base) => {
                 let made = HostPipeline::new(&self.shaders, base.graphics.as_deref(), true);
                 if let Some(p) = &made {
@@ -338,6 +366,20 @@ pub(crate) fn waiting() -> u64 {
 
 /// The host pipeline if it is made (or is made within the frame's budget);
 /// queues it on first use.
+/// An A/B variant's host pipeline (`crate::ab`), if made: else it is asked for, ahead of the
+/// queue, and nothing waits (the frame runs the translation's). Not listed for the next start.
+pub(crate) fn ab_ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
+    if p.made.get().is_none() {
+        let frame = crate::frame::current();
+        let _ = p.asked.compare_exchange(u64::MAX, frame, Ordering::Relaxed, Ordering::Relaxed);
+        if p.queue_state.load(Ordering::Relaxed) == NOT_QUEUED {
+            start(p, REQUESTED);
+        }
+        return None;
+    }
+    p.made.get()?.as_ref()
+}
+
 pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
     let frame = crate::frame::current();
     if p.asked.load(Ordering::Relaxed) == u64::MAX
