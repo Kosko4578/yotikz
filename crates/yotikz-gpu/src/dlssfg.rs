@@ -305,6 +305,12 @@ fn wanted() -> (Generator, u32) {
     }
 }
 
+/// Whether DLSS is asked to generate frames now (`crate::reflex` keeps its
+/// low latency mode on meanwhile: DLSS-G runs only with it).
+pub(crate) fn dlss_asked() -> bool {
+    matches!(wanted(), (Generator::Dlss, count) if count > 0)
+}
+
 /// The frames generated to each of the title's as of its last present (0:
 /// off), and the generator (its index and one; 0: off); changed only by
 /// [`switch`], under the lock of [`PRESENTING`], which holds a presenting

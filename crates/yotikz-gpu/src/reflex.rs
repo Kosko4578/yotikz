@@ -148,11 +148,23 @@ pub fn set(mode: Mode) {
     WANTED.store(mode as u8, Relaxed);
 }
 
+/// The mode given to the driver: the one asked for, and at least on while
+/// DLSS generates frames, which it does only with the mode on (Streamline:
+/// "sl.reflex must be enabled and active"; with it off every present of a
+/// run failed so and DLSS-G showed the title's frames alone).
+fn given_mode() -> u8 {
+    let wanted = WANTED.load(Relaxed);
+    if wanted == Mode::Off as u8 && crate::dlssfg::dlss_asked() { Mode::On as u8 } else { wanted }
+}
+
 /// For the settings menu: how the mode stands now.
 pub fn status() -> String {
-    let wanted = WANTED.load(Relaxed);
+    let wanted = given_mode();
     if GIVEN.load(Relaxed) != wanted {
         return "Given to the driver at the title's next frame.".to_owned();
+    }
+    if wanted != WANTED.load(Relaxed) {
+        return "On while DLSS generates frames: it runs only with Reflex.".to_owned();
     }
     match API.get() {
         Some(Err(why)) if wanted != Mode::Off as u8 => format!("Not there: {why}."),
@@ -173,7 +185,7 @@ enum Backend {
 /// The calls while the mode is on. A change of what is asked for is given
 /// to the driver first.
 fn api() -> Option<Backend> {
-    let wanted = WANTED.load(Relaxed);
+    let wanted = given_mode();
     if GIVEN.load(Relaxed) != wanted {
         give(wanted);
     }

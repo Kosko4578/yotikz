@@ -330,9 +330,10 @@ pub extern "system" fn AcpHalReleaseShapeContexts() -> HRESULT {
 //
 // Locks. The title sends its commands from its time-critical mixer thread,
 // and on the console none of them waits for the decoder, which is
-// hardware. Here the decoder is a thread of ordinary priority, and a lock
-// it holds while it is preempted holds the mixer for as long (a waiter's
-// priority is not passed on to the holder). So a context has two locks,
+// hardware. Here the decoder is a thread (time-critical like the mixer,
+// `wake_decoder`), and a lock it holds while it is preempted holds the
+// mixer for as long (a waiter's priority is not passed on to the holder).
+// So a context has two locks,
 // each held over no more than it guards:
 // - `ring`, over the ring's words that both sides write: the read block
 //   and "writable" (set) by the read command, the write block and
@@ -829,6 +830,25 @@ fn decode(context: Context, voice: &mut Voice) -> bool {
     true
 }
 
+/// A rest of the decoder this long with voices enabled: the processor did not
+/// give it its turn, and their rings can run dry (a crackle).
+const LATE_REST: std::time::Duration = std::time::Duration::from_millis(20);
+
+/// Says a late rest: the first 16 one by one, then each that doubles the count.
+fn late_rest(rest: std::time::Duration, active: u32) {
+    static LATE: AtomicU32 = AtomicU32::new(0);
+    let nth = LATE.fetch_add(1, Ordering::Relaxed) + 1;
+    if nth <= 16 || nth.is_power_of_two() {
+        tracing::warn!(
+            ms = rest.as_millis(),
+            active,
+            nth,
+            "XMA decoding: the decoder rested far past its 2 ms with voices enabled; their rings can run dry \
+             (the first 16 said, then each that doubles the count)"
+        );
+    }
+}
+
 /// Starts the decoding thread on the first enabled voice, and has it fill
 /// rings now: a voice just enabled or read from.
 fn wake_decoder() {
@@ -840,16 +860,30 @@ fn wake_decoder() {
                 .spawn(|| {
                     #[cfg(feature = "diagnostics")]
                     yotikz_gpu::on_report(count::report);
+                    // As high as the title's mixer, which takes these rings: at
+                    // ordinary priority a busy processor left the decoder behind
+                    // and the voices it feeds crackled.
+                    // SAFETY: plain call on this thread.
+                    unsafe {
+                        use windows_sys::Win32::System::Threading::{
+                            GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL,
+                        };
+                        let raised = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL) != 0;
+                        tracing::info!(raised, "XMA decoding: the decoder started, time-critical like the title's mixer");
+                    }
                     let mut busy = Vec::new();
                     loop {
-                        let _active = xma().pump(&mut busy);
-                        #[cfg(feature = "diagnostics")]
+                        let active = xma().pump(&mut busy);
                         let rested = Instant::now();
                         // A 256-byte output block lasts 2.7 ms at 48 kHz mono.
                         std::thread::park_timeout(std::time::Duration::from_millis(2));
-                        #[cfg(feature = "diagnostics")]
-                        if _active > 0 {
-                            count::REST_US.fetch_max(rested.elapsed().as_micros() as u64, Ordering::Relaxed);
+                        if active > 0 {
+                            let rest = rested.elapsed();
+                            if rest >= LATE_REST {
+                                late_rest(rest, active);
+                            }
+                            #[cfg(feature = "diagnostics")]
+                            count::REST_US.fetch_max(rest.as_micros() as u64, Ordering::Relaxed);
                         }
                     }
                 })
