@@ -349,6 +349,16 @@ pub struct Capacities {
     /// takes the mode of its output size; a size not in it becomes a listed
     /// one there.
     pub display_modes: usize,
+    /// Where the aspect the title's cameras take is set: `camera_aspect_init`
+    /// (once, from the display's init) stores into `g_camera_aspect` (an f32
+    /// that `camera_aspect()` returns to the field-of-view and projection
+    /// setups of its cameras, 15 places) the display's aspect as a console
+    /// knows it (`display_aspect_pick`: 16:9 for any output wider than 3:2,
+    /// else 4:3), which stretches a wide output. Its offset, its first eleven
+    /// bytes (the frame's allocation, the call to the pick and the start of
+    /// the store), and the global's offset. The UI's layout asks the pick
+    /// itself, not the global.
+    pub camera_aspect: (usize, [u8; 11], usize),
 }
 
 /// The title's pick of its upscaler (`YOTIKZ_UPSCALER`, `yotikz_gpu::dlss`).
@@ -1556,6 +1566,9 @@ const HOOKS: &[Hooks] = &[Hooks {
         backbuffer_budget: [(0x247_AD45, 0xB8, 0x0520_0000), (0x247_AD4A, 0xB9, 0x0400_0000)],
         // Read at 0x5A3_8A0E to 0x5A3_8A9D, an entry at a time.
         display_modes: 0x615_C0C0,
+        // `sub rsp, 0x28; call 0x73_C790; vmovss [rip + disp32], xmm0`; the
+        // global is returned by 0x73_C0D0.
+        camera_aspect: (0x73_C770, [0x48, 0x83, 0xEC, 0x28, 0xE8, 0x17, 0x00, 0x00, 0x00, 0xC5, 0xFA], 0x6C3_2270),
         alias_page_table: 0x75E_AEE0,
         alias_page_table_uses: [
             (0x247_3FA1, [0x4C, 0x8D, 0x1D]),

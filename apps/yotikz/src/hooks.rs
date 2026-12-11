@@ -232,20 +232,55 @@ pub fn capacities(blake3_hex: &str, base: usize) {
 /// Patched now where the run's size is known (the environment), else at
 /// the title's first settings apply, which names it and comes before the
 /// device is made. A size the title does not list (the wide ones) is put in
-/// its list of display modes at the same time ([`patch_display_modes`]).
+/// its list of display modes at the same time ([`patch_display_modes`]), and
+/// its cameras take that size's aspect ([`patch_camera_aspect`]).
 // shortcut: two buffers a set (the title makes three with triple buffering
 // on) of four bytes a pixel, at the size asked for (the title takes the
 // nearest of its listed modes).
 fn backbuffer_budget(c: &yotikz_game::hooks::Capacities, base: usize) {
-    let (sites, modes) = (c.backbuffer_budget, base + c.display_modes);
+    let (sites, modes, aspect) = (c.backbuffer_budget, base + c.display_modes, c.camera_aspect);
     if let Some((w, h)) = yotikz_hle::settings::output_size() {
         patch_backbuffer_budget(&sites, base, w, h);
         patch_display_modes(modes, w, h);
+        patch_camera_aspect(base, aspect, w, h);
     }
     yotikz_hle::settings::on_output(move |w, h| {
         patch_backbuffer_budget(&sites, base, w, h);
         patch_display_modes(modes, w, h);
+        patch_camera_aspect(base, aspect, w, h);
     });
+}
+
+/// The aspect the title's cameras take (`Capacities::camera_aspect`) made a
+/// `w` x `h` output's own where it is not 16:9, once a run: the title sets
+/// 16:9 for any output wider than 3:2, and a wide output showed that view
+/// stretched across it. Its setting code becomes `mov dword [rip + disp32],
+/// aspect; ret`, and the global is written now too, for a setting that
+/// already ran. The UI keeps the title's 16:9 layout, on a plane drawn at
+/// 16:9 in the middle of the output (`yotikz_gpu` `planes.rs`).
+fn patch_camera_aspect(base: usize, (rva, stock, global): (usize, [u8; 11], usize), w: u32, h: u32) {
+    static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let aspect = w as f32 / h.max(1) as f32;
+    if (aspect - 16.0 / 9.0).abs() < 0.01 || DONE.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    // The displacement from the end of the store (ten bytes), in the same image.
+    let Ok(disp) = i32::try_from(global as i64 - (rva + 10) as i64) else { return };
+    let mut code = [0xC7, 0x05, 0, 0, 0, 0, 0, 0, 0, 0, 0xC3];
+    code[2..6].copy_from_slice(&disp.to_le_bytes());
+    code[6..10].copy_from_slice(&aspect.to_bits().to_le_bytes());
+    // SAFETY: the offsets are for this exact image, mapped at `base`; the
+    // stock bytes are compared before the write; the setting runs once, from
+    // the display's init, and the global (an f32 in the image's data) is
+    // written below whether it ran already or not.
+    match unsafe { yotikz_loader::patch(base + rva, &stock, &code) } {
+        Ok(()) => {
+            // SAFETY: the title's f32 global, in its mapped image's data.
+            unsafe { ((base + global) as *mut f32).write_volatile(aspect) };
+            tracing::info!("hook: the title's cameras take the {w}x{h} output's aspect, {aspect:.3}, in place of its 16:9");
+        }
+        Err(e) => tracing::warn!("hook: camera aspect for {w}x{h} not patched ({e}): its view is stretched across the output"),
+    }
 }
 
 /// The title's display modes as it lists them (`Capacities::display_modes`).
