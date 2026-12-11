@@ -19,6 +19,31 @@ comes with its own launcher: unpack it, start it, press PLAY.
 **This repository contains no game files, code or assets.** You need your own copy of the
 game. Yotikz is not affiliated with or endorsed by the game's developer or publisher.
 
+## What's new in v2026.12.11.02
+
+- **Ultrawide without stretching.** On a 21:9 or 32:9 output size, the game's view now takes
+  the screen's whole width, where it used to be a 16:9 view stretched across it. The menus and
+  the HUD stay 16:9, in the middle.
+- **AMD graphics cards.** The launcher sees an AMD card and has the game's shaders made the
+  way NVIDIA's take them, to avoid the AMD driver crash seen at a first start (the form AMD
+  cards alone got is the one it crashed on). If the driver still crashes while the shaders are
+  prepared, the launcher starts the game again by itself and the preparation goes on where it
+  stopped. `amd_compatibility = off` in `options.ini` goes back to AMD's own form.
+- **A faster first start.** Every processor thread now prepares the shaders while the game
+  waits for them (three quarters of them before), as long as the PC has memory free: about 30%
+  faster on the test PC.
+- **Update in one click.** At its first start, a new Yotikz finds an earlier one and offers to
+  bring everything over: options, saves, settings, downloads, and the caches (moved, so the
+  shaders are not prepared again).
+- **Welcome and news.** A short card says what the launcher does at its first start, and what
+  is new after each update. It stays until you press Continue.
+- **Play sooner, if you want.** `shader_wait = needed` in `options.ini` lets you in once the
+  shaders of the first scenes are ready and prepares the rest while you play; there can be
+  short pauses until it is done. By default, everything is still prepared first.
+
+Updating from v2026.12.11.01 does not prepare the shaders again. Earlier changes:
+[all releases](https://github.com/Kosko4578/yotikz/releases).
+
 ## Features
 
 ### An optimized launcher
@@ -26,7 +51,13 @@ game. Yotikz is not affiliated with or endorsed by the game's developer or publi
 `Yotikz.exe` sets everything up and starts the game; no script, no terminal.
 
 - It finds the game's folder on its own.
-- It reads the graphics card and the RAM and picks the settings the PC can take.
+- It reads the graphics card and the RAM and picks the settings the PC can take. On an AMD
+  card it has the shaders made the way NVIDIA's take them (`amd_compatibility`).
+- At its first start it finds an earlier Yotikz and offers to bring everything over (options,
+  saves, settings, downloads, caches), then a short card says what it does, or what is new
+  after an update.
+- If the graphics driver crashes while the shaders are prepared, it starts the game again by
+  itself, and the preparation goes on.
 - When you agree, it downloads DLSS, Streamline and FSR from NVIDIA's and AMD's own GitHub
   repositories, and checks each file.
 - It writes the NVIDIA driver setting the game needs, with one administrator prompt.
@@ -47,6 +78,9 @@ game. Yotikz is not affiliated with or endorsed by the game's developer or publi
   with and prepares them while the menu shows, so they are ready before you play. Without
   that, arriving in the world alone was a 4-second stop.
 - **The package carries the lists of the test runs,** so even the first start benefits.
+- **Every processor thread prepares the shaders while the game waits for them,** as long as
+  the PC has memory free (1.5 GB); once you play, three quarters of them go on in the
+  background.
 - **Every stop of 250 ms or more is logged with its cause** (`hitch:` lines), so what is left
   can be found and fixed.
 
@@ -65,16 +99,20 @@ The game's interface is drawn at your screen's size, and the window shows it as 
 used to be drawn at 4K whatever the screen and then shrunk: more work for the card and a
 softer picture.
 
-### Ultrawide screens (experimental)
+### Ultrawide screens
 
 The output sizes 2560x1080, 3440x1440, 3840x1600 and 5120x1440 (Settings, Output size). The
-game's interface stays 16:9, in the middle of the screen.
+game's view takes the screen's whole width, with the same height of view as on a 16:9 screen
+and more on the sides; the game's interface stays 16:9, in the middle of the screen. A wider
+view draws more, so it costs the card more than a 16:9 one of the same height.
 
 ### And more
 
 - A pipeline the graphics driver's compiler crashes on (seen once on an AMD card, at the first
   start) is left out at the next start: start the game again and it goes on, the one effect
   missing. `cache\pipelines\crashed.txt` lists them; delete it after a driver update.
+- `shader_wait = needed` in `options.ini`: a shorter first start, the shaders the first scenes
+  do not need being prepared while you play (short pauses are possible until then).
 - A 50 fps cap beside the game's own 30, 40 and 60.
 - Frame generation is never locked: the menu in the game (F10) always turns it on or off.
 - The log says how busy the card is and how much video memory and RAM are in use;
