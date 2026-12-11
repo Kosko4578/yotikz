@@ -148,20 +148,24 @@ impl Pending {
         if self.made.get().is_some() {
             return;
         }
-        let host = || match &self.base {
-            None => {
-                let graphics = self.graphics.as_deref().or_else(|| self.state_of.as_ref()?.graphics.as_deref());
-                HostPipeline::new(&self.shaders, graphics, false)
-            }
-            Some(base) => {
-                let made = HostPipeline::new(&self.shaders, base.graphics.as_deref(), true);
-                if let Some(p) = &made {
-                    tracing::debug!(shaders = ?self.shaders, pixel_stage_added = p.quad_stage, "quad mask variant: made");
-                    #[cfg(feature = "diagnostics")]
-                    crate::draw::quad_variant_made(p.quad_stage);
+        // Named while it is made, and not made again after the driver's
+        // compiler crashed on it (`super::crashed`).
+        let host = || {
+            super::crashed::guard_making(&self.key, &self.shaders, || match &self.base {
+                None => {
+                    let graphics = self.graphics.as_deref().or_else(|| self.state_of.as_ref()?.graphics.as_deref());
+                    HostPipeline::new(&self.shaders, graphics, false)
                 }
-                made
-            }
+                Some(base) => {
+                    let made = HostPipeline::new(&self.shaders, base.graphics.as_deref(), true);
+                    if let Some(p) = &made {
+                        tracing::debug!(shaders = ?self.shaders, pixel_stage_added = p.quad_stage, "quad mask variant: made");
+                        #[cfg(feature = "diagnostics")]
+                        crate::draw::quad_variant_made(p.quad_stage);
+                    }
+                    made
+                }
+            })
         };
         // A graphics pipeline nothing has asked for is made only for its
         // blob (released below), so not at all when its blob is there

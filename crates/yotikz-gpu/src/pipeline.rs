@@ -961,6 +961,7 @@ static FUNCTIONS: Table<24> = {
 };
 
 mod blobs;
+mod crashed;
 mod created;
 pub(crate) mod host;
 mod make;
