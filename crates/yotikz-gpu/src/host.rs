@@ -188,8 +188,9 @@ static COPIES_UNSIGNALLED: std::sync::atomic::AtomicBool = std::sync::atomic::At
 /// Since the last frame line: host submissions whose queue was to go behind
 /// copies of the copy queue it was not behind yet ([`Host::behind_copies`]),
 /// and of them those for which the copy queue had not reached them (a wait
-/// was put on the queue).
-static COPY_WAITS: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+/// was put on the queue); and the copy queue's own waits for the graphics
+/// queue's tile mappings ([`Host::copies_behind_tiles`]).
+static COPY_WAITS: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
 
 /// Since the last frame line: per [`CopyClass`], the copies the copy queue
 /// was sent and their bytes; then its lists (each an `ExecuteCommandLists`
@@ -294,23 +295,26 @@ fn copy_runs(copies: &[(usize, u64, u64)]) -> Vec<Vec<usize>> {
 }
 
 /// The report's line of the copy queue, per frame: copies and
-/// megabytes by [`CopyClass`], lists and fence signals, and the host
+/// megabytes by [`CopyClass`], lists and fence signals, the host
 /// submissions put behind it ([`Host::behind_copies`]) with those it had
-/// not reached. Said only when there is something to say.
+/// not reached, and its own waits for tile mappings. Said only when there is
+/// something to say; at info with `YOTIKZ_CARD_TIMES`, whose waits for the
+/// copy queue it explains.
 pub(crate) fn copy_line(frames: f64) {
     let c: [u64; 2 * COPY_CLASSES + 2] = std::array::from_fn(|i| COPY_COUNTS[i].swap(0, Ordering::Relaxed));
     let waits = COPY_WAITS.each_ref().map(|c| c.swap(0, Ordering::Relaxed));
-    if c.iter().all(|&v| v == 0) && waits == [0, 0] {
+    if c.iter().all(|&v| v == 0) && waits == [0, 0, 0] {
         return;
     }
     let n = |v: u64| v as f64 / frames;
     let mb = |v: u64| v as f64 / 1e6 / frames;
     let class = |k: CopyClass| (n(c[2 * k as usize]), mb(c[2 * k as usize + 1]));
     let [h, o, t, w] = [CopyClass::Heap, CopyClass::Object, CopyClass::Taken, CopyClass::Pieces].map(class);
-    tracing::debug!(
+    let line = format!(
         "the copy queue per frame: copies sent (MB) of the fed graphics heap {:.1} ({:.2}), of buffer objects {:.1} \
          ({:.2}), of taken buffers {:.1} ({:.2}), of pieces {:.1} ({:.2}); {:.1} lists, {:.1} fence \
-         signals; host submissions put behind it {:.1}, of them {:.1} it had not reached",
+         signals; host submissions put behind it {:.1}, of them {:.1} it had not reached; waits of its own for the \
+         graphics queue's tile mappings {:.2}",
         h.0,
         h.1,
         o.0,
@@ -323,7 +327,13 @@ pub(crate) fn copy_line(frames: f64) {
         n(c[COPY_SIGNAL_COUNT]),
         n(waits[0]),
         n(waits[1]),
+        n(waits[2]),
     );
+    if crate::cardzones::times() {
+        tracing::info!("{line}");
+    } else {
+        tracing::debug!("{line}");
+    }
 }
 
 /// A retired object, dropped on whatever thread finishes the submission.
@@ -1479,14 +1489,22 @@ fn create() -> windows::core::Result<Host> {
         // moment they stopped (one run), but whether
         // the card is slower with the shaders it then keeps is not known.
         // the widest wave the GPU runs: 32 (NVIDIA) gets console wave64 compute programs whose
-        // cross-lane code stays in 32-lane halves translated for waves of 32
+        // cross-lane code stays in 32-lane halves translated for waves of 32. `YOTIKZ_HOST_MAX_WAVE`
+        // (the launcher's 32 on an AMD card, whose waves are 32 or 64 lanes) translates as for a
+        // card of waves that wide when the card runs those: the forms every NVIDIA card runs, in
+        // place of `WaveSize(64)` programs, under which AMD's compiler crashed (an access
+        // violation in amdxc64.dll making a compute pipeline, two runs on an RX 9060 XT).
         let mut o1 = D3D12_FEATURE_DATA_D3D12_OPTIONS1::default();
         if device
             .CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS1, (&raw mut o1).cast(), size_of_val(&o1) as u32)
             .is_ok()
         {
-            tracing::info!(min = o1.WaveLaneCountMin, max = o1.WaveLaneCountMax, "host device: wave lanes");
-            yotikz_shader::emit::set_host_max_wave(o1.WaveLaneCountMax);
+            let asked = std::env::var("YOTIKZ_HOST_MAX_WAVE").ok().and_then(|v| v.trim().parse::<u32>().ok());
+            let used = asked
+                .filter(|n| (o1.WaveLaneCountMin..=o1.WaveLaneCountMax).contains(n))
+                .unwrap_or(o1.WaveLaneCountMax);
+            tracing::info!(min = o1.WaveLaneCountMin, max = o1.WaveLaneCountMax, ?asked, used, "host device: wave lanes");
+            yotikz_shader::emit::set_host_max_wave(used);
         }
         let messages = debug
             .then(|| device.cast::<ID3D12InfoQueue>().ok())
@@ -8175,6 +8193,7 @@ impl Host {
             fail(format_args!("the copy queue could not be told to wait for the tile mappings ({e})"));
         }
         crate::pieces::copies_waited();
+        COPY_WAITS[2].fetch_add(1, Ordering::Relaxed);
     }
 
     /// The title's waits put a submission to host queue `queue` behind the

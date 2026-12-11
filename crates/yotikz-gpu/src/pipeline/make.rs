@@ -55,6 +55,9 @@ pub(crate) struct Pending {
     /// at the start, ahead of the rest, and kept like one a draw asked for
     /// ([`listed`]).
     wanted: AtomicBool,
+    /// Counted among the wanted pipelines waiting ([`WANTED_WAITING`]), from
+    /// its queueing until it is made.
+    counted: AtomicBool,
     /// Draws and dispatches dropped while it was being made: how many, the
     /// first and the last frame ([`note_dropped`]).
     #[cfg(feature = "diagnostics")]
@@ -85,6 +88,7 @@ impl Pending {
             asked: AtomicU64::new(u64::MAX),
             warmed: AtomicBool::new(false),
             wanted: AtomicBool::new(false),
+            counted: AtomicBool::new(false),
             #[cfg(feature = "diagnostics")]
             dropped: Mutex::new(None),
             base: None,
@@ -105,6 +109,7 @@ impl Pending {
             asked: AtomicU64::new(u64::MAX),
             warmed: AtomicBool::new(false),
             wanted: AtomicBool::new(false),
+            counted: AtomicBool::new(false),
             #[cfg(feature = "diagnostics")]
             dropped: Mutex::new(None),
             base: Some(base.clone()),
@@ -125,6 +130,7 @@ impl Pending {
             asked: AtomicU64::new(u64::MAX),
             warmed: AtomicBool::new(false),
             wanted: AtomicBool::new(false),
+            counted: AtomicBool::new(false),
             #[cfg(feature = "diagnostics")]
             dropped: Mutex::new(None),
             base: None,
@@ -362,6 +368,42 @@ const WAIT_BUDGET: Duration = Duration::from_millis(500);
 
 /// Pipelines queued and not made yet.
 static WAITING: AtomicU64 = AtomicU64::new(0);
+
+/// Of [`WAITING`], those draws of earlier runs asked for
+/// ([`Pending::wanted`]); and those of them made since the start: what a
+/// quick start holds the title for ([`quick_start`]).
+static WANTED_WAITING: AtomicU64 = AtomicU64::new(0);
+static WANTED_FINISHED: AtomicU64 = AtomicU64::new(0);
+
+/// Whether the title is held only until the pipelines draws of earlier runs
+/// asked for are made (the package's lists on a first start: some 3,600 of
+/// the 100,000 the title creates, which took 39 minutes in all on a
+/// 12-thread PC), the rest made beside it by half the workers
+/// ([`takes_background`]): `YOTIKZ_SHADER_WAIT=needed`. Otherwise, the
+/// default, it is held until every queued one is made, so that no draw waits
+/// in play. Only where draws wait for a pipeline being made
+/// ([`waits_for_all`]): a draw whose pipeline is not made yet has it made on
+/// its own thread, never dropped, so the picture is the same and a pipeline
+/// late costs a pause.
+fn quick_start() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let needed = std::env::var("YOTIKZ_SHADER_WAIT").is_ok_and(|v| v.trim().eq_ignore_ascii_case("needed"));
+        let quick = needed && waits_for_all();
+        tracing::info!(
+            quick,
+            "pipelines: the title is held until {} are made",
+            if quick { "those draws of earlier runs asked for (the rest are made beside it)" } else { "all queued" }
+        );
+        quick
+    })
+}
+
+/// What the title is held for now: the wanted pipelines waiting on a quick
+/// start, else every one waiting.
+fn held_for() -> u64 {
+    if quick_start() { WANTED_WAITING.load(Ordering::Relaxed) } else { WAITING.load(Ordering::Relaxed) }
+}
 
 /// Pipelines queued and not made yet (for the frame line).
 pub(crate) fn waiting() -> u64 {
@@ -746,7 +788,7 @@ fn make_here(p: &Pending) {
     p.make();
     HERE_NOW.fetch_sub(1, Ordering::Relaxed);
     MADE_HERE.fetch_add(1, Ordering::Relaxed);
-    finished();
+    finished(p);
 }
 
 /// Pipelines made by the title's threads that waited for them ([`claim`]).
@@ -1032,7 +1074,8 @@ static HOLD: AtomicBool = AtomicBool::new(false);
 /// faster than the workers make it, so a queue that long empty has no
 /// more coming before a button is pressed. Held once: the pipelines the title creates
 /// later (the second batch of a first run, with no list; tens in play)
-/// are made beside the title.
+/// are made beside the title. On a quick start ([`quick_start`]) "empty" is
+/// of the pipelines draws of earlier runs asked for ([`held_for`]).
 pub fn holding_input() -> bool {
     HOLD.load(Ordering::Relaxed)
 }
@@ -1055,19 +1098,25 @@ static AT_PHASES: AtomicBool = AtomicBool::new(false);
 /// list named the batch ([`listed`]) the queue is empty by then, and this
 /// returns at once; in a first run the title stands on its loading screen
 /// until the batch is made, the count at the top ([`progress`]).
+///
+/// On a quick start ([`quick_start`]) it returns once the pipelines draws of
+/// earlier runs asked for are made ([`held_for`]); the rest of the batch is
+/// made beside the world.
 pub fn wait_until_all_made() {
     let began = Instant::now();
     let waiting = WAITING.load(Ordering::Relaxed);
     feeder();
     AT_PHASES.store(true, Ordering::Relaxed);
-    while WAITING.load(Ordering::Relaxed) > 0 {
+    while held_for() > 0 {
         std::thread::sleep(Duration::from_millis(50));
     }
     AT_PHASES.store(false, Ordering::Relaxed);
     tracing::info!(
         queued_at_its_start = waiting,
+        still_queued = WAITING.load(Ordering::Relaxed),
         ms = began.elapsed().as_millis() as u64,
-        "pipelines: the title's render phases are built, it was held until every queued pipeline was made"
+        "pipelines: the title's render phases are built, it was held until {}",
+        if quick_start() { "those draws of earlier runs asked for were made" } else { "every queued pipeline was made" }
     );
 }
 
@@ -1137,9 +1186,13 @@ pub(crate) fn presented(since: Duration) {
 /// Pipelines made of those ever queued (by workers and by title threads).
 static FINISHED: AtomicU64 = AtomicU64::new(0);
 
-/// One left the queue made.
-fn finished() {
+/// `p` left the queue made.
+fn finished(p: &Pending) {
     FINISHED.fetch_add(1, Ordering::Relaxed);
+    if p.counted.swap(false, Ordering::Relaxed) {
+        WANTED_FINISHED.fetch_add(1, Ordering::Relaxed);
+        WANTED_WAITING.fetch_sub(1, Ordering::Relaxed);
+    }
     if WAITING.fetch_sub(1, Ordering::Relaxed) == 1 {
         say_drained();
     }
@@ -1154,23 +1207,26 @@ fn progress() {
     /// made in play would flash the bar.
     const SHOWN_FROM: u64 = 10;
     let spawned = std::thread::Builder::new().name("yotikz-pipelines-progress".into()).spawn(|| {
-        // What was finished when the batch began, and since when the queue is empty.
+        // What was finished when the batch began (all, and the wanted ones
+        // since the title last waited), and since when the title's pipelines
+        // are made ([`held_for`]).
         let mut batch_from = FINISHED.load(Ordering::Relaxed);
+        let mut wanted_from = WANTED_FINISHED.load(Ordering::Relaxed);
         let mut empty_since: Option<Instant> = None;
-        let mut shown: Option<(u64, u64)> = None;
+        let mut shown: Option<(&str, u64, u64)> = None;
         loop {
             std::thread::sleep(Duration::from_millis(250));
             let waiting = WAITING.load(Ordering::Relaxed);
             let made = FINISHED.load(Ordering::Relaxed).saturating_sub(batch_from);
             let of = made + waiting;
-            let hold = HOLD.load(Ordering::Relaxed);
-            if waiting == 0 {
+            if HOLD.load(Ordering::Relaxed) && held_for() == 0 {
                 let since = *empty_since.get_or_insert_with(Instant::now);
-                if hold && LISTED_QUEUED.load(Ordering::Relaxed) && since.elapsed() >= HOLD_EMPTY {
+                if LISTED_QUEUED.load(Ordering::Relaxed) && since.elapsed() >= HOLD_EMPTY {
                     HOLD.store(false, Ordering::Relaxed);
                     let [containers, container_bytes, translations, code_bytes] = super::kept();
                     tracing::info!(
                         made,
+                        still_queued = waiting,
                         kept_for_draws = KEPT_FOR_DRAWS.load(Ordering::Relaxed),
                         kept_compute = KEPT_COMPUTE.load(Ordering::Relaxed),
                         shader_containers = containers,
@@ -1178,22 +1234,41 @@ fn progress() {
                         translations,
                         translations_mb = code_bytes >> 20,
                         ram_gb = format_args!("{:.2}", crate::host::private_resident() as f64 / 1e9),
-                        "pipelines: every queued one is made, the title gets its input"
+                        "pipelines: {}, the title gets its input",
+                        if quick_start() {
+                            "those draws of earlier runs asked for are made (the rest are made beside the title)"
+                        } else {
+                            "every queued one is made"
+                        }
                     );
-                }
-                if !HOLD.load(Ordering::Relaxed) {
-                    batch_from = FINISHED.load(Ordering::Relaxed);
-                    if shown.take().is_some() {
-                        crate::overlay::hide_top();
-                    }
-                    continue;
                 }
             } else {
                 empty_since = None;
             }
-            if (hold || of >= SHOWN_FROM) && shown != Some((made, of)) {
-                shown = Some((made, of));
-                crate::overlay::show_at_top(progress_panel(made, of));
+            let waits = HOLD.load(Ordering::Relaxed) || AT_PHASES.load(Ordering::Relaxed);
+            if waiting == 0 && !waits {
+                batch_from = FINISHED.load(Ordering::Relaxed);
+                if shown.take().is_some() {
+                    crate::overlay::hide_top();
+                }
+                continue;
+            }
+            // While the title waits on a quick start: the pipelines it waits
+            // for; once it plays, the rest made beside it.
+            let (label, made, of) = if waits && quick_start() {
+                let made = WANTED_FINISHED.load(Ordering::Relaxed).saturating_sub(wanted_from);
+                ("Preparing shaders", made, made + WANTED_WAITING.load(Ordering::Relaxed))
+            } else if waits || !quick_start() {
+                ("Preparing shaders", made, of)
+            } else {
+                ("Shaders in background", made, of)
+            };
+            if !waits {
+                wanted_from = WANTED_FINISHED.load(Ordering::Relaxed);
+            }
+            if (waits || of >= SHOWN_FROM) && shown != Some((label, made, of)) {
+                shown = Some((label, made, of));
+                crate::overlay::show_at_top(progress_panel(label, made, of));
             }
         }
     });
@@ -1203,8 +1278,8 @@ fn progress() {
     }
 }
 
-/// The progress panel: the count, and a bar under it.
-fn progress_panel(made: u64, of: u64) -> crate::overlay::Panel {
+/// The progress panel: what is made (`label`), the count, and a bar under it.
+fn progress_panel(label: &str, made: u64, of: u64) -> crate::overlay::Panel {
     use crate::overlay::{Band, Panel, Row, Span, Tone};
     const COLUMNS: u16 = 40;
     let count = format!("{made} / {of}");
@@ -1215,7 +1290,7 @@ fn progress_panel(made: u64, of: u64) -> crate::overlay::Panel {
             Row {
                 band: Band::Plain,
                 spans: vec![
-                    Span { column: 0, text: "Preparing shaders".into(), tone: Tone::Text },
+                    Span { column: 0, text: label.into(), tone: Tone::Text },
                     Span { column: COLUMNS - count.len() as u16, text: count, tone: Tone::Value },
                 ],
             },
@@ -1284,8 +1359,13 @@ const QUEUED: u8 = 1;
 const REQUESTED: u8 = 2;
 const MAKING: u8 = 3;
 
+/// The workers' queue: those a draw or dispatch asks for first, then those
+/// draws of earlier runs asked for ([`Pending::wanted`]: the title's creations
+/// on a first start come in their own order, the wanted ones among the
+/// others), then the rest.
 struct Queue {
     queued: VecDeque<Arc<Pending>>,
+    wanted: VecDeque<Arc<Pending>>,
     requested: VecDeque<Arc<Pending>>,
 }
 
@@ -1293,6 +1373,7 @@ impl Queue {
     const fn new() -> Self {
         Self {
             queued: VecDeque::new(),
+            wanted: VecDeque::new(),
             requested: VecDeque::new(),
         }
     }
@@ -1307,20 +1388,27 @@ impl Queue {
         p.queue_state.store(priority, Ordering::Relaxed);
         if priority == REQUESTED {
             self.requested.push_back(p.clone());
+        } else if p.wanted.load(Ordering::Relaxed) {
+            self.wanted.push_back(p.clone());
         } else {
             self.queued.push_back(p.clone());
         }
         Some(prev == NOT_QUEUED)
     }
 
-    fn pop(&mut self) -> Option<Arc<Pending>> {
+    /// The next to make: one asked for, one wanted, and with `background`
+    /// one of the rest.
+    fn pop(&mut self, background: bool) -> Option<Arc<Pending>> {
         // A requested entry can have been claimed by a title thread ([`claim`]).
         let requested = std::iter::from_fn(|| self.requested.pop_front())
             .find(|p| p.queue_state.load(Ordering::Relaxed) == REQUESTED);
         // A queued entry can have been asked for since, and claimed.
-        let p = requested.or_else(|| {
-            std::iter::from_fn(|| self.queued.pop_front()).find(|p| p.queue_state.load(Ordering::Relaxed) == QUEUED)
-        })?;
+        let queued = |lane: &mut VecDeque<Arc<Pending>>| {
+            std::iter::from_fn(|| lane.pop_front()).find(|p| p.queue_state.load(Ordering::Relaxed) == QUEUED)
+        };
+        let p = requested
+            .or_else(|| queued(&mut self.wanted))
+            .or_else(|| if background { queued(&mut self.queued) } else { None })?;
         p.queue_state.store(MAKING, Ordering::Relaxed);
         Some(p)
     }
@@ -1347,19 +1435,65 @@ fn start(p: &Arc<Pending>, priority: u8) {
     if let Some(new) = queue.push(p, priority) {
         if new {
             PEAK.fetch_max(WAITING.fetch_add(1, Ordering::Relaxed) + 1, Ordering::Relaxed);
+            if p.wanted.load(Ordering::Relaxed) && !p.counted.swap(true, Ordering::Relaxed) {
+                WANTED_WAITING.fetch_add(1, Ordering::Relaxed);
+            }
         }
         AVAILABLE.notify_one();
     }
 }
 
-fn next() -> Arc<Pending> {
+/// The next pipeline for worker `i` to make, waiting for one; `steady` workers
+/// work all the time, those past them only in a burst ([`burst`]). A worker
+/// that takes no work now ([`takes_background`], [`burst`]) can be the one
+/// woken for some: it looks again within half a second, and so does a worker
+/// that does.
+fn next(i: usize, steady: usize) -> Arc<Pending> {
     let mut queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
     loop {
-        if let Some(p) = queue.pop() {
+        if (i < steady || burst())
+            && let Some(p) = queue.pop(takes_background(i, steady))
+        {
             return p;
         }
-        queue = AVAILABLE.wait(queue).unwrap_or_else(|e| e.into_inner());
+        queue = AVAILABLE.wait_timeout(queue, Duration::from_millis(500)).unwrap_or_else(|e| e.into_inner()).0;
     }
+}
+
+/// Whether the workers past the steady ones ([`worker_count`]) take work now:
+/// while the title is held (at its menu, or building its render phases), where
+/// it has little to do itself and every processor can compile, and while the
+/// PC has memory left for another compile ([`memory_room`]).
+fn burst() -> bool {
+    (HOLD.load(Ordering::Relaxed) || AT_PHASES.load(Ordering::Relaxed)) && memory_room()
+}
+
+/// Whether the PC has room for one more compile beside those under way: 1.5 GB
+/// of physical memory free and 2 GB left to commit. A driver's compile takes
+/// some hundreds of MB while it runs (on a 16 GB PC, 9 workers left 1.4 to 2.7
+/// GB free); under that a compile more only pushes memory to the page file and
+/// slows every one of them.
+fn memory_room() -> bool {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    const PHYSICAL: u64 = 1536 << 20;
+    const COMMIT: u64 = 2 << 30;
+    // SAFETY: plain data the call fills in.
+    let mut m: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+    m.dwLength = size_of::<MEMORYSTATUSEX>() as u32;
+    // SAFETY: a sized structure.
+    let known = unsafe { GlobalMemoryStatusEx(&mut m) } != 0;
+    known && m.ullAvailPhys >= PHYSICAL && m.ullAvailPageFile >= COMMIT
+}
+
+/// Whether worker `i` of the `steady` ones makes pipelines nothing asked for
+/// and earlier runs did not want: every worker while the title is held (at
+/// its menu, [`holding_input`], or building its render phases,
+/// [`wait_until_all_made`]) or without a quick start; once a quick start has
+/// let the title go, half of them, the title keeping the other processors
+/// (a compile takes a processor for its whole time, and on a first start the
+/// rest is most of the 100,000).
+fn takes_background(i: usize, steady: usize) -> bool {
+    HOLD.load(Ordering::Relaxed) || AT_PHASES.load(Ordering::Relaxed) || !quick_start() || i < steady.div_ceil(2)
 }
 
 /// How many workers make pipelines: three quarters of the logical
@@ -1374,11 +1508,18 @@ fn next() -> Arc<Pending> {
 /// translation on the same threads, 2.06 times): 8 / 1.24 = 6.5 and
 /// 24 / 2.06 = 11.7 compiles' worth at once. Offline, 32 threads made the
 /// 83,579 listed pipelines anew in 253 s.
-fn worker_count() -> usize {
+///
+/// Those are the steady workers; while the title is held, one more for each
+/// logical processor past them (24 in all at most) takes work as long as the
+/// PC's memory has room ([`burst`]): the title at its menu leaves the
+/// processors to the compiles (a cold start was 39 minutes of compiles on a
+/// 12-thread PC, 9 workers making them). Returns `(steady, in all)`.
+fn worker_count() -> (usize, usize) {
     let logical = std::thread::available_parallelism().map_or(4, |n| n.get());
-    let workers = (logical * 3 / 4).clamp(2, 24);
-    tracing::info!(workers, "host pipeline workers: started");
-    workers
+    let steady = (logical * 3 / 4).clamp(2, 24);
+    let all = logical.clamp(2, 24).max(steady);
+    tracing::info!(workers = steady, while_held = all, "host pipeline workers: started");
+    (steady, all)
 }
 
 /// Starts the workers ([`worker_count`]) on first use.
@@ -1386,11 +1527,11 @@ fn workers() -> bool {
     static RUNNING: OnceLock<bool> = OnceLock::new();
     *RUNNING.get_or_init(|| {
         let mut running = false;
-        let workers = worker_count();
+        let (steady, workers) = worker_count();
         for i in 0..workers {
             let spawned = std::thread::Builder::new()
                 .name(format!("yotikz-pipelines-{i}"))
-                .spawn(|| {
+                .spawn(move || {
                     // Below the title's own threads (loading, recording).
                     // SAFETY: a plain call on our own thread.
                     unsafe {
@@ -1399,7 +1540,7 @@ fn workers() -> bool {
                     }
                     loop {
                         let asked = Instant::now();
-                        let p = next();
+                        let p = next(i, steady);
                         let began = Instant::now();
                         BUSY.fetch_add(1, Ordering::Relaxed);
                         p.make();
@@ -1407,7 +1548,7 @@ fn workers() -> bool {
                         let ns = |d: Duration| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX);
                         WORKER_NS[0].fetch_add(ns(began - asked), Ordering::Relaxed);
                         WORKER_NS[1].fetch_add(ns(began.elapsed()), Ordering::Relaxed);
-                        finished();
+                        finished(&p);
                     }
                 });
             if let Err(e) = spawned {
