@@ -54,6 +54,13 @@ pub struct Options {
     /// Whether the game's window covers the screen from the start, borderless (`YOTIKZ_FULLSCREEN`);
     /// Alt+Enter switches in the game either way.
     pub fullscreen: bool,
+    /// Whether an AMD card's shaders are made as for NVIDIA's, in waves of 32 lanes
+    /// (`YOTIKZ_HOST_MAX_WAVE`), not in AMD's waves of 64, under which AMD's compiler crashed.
+    pub amd_compatibility: bool,
+    /// Whether the game waits at its start only for the shader pipelines it draws with at first
+    /// (`YOTIKZ_SHADER_WAIT=needed`), the rest made while it plays; by default it waits for every
+    /// one it creates, so that nothing is made in play.
+    pub shader_wait_needed: bool,
 }
 
 impl Default for Options {
@@ -70,6 +77,8 @@ impl Default for Options {
             frame_generation: false,
             fast_math: false,
             fullscreen: true,
+            amd_compatibility: true,
+            shader_wait_needed: false,
         }
     }
 }
@@ -135,6 +144,18 @@ fast_math = off
 ; The game's window at the start: on covers the whole screen, without a frame; off is a window.
 ; Alt+Enter switches between the two in the game.
 fullscreen = on
+
+; On an AMD graphics card: on makes the game's shaders as for an NVIDIA card (in waves of 32
+; lanes, which AMD's cards run too), the form every NVIDIA card plays with; off makes them in
+; AMD's waves of 64, under which AMD's driver crashed at the first start. A change translates
+; the shaders again once, at the next start. Other cards: no effect.
+amd_compatibility = on
+
+; What the game waits for at its start while it prepares its shaders: all (every one it creates,
+; some 100,000: long on a first start, then never a pause for a shader in play) or needed (the
+; few thousand it draws with at first, a few minutes on a first start; the rest are prepared
+; while you play, a late one costing a short pause).
+shader_wait = all
 ";
 
 impl Options {
@@ -227,6 +248,20 @@ impl Options {
                         _ => return Err(format!("fullscreen is on or off, not {value}")),
                     }
                 }
+                "amd_compatibility" => {
+                    o.amd_compatibility = match value.as_str() {
+                        "on" => true,
+                        "off" => false,
+                        _ => return Err(format!("amd_compatibility is on or off, not {value}")),
+                    }
+                }
+                "shader_wait" => {
+                    o.shader_wait_needed = match value.as_str() {
+                        "all" => false,
+                        "needed" => true,
+                        _ => return Err(format!("shader_wait is needed or all, not {value}")),
+                    }
+                }
                 _ => return Err(format!("not an option: {line}")),
             }
         }
@@ -247,6 +282,8 @@ impl Options {
             ("frame_generation", if self.frame_generation { "on" } else { "off" }.to_owned()),
             ("fast_math", if self.fast_math { "on" } else { "off" }.to_owned()),
             ("fullscreen", if self.fullscreen { "on" } else { "off" }.to_owned()),
+            ("amd_compatibility", if self.amd_compatibility { "on" } else { "off" }.to_owned()),
+            ("shader_wait", if self.shader_wait_needed { "needed" } else { "all" }.to_owned()),
         ]
     }
 
@@ -376,6 +413,8 @@ mod tests {
             frame_generation: true,
             fast_math: true,
             fullscreen: false,
+            amd_compatibility: false,
+            shader_wait_needed: true,
         };
         let text = o.write_into("");
         assert_eq!(Options::parse(&text), Ok(o.clone()));

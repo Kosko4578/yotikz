@@ -107,7 +107,7 @@ mod tests {
     fn a_missing_file_blocks_and_comes_first() {
         let here = scratch("missing");
         let l = Layout::find(&here).unwrap();
-        let small = Pc { card: "card".to_owned(), vram_mb: 4096, ram_mb: 32 * 1024, nvidia: true };
+        let small = Pc { card: "card".to_owned(), vram_mb: 4096, ram_mb: 32 * 1024, nvidia: true, amd: false };
         let found = run(&l, Some(&small));
         assert_eq!(found.iter().filter(|p| p.blocking).count(), NEEDED.len());
         assert!(found[0].blocking && !found.last().unwrap().blocking, "{found:?}");
@@ -124,7 +124,7 @@ mod tests {
             std::fs::write(path, b"").unwrap();
         }
         let l = Layout::find(&here).unwrap();
-        let good = Pc { card: "card".to_owned(), vram_mb: 8188, ram_mb: 15_800, nvidia: true };
+        let good = Pc { card: "card".to_owned(), vram_mb: 8188, ram_mb: 15_800, nvidia: true, amd: false };
         let found: Vec<Problem> = run(&l, Some(&good)).into_iter().filter(|p| !p.text.contains("free on this drive")).collect();
         assert_eq!(found, []);
         assert!(!here.join("logs").join(".write-check").exists());

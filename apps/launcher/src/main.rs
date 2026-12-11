@@ -11,8 +11,9 @@
 //!   F10, and the performance panel is F9.
 //! - The window is a launcher's: resizable and maximizable, a picture of the user's behind the home
 //!   page ([`picture`]: chosen, or dropped on the window), the title and PLAY over it.
-//! - Import saves: the game's saves another launcher kept, found on this PC or in a folder picked,
-//!   copied in so the game goes on where it was left ([`saves`]).
+//! - Import: everything an earlier Yotikz kept, in one click (options, saves, game settings, key
+//!   bindings, background, DLSS and FSR, caches: [`transfer`]), also offered at a first start; or
+//!   the game's saves another launcher kept, found on this PC or in a folder picked ([`saves`]).
 //! - A light check of the install and the PC ([`check`]) on the home page's card, at the start and
 //!   before each PLAY, which a missing file stops.
 
@@ -20,12 +21,14 @@
 
 mod check;
 mod find;
+mod intro;
 mod libraries;
 mod options;
 mod picture;
 mod play;
 mod saves;
 mod system;
+mod transfer;
 
 use options::{ADDONS, FRAME_RATES, Options, RESOLUTIONS, STREAM_BUDGETS};
 use play::Layout;
@@ -50,10 +53,10 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     AdjustWindowRect, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
     GetMessageW, GetSystemMetrics, IDC_ARROW, IDC_HAND, IDNO, IDYES, LoadCursorW, LoadIconW, MB_ICONERROR, MB_ICONINFORMATION,
     MB_ICONQUESTION, MB_OK, MB_YESNO, MB_YESNOCANCEL,
-    MINMAXINFO, MSG, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW, SM_CXSCREEN, SM_CYSCREEN, SW_MINIMIZE,
-    SW_RESTORE, SW_SHOW, SetCursor, SetForegroundWindow, SetProcessDPIAware, ShowWindow, TranslateMessage, WM_APP, WM_CLOSE,
-    WM_DESTROY, WM_DROPFILES, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_SIZE,
-    WNDCLASSEXW, WS_EX_ACCEPTFILES, WS_OVERLAPPEDWINDOW,
+    KillTimer, MINMAXINFO, MSG, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW, SM_CXSCREEN, SM_CYSCREEN,
+    SW_MINIMIZE, SW_RESTORE, SW_SHOW, SetCursor, SetForegroundWindow, SetProcessDPIAware, SetTimer, ShowWindow,
+    TranslateMessage, WM_APP, WM_CLOSE, WM_DESTROY, WM_DROPFILES, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONUP,
+    WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_SIZE, WM_TIMER, WNDCLASSEXW, WS_EX_ACCEPTFILES, WS_OVERLAPPEDWINDOW,
 };
 
 /// The app's name, on its window and its messages.
@@ -62,11 +65,17 @@ const TITLE: &str = "Yotikz";
 const ICON: u16 = 1;
 /// A game that ends with an error sooner than this did not start: its log is offered.
 const FAILED_START: Duration = Duration::from_secs(60);
+/// How many times one PLAY starts the game again after the graphics driver's compiler crashed on
+/// one of its pipelines (`play::driver_crashed`), each start without the pipelines it crashed on.
+const DRIVER_RESTARTS: u32 = 10;
 
 /// Messages the app's threads send its window.
 const REPAINT: u32 = WM_APP;
 /// The first start's questions, once the PC and the driver are known.
 const FIRST_QUESTIONS: u32 = WM_APP + 1;
+/// The timer that moves the animation over the page ([`intro`]), about 60 times a second.
+const INTRO_TIMER: usize = 1;
+const INTRO_FRAME_MS: u32 = 15;
 /// The game ended: `wparam` its exit code, `lparam` 1 if it ended as it started.
 const GAME_ENDED: u32 = WM_APP + 2;
 /// The search for other launchers' saves is done (`App::saves_found`).
@@ -104,6 +113,8 @@ enum Hit {
     Check,
     /// A settings row, and whether the click goes back a value.
     Row(usize, bool),
+    /// The animation's button ([`intro`]): closes it.
+    CloseIntro,
 }
 
 struct App {
@@ -136,6 +147,19 @@ struct App {
     looking_for_saves: bool,
     /// Other launchers' saves the last search found, until the window offers them.
     saves_found: Option<Vec<saves::Found>>,
+    /// Earlier installs of Yotikz the last search found, until the window offers them.
+    earlier_found: Option<Vec<transfer::Earlier>>,
+    /// The animation over the page, while it lasts.
+    intro: Option<Showing>,
+}
+
+/// The animation shown over the page ([`intro`]): which, since when, since when it is closing (its
+/// button, or a key), and whether the first start's questions follow it.
+struct Showing {
+    kind: intro::Kind,
+    began: Instant,
+    closing: Option<Instant>,
+    then_questions: bool,
 }
 
 static APP: Mutex<Option<App>> = Mutex::new(None);
@@ -241,6 +265,8 @@ fn start() -> Result<(), String> {
         checks: None,
         looking_for_saves: false,
         saves_found: None,
+        earlier_found: None,
+        intro: None,
     };
     state.absent_now();
     *APP.lock().unwrap_or_else(|e| e.into_inner()) = Some(state);
@@ -264,12 +290,15 @@ fn start() -> Result<(), String> {
         repaint();
         // The setting is NVIDIA's driver's: another card's has none to write.
         let driver = if nvidia { system::driver_setting(&layer) } else { Driver::NotNvidia };
-        let first = app(|a| {
+        let (first, here) = app(|a| {
             a.driver = Some(driver);
-            a.first_start
+            (a.first_start, a.layout.here.clone())
         });
         repaint();
         if first {
+            // A new version unpacked into a folder of its own: an earlier one to bring everything from.
+            let earlier = transfer::find(&here);
+            app(|a| a.earlier_found = Some(earlier));
             post(FIRST_QUESTIONS, 0, 0);
         }
     });
@@ -366,8 +395,8 @@ fn set_driver() {
     });
 }
 
-/// Looks for other launchers' saves on a thread of its own; the window offers what it found
-/// ([`offer_saves`]).
+/// Looks for an earlier Yotikz and for other launchers' saves on a thread of its own; the window
+/// offers what it found ([`offer_saves`]).
 fn import_saves() {
     let search = app(|a| {
         if a.running {
@@ -378,24 +407,32 @@ fn import_saves() {
             return None;
         }
         a.looking_for_saves = true;
-        a.note = "Looking for other launchers' saves on this PC...".to_owned();
+        a.note = "Looking for an earlier Yotikz and other launchers' saves on this PC...".to_owned();
         let id = a.title();
         Some((a.layout.here.clone(), saves::ours(&a.layout.data(), id), saves::configuration(id)))
     });
     repaint();
     let Some((here, ours, configuration)) = search else { return };
     std::thread::spawn(move || {
+        let earlier = transfer::find(&here);
         let found = saves::find(&here, &ours, &configuration);
         app(|a| {
             a.looking_for_saves = false;
+            a.earlier_found = Some(earlier);
             a.saves_found = Some(found);
         });
         post(SAVES_FOUND, 0, 0);
     });
 }
 
-/// Offers the newest saves the search found, or a folder to pick, and imports the ones chosen.
+/// Offers to bring everything from the earlier Yotikz last used, if one was found; else, or if
+/// declined, the newest saves the search found or a folder to pick, and imports the ones chosen.
 fn offer_saves(hwnd: HWND) {
+    let earlier = app(|a| a.earlier_found.take().unwrap_or_default());
+    match offer_transfer(hwnd, &earlier, true) {
+        Some(true) | None => return,
+        Some(false) => {}
+    }
     let (found, ours, configuration) = app(|a| {
         let id = a.title();
         (a.saves_found.take().unwrap_or_default(), saves::ours(&a.layout.data(), id), saves::configuration(id))
@@ -438,6 +475,98 @@ fn offer_saves(hwnd: HWND) {
         },
     };
     app(|a| a.note = note);
+}
+
+/// Offers to bring everything from the earlier install of `earlier` last used: `Some(true)` if it
+/// was brought, `Some(false)` if there is none or it was declined, `None` if cancelled. From the
+/// home page's Import (`saves_too`), No goes on to other launchers' saves.
+fn offer_transfer(hwnd: HWND, earlier: &[transfer::Earlier], saves_too: bool) -> Option<bool> {
+    let Some(e) = earlier.first() else { return Some(false) };
+    let ask = if saves_too {
+        format!(
+            "An earlier Yotikz is at:\n\n{}\nlast used {}.\n\nBring everything from it into this one: its options, saves and \
+             game settings, key bindings, background, DLSS and FSR, and its caches (moved, so the first start is short)? \
+             This install's own saves are kept aside first.\n\nYes: bring everything.   No: only saves, from another \
+             launcher.   Cancel: nothing.",
+            e.dir.display(),
+            saves::age(e.used),
+        )
+    } else {
+        format!(
+            "Update from your earlier Yotikz?\n\n{}\nlast used {}.\n\nEverything it kept comes into this new version: its \
+             options, saves and game settings, key bindings, background, DLSS and FSR (copied), and its caches (moved, so \
+             the shaders are not prepared again).",
+            e.dir.display(),
+            saves::age(e.used),
+        )
+    };
+    let answer = if saves_too { ask_three(hwnd, &ask) } else { message(hwnd, &ask, MB_ICONQUESTION) };
+    match answer {
+        IDYES => {
+            let note = do_transfer(&e.dir);
+            app(|a| a.note = note);
+            Some(true)
+        }
+        IDNO => Some(false),
+        _ if !saves_too => Some(false),
+        _ => None,
+    }
+}
+
+/// Brings everything from the install at `from` ([`transfer`]) and takes it up: the options read
+/// again, the libraries and the check seen again, the background shown. The note to show.
+fn do_transfer(from: &Path) -> String {
+    let here = app(|a| a.layout.here.clone());
+    let done = match transfer::transfer(from, &here, &saves::stamp()) {
+        Ok(done) => done,
+        Err(e) => return format!("Nothing could be brought from {}: {e}", from.display()),
+    };
+    app(|a| {
+        if done.options
+            && let Ok(text) = std::fs::read_to_string(a.layout.options())
+            && let Ok(o) = Options::parse(&text)
+        {
+            a.options = o;
+            a.options_text = text;
+        }
+        a.absent_now();
+        a.check_now();
+    });
+    if done.background {
+        std::thread::spawn(|| {
+            let here = app(|a| a.layout.here.clone());
+            if let Some(file) = picture::file(&here)
+                && let Ok(p) = picture::load(&file)
+            {
+                app(|a| {
+                    a.background = Some(std::sync::Arc::new(p));
+                    a.background_number += 1;
+                });
+                repaint();
+            }
+        });
+    }
+    let mut brought: Vec<String> = Vec::new();
+    for (yes, what) in [
+        (done.options, "options"),
+        (done.data, "saves and game settings"),
+        (done.bindings, "key bindings"),
+        (done.background, "background"),
+    ] {
+        if yes {
+            brought.push(what.to_owned());
+        }
+    }
+    if !done.libraries.is_empty() {
+        brought.push(done.libraries.join(", "));
+    }
+    match done.cache {
+        transfer::Cache::Moved => brought.push("caches (moved)".to_owned()),
+        transfer::Cache::OtherDrive => brought.push("not the caches (another drive)".to_owned()),
+        transfer::Cache::KeptOurs | transfer::Cache::None => {}
+    }
+    let skipped = if done.skipped.is_empty() { String::new() } else { format!(" Not brought: {}.", done.skipped.join("; ")) };
+    format!("Brought from {}: {}.{skipped}", from.display(), brought.join(", "))
 }
 
 /// `path` from the title's data folder on (`<title>\saves-before-import-...`).
@@ -512,8 +641,7 @@ fn play(hwnd: HWND) {
             return Some(Err(format!("The game cannot start:\n\n{}", blocking.join("\n\n"))));
         }
         a.seed_now();
-        let vram = a.pc.as_ref().map(|p| p.vram_mb);
-        Some(play::start(&a.layout, &a.options, vram).inspect(|_| {
+        Some(start_game(a).inspect(|_| {
             a.running = true;
             a.note = "The game is running. In the game: F9 performance, F10 settings.".to_owned();
         }))
@@ -528,23 +656,58 @@ fn play(hwnd: HWND) {
             // SAFETY: the app's own window.
             unsafe { ShowWindow(hwnd, SW_MINIMIZE) };
             std::thread::spawn(move || {
-                let began = Instant::now();
-                let status = child.wait();
-                let code = status.as_ref().ok().and_then(|s| s.code()).unwrap_or(-1);
-                let quick = status.as_ref().is_ok_and(|s| !s.success()) && began.elapsed() < FAILED_START;
-                app(|a| {
-                    a.running = false;
-                    a.check_now();
-                    a.note = if quick {
-                        format!("The game stopped as it started (exit code {:#x}): see the log.", code as u32)
-                    } else {
-                        "The game ended.".to_owned()
-                    };
-                });
-                post(GAME_ENDED, code as u32 as usize, isize::from(quick));
+                let mut restarts = 0;
+                loop {
+                    let began = Instant::now();
+                    let status = child.wait();
+                    let code = status.as_ref().ok().and_then(|s| s.code()).unwrap_or(-1);
+                    let failed = status.as_ref().is_ok_and(|s| !s.success());
+                    // The graphics driver's compiler crashed on one of the game's pipelines (seen on
+                    // AMD cards): the next start leaves it out, so the game is started again, its
+                    // log of the crash kept beside the new one.
+                    if failed && restarts < DRIVER_RESTARTS && app(|a| play::driver_crashed(&a.layout)) {
+                        restarts += 1;
+                        let again = app(|a| {
+                            let _ = std::fs::copy(a.layout.log(), a.layout.logs().join("play-driver-crash.log"));
+                            start_game(a).inspect(|_| {
+                                a.note = format!(
+                                    "The graphics driver crashed on one of the game's shaders: started again without it ({restarts} of {DRIVER_RESTARTS})."
+                                );
+                            })
+                        });
+                        repaint();
+                        if let Ok(next) = again {
+                            child = next;
+                            continue;
+                        }
+                    }
+                    let quick = failed && began.elapsed() < FAILED_START;
+                    app(|a| {
+                        a.running = false;
+                        a.check_now();
+                        a.note = if failed && restarts == DRIVER_RESTARTS {
+                            format!(
+                                "The graphics driver crashed on the game's shaders {DRIVER_RESTARTS} times: update it, then PLAY goes on."
+                            )
+                        } else if quick {
+                            format!("The game stopped as it started (exit code {:#x}): see the log.", code as u32)
+                        } else {
+                            "The game ended.".to_owned()
+                        };
+                    });
+                    post(GAME_ENDED, code as u32 as usize, isize::from(quick));
+                    break;
+                }
             });
         }
     }
+}
+
+/// Starts the game with this PC's card as the layer takes it: its video memory, and whether it is
+/// AMD's.
+fn start_game(a: &App) -> Result<std::process::Child, String> {
+    let pc = a.pc.as_ref();
+    play::start(&a.layout, &a.options, pc.map(|p| p.vram_mb), pc.is_some_and(|p| p.amd))
 }
 
 // --- Drawing -------------------------------------------------------------------------------
@@ -946,7 +1109,12 @@ fn targets(a: &App) -> Vec<(Hit, [i32; 4])> {
 }
 
 fn hit_at(a: &App, x: i32, y: i32) -> Option<Hit> {
-    targets(a)
+    // Under the animation only its button is clicked.
+    let targets = match &a.intro {
+        Some(showing) => vec![(Hit::CloseIntro, intro_place(a, showing).1)],
+        None => targets(a),
+    };
+    targets
         .into_iter()
         .find(|(_, at)| {
             let r = rect(*at);
@@ -1051,7 +1219,7 @@ unsafe fn paint(dc: HDC, w: i32, h: i32, a: &App) {
         match a.view {
             View::Home => {
                 let g = home(pw, ph);
-                button(g.saves, "Import saves", Hit::ImportSaves);
+                button(g.saves, "Import", Hit::ImportSaves);
                 button(g.background, "Background", Hit::Background);
                 button(g.settings, "Settings", Hit::Settings);
                 text(dc, "YOTIKZ", g.title, 76, 900, WHITE, DT_LEFT);
@@ -1134,7 +1302,13 @@ unsafe fn paint(dc: HDC, w: i32, h: i32, a: &App) {
                             Some(Driver::Set) => "NVIDIA shader heap setting set".to_owned(),
                             Some(Driver::NeedsAdmin) => "Setting needed: click to set it (administrator)".to_owned(),
                             Some(Driver::Failed) => "Setting not read: click to try as administrator".to_owned(),
-                            Some(Driver::NotNvidia) => "Not an NVIDIA card: nothing to set".to_owned(),
+                            Some(Driver::NotNvidia) => match pc {
+                                Some(p) if p.amd && a.options.amd_compatibility => {
+                                    "AMD card: shaders made as on NVIDIA's, which its driver takes".to_owned()
+                                }
+                                Some(p) if p.amd => "AMD card: AMD's own waves (amd_compatibility off)".to_owned(),
+                                _ => "Not an NVIDIA card: nothing to set".to_owned(),
+                            },
                         },
                         if matches!(a.driver, Some(Driver::NeedsAdmin | Driver::Failed)) { WARN } else { WHITE },
                         Some(Hit::SetDriver),
@@ -1209,6 +1383,76 @@ unsafe fn paint(dc: HDC, w: i32, h: i32, a: &App) {
                     DT_LEFT | DT_END_ELLIPSIS,
                 );
             }
+        }
+        if let Some(showing) = &a.intro {
+            paint_intro(dc, a, showing);
+        }
+    }
+}
+
+/// The height of a line of the animation's card.
+const INTRO_ROW: i32 = 52;
+
+/// Where the animation's card sits once risen, and its button.
+fn intro_place(a: &App, showing: &Showing) -> ([i32; 4], [i32; 4]) {
+    let (pw, ph) = a.size;
+    let lines = intro::content(showing.kind).3.len() as i32;
+    let w = 620.min(pw - 2 * EDGE);
+    let h = 190 + lines * INTRO_ROW;
+    let (x, y) = ((pw - w) / 2, (ph - h) / 2);
+    let foot = y + h - 22;
+    ([x, y, x + w, y + h], [x + w - 32 - 150, foot - 40, x + w - 32, foot])
+}
+
+/// The animation over the page ([`intro`]) where it is now: the page dimmed, the card risen into
+/// place, its heading, its lines coming in one after the other, and its button.
+///
+/// # Safety
+/// `dc` is a device context to draw into.
+unsafe fn paint_intro(dc: HDC, a: &App, showing: &Showing) {
+    /// The card's colour, which its text comes in from.
+    const CARD: u32 = rgb(14, 20, 31);
+    let (pw, ph) = a.size;
+    let (kicker, title, subtitle, items) = intro::content(showing.kind);
+    let ms = |since: Instant| since.elapsed().as_secs_f32() * 1000.0;
+    let k = intro::look(ms(showing.began), items.len(), showing.closing.map(ms));
+    if k.dim <= 0.0 {
+        return;
+    }
+    let ink = |colour: u32, share: f32| intro::mix(CARD, colour, share);
+    // The card rises 28 into place.
+    let rise = ((1.0 - k.card) * 28.0).round() as i32;
+    let ([x, y, right, bottom], button) = intro_place(a, showing);
+    let (w, h, y) = (right - x, bottom - y, y + rise);
+    let button = [button[0], button[1] + rise, button[2], button[3] + rise];
+    unsafe {
+        shade(dc, [0, 0, pw, ph], BLACK, (k.dim * 170.0) as u8, 0);
+        shade(dc, [x, y, x + w, y + h], CARD, (k.card * 240.0) as u8, 16);
+        shade(dc, [x + 24, y, x + w - 24, y + 3], GREEN, (k.card * 255.0) as u8, 0);
+        // The heading settles 10 down into place.
+        let lift = ((1.0 - k.heading) * 10.0).round() as i32;
+        let left = DT_LEFT | DT_END_ELLIPSIS;
+        text(dc, kicker, [x + 32, y + 24 + lift, x + w - 32, y + 42 + lift], 12, 800, ink(GREEN, k.heading), left);
+        text(dc, title, [x + 32, y + 44 + lift, x + w - 32, y + 80 + lift], 26, 800, ink(WHITE, k.heading), left);
+        text(dc, subtitle, [x + 32, y + 82 + lift, x + w - 32, y + 102 + lift], 13, 400, ink(SOFT, k.heading), left);
+        for (i, (item, &share)) in items.iter().zip(&k.items).enumerate() {
+            if share <= 0.0 {
+                continue;
+            }
+            let top = y + 122 + i as i32 * INTRO_ROW;
+            // Each line slides 18 in from the left as it comes.
+            let dx = ((1.0 - share) * 18.0).round() as i32;
+            fill(dc, [x + 34 + dx, top + 11, x + 42 + dx, top + 19], ink(GREEN, share), 4);
+            text(dc, item.title, [x + 54 + dx, top, x + w - 32, top + 24], 15, 700, ink(WHITE, share), left);
+            text(dc, item.line, [x + 54 + dx, top + 23, x + w - 32, top + 43], 13, 400, ink(SOFT, share), left);
+        }
+        // The button that closes it, last, once the lines are in.
+        if k.button > 0.0 {
+            let hot = a.hover == Some(Hit::CloseIntro);
+            shade(dc, button, if hot { GREEN_HOT } else { GREEN }, (k.button * 255.0) as u8, 10);
+            text(dc, "Continue", button, 16, 800, intro::mix(GREEN, INK, k.button), DT_CENTER);
+            let hint = [x + 32, button[1], button[0] - 16, button[3]];
+            text(dc, "or press Enter", hint, 12, 400, ink(DIM, k.button), DT_RIGHT);
         }
     }
 }
@@ -1293,8 +1537,66 @@ fn set_background(chosen: PathBuf) {
     });
 }
 
-/// The first start's questions: DLSS, Streamline and FSR, then NVIDIA's driver setting.
+/// The first start: the update from an earlier Yotikz if one is found, and then what is new
+/// ([`intro`]); without one, what the app does. The other questions follow the animation
+/// ([`more_first_questions`]).
 fn first_questions(hwnd: HWND) {
+    let earlier = app(|a| a.earlier_found.take().unwrap_or_default());
+    let updated = offer_transfer(hwnd, &earlier, false) == Some(true);
+    start_intro(hwnd, if updated { intro::Kind::News } else { intro::Kind::Welcome }, true);
+}
+
+/// Shows the animation `kind` over the page, its version noted as seen; with `then_questions` the
+/// first start's other questions follow it.
+fn start_intro(hwnd: HWND, kind: intro::Kind, then_questions: bool) {
+    app(|a| {
+        intro::mark(&a.layout.data());
+        a.intro = Some(Showing { kind, began: Instant::now(), closing: None, then_questions });
+        a.hover = None;
+    });
+    // SAFETY: the app's own window, on its thread.
+    unsafe {
+        SetTimer(hwnd, INTRO_TIMER, INTRO_FRAME_MS, None);
+        InvalidateRect(hwnd, std::ptr::null(), 0);
+    }
+}
+
+/// Closes the animation (its button, or a key): its card goes out over [`intro::OUT`], then
+/// [`finish_intro`].
+fn close_intro(hwnd: HWND) {
+    let began = app(|a| match a.intro.as_mut() {
+        Some(s) if s.closing.is_none() => {
+            s.closing = Some(Instant::now());
+            true
+        }
+        _ => false,
+    });
+    if began {
+        // SAFETY: the app's own window, on its thread.
+        unsafe { SetTimer(hwnd, INTRO_TIMER, INTRO_FRAME_MS, None) };
+    }
+}
+
+/// Ends the animation once its card is gone, and asks the first start's other questions if they
+/// follow it.
+fn finish_intro(hwnd: HWND) {
+    // SAFETY: the app's own window, on its thread.
+    unsafe {
+        KillTimer(hwnd, INTRO_TIMER);
+        InvalidateRect(hwnd, std::ptr::null(), 0);
+    }
+    let ended = app(|a| {
+        a.hover = None;
+        a.intro.take()
+    });
+    if ended.is_some_and(|s| s.then_questions) {
+        more_first_questions(hwnd);
+    }
+}
+
+/// The first start's questions after the update or the welcome: DLSS, Streamline and FSR (those
+/// not brought from an earlier install), then NVIDIA's driver setting.
+fn more_first_questions(hwnd: HWND) {
     let (absent, driver) = app(|a| (a.absent.clone(), a.driver));
     if !absent.is_empty() {
         let sizes: Vec<String> =
@@ -1367,6 +1669,7 @@ fn click(hwnd: HWND, hit: Hit) {
             a.save();
         }),
         Hit::ImportSaves => import_saves(),
+        Hit::CloseIntro => close_intro(hwnd),
         Hit::Check => {
             let checks = app(|a| {
                 a.check_now();
@@ -1449,6 +1752,31 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
             }
             REPAINT => {
                 InvalidateRect(hwnd, std::ptr::null(), 0);
+                return 0;
+            }
+            WM_TIMER if wparam == INTRO_TIMER => {
+                // Gone once closed and [`intro::OUT`] later; still moving until it is all in.
+                let (gone, moving) = app(|a| match &a.intro {
+                    None => (true, false),
+                    Some(s) => match s.closing {
+                        Some(closed) => (closed.elapsed() >= intro::OUT, true),
+                        None => (false, s.began.elapsed() < intro::settled_by(intro::content(s.kind).3.len())),
+                    },
+                });
+                if gone {
+                    finish_intro(hwnd);
+                } else {
+                    // Settled, it waits for its button with no timer: one last paint, all in.
+                    if !moving {
+                        KillTimer(hwnd, INTRO_TIMER);
+                    }
+                    InvalidateRect(hwnd, std::ptr::null(), 0);
+                }
+                return 0;
+            }
+            // Enter, Space or Escape close the animation as its button does.
+            WM_KEYDOWN if matches!(wparam, 0x0D | 0x20 | 0x1B) && app(|a| a.intro.is_some()) => {
+                close_intro(hwnd);
                 return 0;
             }
             FIRST_QUESTIONS => {
@@ -1571,6 +1899,11 @@ fn window() {
         DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE as u32, std::ptr::from_ref(&dark).cast(), size_of::<i32>() as u32);
         ShowWindow(hwnd, SW_SHOW);
         SetForegroundWindow(hwnd);
+        // An install updated in place (the new files over the old ones) shows what is new once; a
+        // first start shows it, or the welcome, after its update question (`first_questions`).
+        if app(|a| !a.first_start && intro::seen(&a.layout.data()).as_deref() != Some(intro::RELEASE)) {
+            start_intro(hwnd, intro::Kind::News, false);
+        }
         let mut msg: MSG = std::mem::zeroed();
         while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
             TranslateMessage(&msg);

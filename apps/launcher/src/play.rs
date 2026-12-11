@@ -92,9 +92,9 @@ pub fn args(o: &Options, exe: &Path, vram_mb: Option<u64>, frame_generation: boo
 
 /// The layer's switches: its folders, the frame-rate cap (the game's step, and the layer's clock's
 /// cap for one between its steps), the output size, DLSS's and FSR's
-/// folders (Streamline's, `bin\streamline`, it finds by itself), the add-ons owned, and the
-/// bindings of mouse and keyboard.
-pub fn env(l: &Layout, o: &Options) -> Vec<(&'static str, OsString)> {
+/// folders (Streamline's, `bin\streamline`, it finds by itself), the add-ons owned, the
+/// bindings of mouse and keyboard, and on an AMD card (`amd`) its shaders made as for NVIDIA's.
+pub fn env(l: &Layout, o: &Options, amd: bool) -> Vec<(&'static str, OsString)> {
     let mut env: Vec<(&'static str, OsString)> = vec![
         ("YOTIKZ_CACHE_DIR", l.here.join("cache").into()),
         ("YOTIKZ_DATA_DIR", l.data().into()),
@@ -121,7 +121,26 @@ pub fn env(l: &Layout, o: &Options) -> Vec<(&'static str, OsString)> {
     if o.fullscreen {
         env.push(("YOTIKZ_FULLSCREEN", "1".into()));
     }
+    if amd && o.amd_compatibility {
+        env.push(("YOTIKZ_HOST_MAX_WAVE", "32".into()));
+    }
+    if o.shader_wait_needed {
+        env.push(("YOTIKZ_SHADER_WAIT", "needed".into()));
+    }
     env
+}
+
+/// The layer's marks of the pipelines it is making (its `pipeline/crashed.rs`): 64 slots of 128
+/// bytes in `cache\pipelines\compiling.slots`, a slot's first byte 2 for one the graphics driver's
+/// compiler crashed on, which the next start leaves out.
+const SLOT: usize = 128;
+const CRASHED: u8 = 2;
+
+/// Whether the game's last run ended in the graphics driver's compiler: starting it again goes on
+/// without that pipeline.
+pub fn driver_crashed(l: &Layout) -> bool {
+    let slots = l.here.join("cache").join("pipelines").join("compiling.slots");
+    std::fs::read(slots).is_ok_and(|bytes| bytes.chunks_exact(SLOT).any(|slot| slot[0] == CRASHED))
 }
 
 /// The layer's switches for measuring and trying, taken over from the launcher's own environment:
@@ -132,7 +151,7 @@ const MEASURES: [&str; 4] = ["YOTIKZ_CARD_TIMES", "YOTIKZ_LOG", "YOTIKZ_PERF_OVE
 
 /// Starts the game, its output in `logs\play.log` (written anew each start, after a heading that
 /// says what it was started with).
-pub fn start(l: &Layout, o: &Options, vram_mb: Option<u64>) -> Result<Child, String> {
+pub fn start(l: &Layout, o: &Options, vram_mb: Option<u64>, amd: bool) -> Result<Child, String> {
     let exe = Path::new(&o.game_dir).join(GAME_EXE);
     if !exe.is_file() {
         return Err(format!("The game is not at {}.", exe.display()));
@@ -172,6 +191,10 @@ pub fn start(l: &Layout, o: &Options, vram_mb: Option<u64>) -> Result<Child, Str
     if !absent.is_empty() {
         let _ = writeln!(log, "launcher       not in bin\\: {} (the game runs without them)", absent.join(", "));
     }
+    if amd {
+        let made = if o.amd_compatibility { "as for NVIDIA's, in waves of 32 lanes" } else { "in AMD's waves of 64 lanes" };
+        let _ = writeln!(log, "launcher       an AMD card: shaders made {made} (amd_compatibility)");
+    }
     let err = log.try_clone().map_err(|e| format!("{} could not be opened: {e}", l.log().display()))?;
     let mut play = Command::new(&l.layer);
     // Only the switches set here, and the layer's measurements ([`MEASURES`]): none else taken over
@@ -182,7 +205,7 @@ pub fn start(l: &Layout, o: &Options, vram_mb: Option<u64>) -> Result<Child, Str
             play.env_remove(name);
         }
     }
-    play.envs(env(l, o))
+    play.envs(env(l, o, amd))
         .current_dir(&l.here)
         .args(args(o, &exe, vram_mb, frame_generation))
         .creation_flags(NO_WINDOW)
@@ -277,7 +300,7 @@ mod tests {
         assert_eq!(stream_budget(&chosen, Some(8000), true), Some(6000), "a budget chosen is kept");
         // Frame generation is the game's setting, which its menu changes: never fixed by a variable.
         let fg = Options { frame_generation: true, ..o };
-        let env: Vec<&str> = env(&layout(), &fg).into_iter().map(|(k, _)| k).collect();
+        let env: Vec<&str> = env(&layout(), &fg, false).into_iter().map(|(k, _)| k).collect();
         assert!(!env.contains(&"YOTIKZ_FRAME_GENERATION"));
     }
 
@@ -291,7 +314,7 @@ mod tests {
             mouse_keyboard: false,
             ..Options::default()
         };
-        let env: Vec<(&str, String)> = env(&l, &o).into_iter().map(|(k, v)| (k, v.to_string_lossy().into_owned())).collect();
+        let env: Vec<(&str, String)> = env(&l, &o, false).into_iter().map(|(k, v)| (k, v.to_string_lossy().into_owned())).collect();
         let get = |k: &str| env.iter().find(|(n, _)| *n == k).map(|(_, v)| v.as_str());
         assert_eq!(get("YOTIKZ_CACHE_DIR"), Some("D:\\yotikz\\cache"));
         assert_eq!(get("YOTIKZ_DATA_DIR"), Some("D:\\yotikz\\data"));
@@ -302,10 +325,10 @@ mod tests {
         assert_eq!(get("YOTIKZ_FSR_PATH"), Some("D:\\yotikz\\bin\\fsr"));
         assert_eq!(get("YOTIKZ_OWNED"), Some("9PLVSSH8849X"));
         assert_eq!(get("YOTIKZ_MNK_BINDINGS"), None, "mouse and keyboard off");
-        let plain: Vec<&str> = super::env(&l, &Options::default()).into_iter().map(|(k, _)| k).collect();
+        let plain: Vec<&str> = super::env(&l, &Options::default(), false).into_iter().map(|(k, _)| k).collect();
         assert!(!plain.contains(&"YOTIKZ_RESOLUTION") && !plain.contains(&"YOTIKZ_OWNED"));
         let fifty = Options { frame_rate: 50, ..Options::default() };
-        let env: Vec<(&str, String)> = super::env(&l, &fifty).into_iter().map(|(k, v)| (k, v.to_string_lossy().into_owned())).collect();
+        let env: Vec<(&str, String)> = super::env(&l, &fifty, false).into_iter().map(|(k, v)| (k, v.to_string_lossy().into_owned())).collect();
         let get = |k: &str| env.iter().find(|(n, _)| *n == k).map(|(_, v)| v.as_str());
         assert_eq!((get("YOTIKZ_FRAME_RATE"), get("YOTIKZ_FRAME_CAP")), (Some("60"), Some("50")));
     }
@@ -313,5 +336,35 @@ mod tests {
     #[test]
     fn the_default_bindings_name_no_game() {
         assert!(DEFAULT_BINDINGS.contains("\nMoveUp = W\n"));
+    }
+
+    #[test]
+    fn an_amd_card_gets_waves_of_32() {
+        let l = layout();
+        let wave = |o: &Options, amd: bool| {
+            env(&l, o, amd).into_iter().find(|(k, _)| *k == "YOTIKZ_HOST_MAX_WAVE").map(|(_, v)| v.to_string_lossy().into_owned())
+        };
+        let o = Options::default();
+        assert_eq!(wave(&o, true).as_deref(), Some("32"));
+        assert_eq!(wave(&o, false), None, "another card's own");
+        let off = Options { amd_compatibility: false, ..o };
+        assert_eq!(wave(&off, true), None, "AMD's own waves when asked for");
+    }
+
+    #[test]
+    fn a_slot_marked_crashed_is_the_drivers_crash() {
+        let here = std::env::temp_dir().join(format!("launcher-play-slots-{}", std::process::id()));
+        let dir = here.join("cache").join("pipelines");
+        std::fs::create_dir_all(&dir).unwrap();
+        let l = Layout { bin: here.join("bin"), layer: here.join("bin").join("yotikz.exe"), here: here.clone() };
+        assert!(!driver_crashed(&l), "no file");
+        let mut slots = vec![0u8; 64 * SLOT];
+        slots[SLOT] = 1;
+        std::fs::write(dir.join("compiling.slots"), &slots).unwrap();
+        assert!(!driver_crashed(&l), "a pipeline being made when the game was closed");
+        slots[5 * SLOT] = CRASHED;
+        std::fs::write(dir.join("compiling.slots"), &slots).unwrap();
+        assert!(driver_crashed(&l));
+        let _ = std::fs::remove_dir_all(&here);
     }
 }

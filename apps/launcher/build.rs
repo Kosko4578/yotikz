@@ -71,7 +71,7 @@ fn entry(res: &mut Vec<u8>, kind: u16, id: u16, data: &[u8]) {
     header.extend_from_slice(&0u32.to_le_bytes());
     res.extend_from_slice(&header);
     res.extend_from_slice(data);
-    while res.len() % 4 != 0 {
+    while !res.len().is_multiple_of(4) {
         res.push(0);
     }
 }

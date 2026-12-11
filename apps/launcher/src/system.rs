@@ -18,20 +18,27 @@ pub struct Pc {
     pub vram_mb: u64,
     pub ram_mb: u64,
     pub nvidia: bool,
+    /// Whether the card is AMD's: its shaders are then made as for NVIDIA's
+    /// (`crate::play::env`, `amd_compatibility`).
+    pub amd: bool,
 }
+
+/// The PCI vendor ids of NVIDIA's and AMD's cards.
+const NVIDIA: u32 = 0x10DE;
+const AMD: u32 = 0x1002;
 
 pub fn pc() -> Pc {
-    let (card, vram_mb, nvidia) = card().unwrap_or_default();
-    Pc { card, vram_mb, ram_mb: ram_mb(), nvidia }
+    let (card, vram_mb, vendor) = card().unwrap_or_default();
+    Pc { card, vram_mb, ram_mb: ram_mb(), nvidia: vendor == NVIDIA, amd: vendor == AMD }
 }
 
-/// The hardware adapter with the most memory of its own: its name, that memory in MB, and whether
-/// it is NVIDIA's.
-fn card() -> Option<(String, u64, bool)> {
+/// The hardware adapter with the most memory of its own: its name, that memory in MB, and its
+/// maker's PCI vendor id.
+fn card() -> Option<(String, u64, u32)> {
     use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIFactory1};
     // SAFETY: a factory of our own, released when dropped.
     let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }.ok()?;
-    let mut best: Option<(String, u64, bool)> = None;
+    let mut best: Option<(String, u64, u32)> = None;
     for i in 0u32.. {
         // SAFETY: an index past the last adapter is an error, which ends the loop.
         let Ok(adapter) = (unsafe { factory.EnumAdapters1(i) }) else { break };
@@ -44,7 +51,7 @@ fn card() -> Option<(String, u64, bool)> {
         if best.as_ref().is_none_or(|b| mb > b.1) {
             let len = desc.Description.iter().position(|&c| c == 0).unwrap_or(desc.Description.len());
             let name = String::from_utf16_lossy(&desc.Description[..len]).trim().to_owned();
-            best = Some((name, mb, desc.VendorId == 0x10DE));
+            best = Some((name, mb, desc.VendorId));
         }
     }
     best
