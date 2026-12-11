@@ -1984,9 +1984,11 @@ pub fn set_host_max_wave(lanes: u32) {
 /// conversion in place of the console's (`Lower::legacy_mul`, `Lower::f16_bits`). Fewer
 /// instructions (measured in game, every other frame on the same scenes: -10% on the
 /// pipelines with legacy products, -14% more on those that convert), but not the same
-/// bits everywhere: a product of 0 and an infinity or a NaN is a NaN where the console's is
-/// 0, and a conversion rounds as the host's does and keeps no NaN payload. Part of a kept
-/// translation's key (`crate::SWITCHES`).
+/// bits everywhere: a product's NaN is 0 (the console's 0 where a source is 0, a NaN
+/// where a source is a NaN) and a zero product's sign is the host's, and a conversion
+/// rounds as the host's does and keeps no NaN payload. The plain host product, whose
+/// NaNs (0 × ∞) spread into specks of colour, is used only beside a constant source.
+/// Part of a kept translation's key (`crate::SWITCHES`).
 fn fast_math() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("YOTIKZ_FAST_MATH").is_some_and(|v| v == "1"))
@@ -4625,6 +4627,29 @@ impl<'a> Lower<'a> {
     /// Whether [`Self::fsrc`] reads sources `j` and `k` of `inst` as one value: the
     /// same operand with the same selection and modifiers, neither replaced by
     /// another lane's value ([`Self::src0`]).
+    /// The bits source `k` of `inst` reads as a float where it is a constant (an inline
+    /// constant or a literal, with its abs and neg modifiers), as [`Self::fsrc`] reads it.
+    fn const_fsrc(&self, inst: &Inst, k: usize) -> Option<u32> {
+        let Fields::Valu(v) = &inst.fields else {
+            return None;
+        };
+        if (k == 0 && self.src0.is_some()) || Self::sdwa_src(inst, k).is_some() {
+            return None;
+        }
+        let mut bits = match *v.src.get(k)? {
+            Operand::Const(c) => crate::resource::inline(c)?,
+            Operand::Literal(x) => x,
+            _ => return None,
+        };
+        if v.abs >> k & 1 != 0 {
+            bits &= 0x7FFF_FFFF;
+        }
+        if v.neg >> k & 1 != 0 {
+            bits ^= 0x8000_0000;
+        }
+        Some(bits)
+    }
+
     fn same_fsrc(&self, inst: &Inst, j: usize, k: usize) -> bool {
         let Fields::Valu(v) = &inst.fields else {
             return false;
@@ -4925,7 +4950,25 @@ impl<'a> Lower<'a> {
             return self.s.m.bin(c, Bin::Mul, a, a);
         }
         if fast_math() {
-            return self.s.m.bin(c, Bin::Mul, a, b);
+            let consts = [self.const_fsrc(inst, 0), self.const_fsrc(inst, 1)];
+            // A source of ±0: the legacy product, +0 whatever the other.
+            if consts.iter().flatten().any(|&k| k & 0x7FFF_FFFF == 0) {
+                return self.s.m.f32(0);
+            }
+            // A finite source that is not 0 nor denormal (a constant scale): the
+            // host's product is NaN only where the other source is, as the legacy
+            // one; it differs only in a zero's sign.
+            if consts.iter().flatten().any(|&k| !matches!(k >> 23 & 0xFF, 0 | 0xFF)) {
+                return self.s.m.bin(c, Bin::Mul, a, b);
+            }
+            // Else the host's product with its NaN made 0: 0 × ∞ is NaN on the host,
+            // and a NaN in a picture spreads through filters, upscaling and history
+            // into specks of colour (seen through foliage at night). The legacy
+            // product is 0 there; where a source was itself a NaN it would be a NaN.
+            let m = self.s.m.bin(c, Bin::Mul, a, b);
+            let nan = self.s.m.cmp(c, pred::UNO, m, m);
+            let zero = self.s.m.f32(0);
+            return self.s.m.select(c, nan, zero, m);
         }
         let m = self.s.m.bin(c, Bin::Mul, a, b);
         let zero = self.s.m.f32(0);
