@@ -1,4 +1,16 @@
-# Yotikz
+<p align="center">
+  <img src=".github/logo.png" alt="Yotikz" width="160">
+</p>
+
+<h1 align="center">Yotikz</h1>
+
+<p align="center">
+  <a href="https://github.com/Kosko4578/yotikz/releases/latest"><b>Download the latest release</b></a>
+  ·
+  <a href="#for-weaker-pcs">Settings for weaker PCs</a>
+  ·
+  <a href="CREDITS.md">Credits</a>
+</p>
 
 Yotikz, by **yotikz_0**, runs an Xbox Series title on a Windows PC, from a copy of the game
 you own. It is tuned for average PCs (an 8 GB graphics card, 16 GB of RAM, a 6-core CPU) and
@@ -18,7 +30,13 @@ game. Yotikz is not affiliated with or endorsed by the game's developer or publi
 - When you agree, it downloads DLSS, Streamline and FSR from NVIDIA's and AMD's own GitHub
   repositories, and checks each file.
 - It writes the NVIDIA driver setting the game needs, with one administrator prompt.
-- A green PLAY starts the game.
+- A green PLAY starts the game, full screen (or in a window: Settings, Display; Alt+Enter
+  switches in the game).
+- **Import saves** brings the saves of another launcher of the game (larp, an earlier Yotikz,
+  another fork), found on the PC or in a folder you pick, so you go on where you stopped.
+  Yotikz's own saves are copied aside first.
+- A light **check** on the home page: the files the game needs, a folder it can write, free
+  disk space, video memory and RAM. A missing file stops PLAY with what to do.
 - A settings page holds every option, saved at once.
 - The window can be resized and maximized, and takes a background picture of yours: choose
   one, or drop it on the window.
@@ -47,8 +65,16 @@ The game's interface is drawn at your screen's size, and the window shows it as 
 used to be drawn at 4K whatever the screen and then shrunk: more work for the card and a
 softer picture.
 
+### Ultrawide screens (experimental)
+
+The output sizes 2560x1080, 3440x1440, 3840x1600 and 5120x1440 (Settings, Output size). The
+game's interface stays 16:9, in the middle of the screen.
+
 ### And more
 
+- A pipeline the graphics driver's compiler crashes on (seen once on an AMD card, at the first
+  start) is left out at the next start: start the game again and it goes on, the one effect
+  missing. `cache\pipelines\crashed.txt` lists them; delete it after a driver update.
 - A 50 fps cap beside the game's own 30, 40 and 60.
 - Frame generation is never locked: the menu in the game (F10) always turns it on or off.
 - The log says how busy the card is and how much video memory and RAM are in use;
@@ -79,11 +105,35 @@ Beside `Yotikz.exe`:
 | `data\` | your saves and the game's settings |
 | `cache\` | translated shaders, compiled pipelines and decompressed game data |
 
+## For weaker PCs
+
+What frees the most with the least change to the picture, tried on an RTX 4060 8 GB:
+
+| Where | Setting | What it does |
+| --- | --- | --- |
+| Launcher | Console: Series S | less memory for everything |
+| Launcher | Frame-rate cap: 30 | the game's own rate; steadier than chasing 60 |
+| Launcher | Output size: 1664x936 or 1280x720 | the game renders at half of it: less work, a softer picture |
+| Launcher | Texture budget: 2500 MB | keeps a 6 to 8 GB card under its budget |
+| Launcher | Frame generation: off under 30 fps | under that, generated pictures smear edges and cost the processor |
+| F10, Picture | Upscaler mode: performance, or ultra performance | ultra performance is softer |
+| F10, Untested | Small object cull size: 2 (4 on a slow processor) | small far objects are not drawn |
+| F10, Untested | Particle shadows: off | hardly visible |
+| `options.ini` | `fast_math = on` | less work for the card in the heaviest draws, the same picture to the eye |
+
+Leave **Object detail distance** and the **texture distances** at their defaults: lower, they
+can break textures (the water's). The F10 menu's other pages: the right arrow key.
+
+If the game is slow while the graphics card is far from busy (the F9 panel, or `card about N%
+busy` in `logs\play.log`), the processor is the limit: close other programs, keep the 30 cap
+and frame generation off.
+
 ## Requirements
 
 - Windows 10 or 11, 64-bit.
 - A DirectX 12 graphics card with 8 GB of memory or more; DLSS and its frame generation need
-  an NVIDIA RTX card (frame generation an RTX 40 or 50), FSR works on any.
+  an NVIDIA RTX card (frame generation an RTX 40 or 50), FSR works on any. On an AMD card,
+  keep the driver up to date.
 - 16 GB of RAM. Close other programs while you play: the game uses 6 to 8 GB.
 - Your own copy of the game.
 
