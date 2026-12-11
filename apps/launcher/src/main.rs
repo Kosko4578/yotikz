@@ -11,14 +11,20 @@
 //!   F10, and the performance panel is F9.
 //! - The window is a launcher's: resizable and maximizable, a picture of the user's behind the home
 //!   page ([`picture`]: chosen, or dropped on the window), the title and PLAY over it.
+//! - Import saves: the game's saves another launcher kept, found on this PC or in a folder picked,
+//!   copied in so the game goes on where it was left ([`saves`]).
+//! - A light check of the install and the PC ([`check`]) on the home page's card, at the start and
+//!   before each PLAY, which a missing file stops.
 
 #![windows_subsystem = "windows"]
 
+mod check;
 mod find;
 mod libraries;
 mod options;
 mod picture;
 mod play;
+mod saves;
 mod system;
 
 use options::{ADDONS, FRAME_RATES, Options, RESOLUTIONS, STREAM_BUDGETS};
@@ -42,7 +48,8 @@ use windows_sys::Win32::UI::HiDpi::GetDpiForSystem;
 use windows_sys::Win32::UI::Shell::{DragFinish, DragQueryFileW, HDROP};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AdjustWindowRect, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
-    GetMessageW, GetSystemMetrics, IDC_ARROW, IDC_HAND, IDYES, LoadCursorW, MB_ICONERROR, MB_ICONQUESTION, MB_OK, MB_YESNO,
+    GetMessageW, GetSystemMetrics, IDC_ARROW, IDC_HAND, IDNO, IDYES, LoadCursorW, LoadIconW, MB_ICONERROR, MB_ICONINFORMATION,
+    MB_ICONQUESTION, MB_OK, MB_YESNO, MB_YESNOCANCEL,
     MINMAXINFO, MSG, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW, SM_CXSCREEN, SM_CYSCREEN, SW_MINIMIZE,
     SW_RESTORE, SW_SHOW, SetCursor, SetForegroundWindow, SetProcessDPIAware, ShowWindow, TranslateMessage, WM_APP, WM_CLOSE,
     WM_DESTROY, WM_DROPFILES, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_SIZE,
@@ -51,6 +58,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 /// The app's name, on its window and its messages.
 const TITLE: &str = "Yotikz";
+/// The program's icon resource (`build.rs` puts it in).
+const ICON: u16 = 1;
 /// A game that ends with an error sooner than this did not start: its log is offered.
 const FAILED_START: Duration = Duration::from_secs(60);
 
@@ -60,6 +69,8 @@ const REPAINT: u32 = WM_APP;
 const FIRST_QUESTIONS: u32 = WM_APP + 1;
 /// The game ended: `wparam` its exit code, `lparam` 1 if it ended as it started.
 const GAME_ENDED: u32 = WM_APP + 2;
+/// The search for other launchers' saves is done (`App::saves_found`).
+const SAVES_FOUND: u32 = WM_APP + 3;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum GameState {
@@ -88,6 +99,9 @@ enum Hit {
     /// Choose a background picture, or remove the one there is.
     Background,
     ClearBackground,
+    ImportSaves,
+    /// The check's row: every problem found, in a message.
+    Check,
     /// A settings row, and whether the click goes back a value.
     Row(usize, bool),
 }
@@ -117,6 +131,11 @@ struct App {
     /// is made again when it changes).
     background: Option<std::sync::Arc<picture::Picture>>,
     background_number: u64,
+    /// What the last check found; `None` before the first.
+    checks: Option<Vec<check::Problem>>,
+    looking_for_saves: bool,
+    /// Other launchers' saves the last search found, until the window offers them.
+    saves_found: Option<Vec<saves::Found>>,
 }
 
 static APP: Mutex<Option<App>> = Mutex::new(None);
@@ -156,6 +175,15 @@ impl App {
 
     fn can_play(&self) -> bool {
         self.game == GameState::Found && !self.running && self.downloading.is_none()
+    }
+
+    fn check_now(&mut self) {
+        self.checks = Some(check::run(&self.layout, self.pc.as_ref()));
+    }
+
+    /// The game's title id: its folder's, else this game's.
+    fn title(&self) -> u32 {
+        system::title_id(Path::new(&self.options.game_dir)).unwrap_or(saves::TITLE)
     }
 
     /// The game's settings of the first start's preset, once the game's folder is known.
@@ -210,6 +238,9 @@ fn start() -> Result<(), String> {
         size: FIRST_SIZE,
         background: None,
         background_number: 0,
+        checks: None,
+        looking_for_saves: false,
+        saves_found: None,
     };
     state.absent_now();
     *APP.lock().unwrap_or_else(|e| e.into_inner()) = Some(state);
@@ -221,6 +252,7 @@ fn start() -> Result<(), String> {
         let layer = app(|a| {
             a.pc = Some(pc);
             a.preset = preset;
+            a.check_now();
             if a.first_start {
                 preset.apply(&mut a.options);
                 a.seed = preset.title_settings();
@@ -334,11 +366,150 @@ fn set_driver() {
     });
 }
 
+/// Looks for other launchers' saves on a thread of its own; the window offers what it found
+/// ([`offer_saves`]).
+fn import_saves() {
+    let search = app(|a| {
+        if a.running {
+            a.note = "Close the game first: its saves are in use while it runs.".to_owned();
+            return None;
+        }
+        if a.looking_for_saves {
+            return None;
+        }
+        a.looking_for_saves = true;
+        a.note = "Looking for other launchers' saves on this PC...".to_owned();
+        let id = a.title();
+        Some((a.layout.here.clone(), saves::ours(&a.layout.data(), id), saves::configuration(id)))
+    });
+    repaint();
+    let Some((here, ours, configuration)) = search else { return };
+    std::thread::spawn(move || {
+        let found = saves::find(&here, &ours, &configuration);
+        app(|a| {
+            a.looking_for_saves = false;
+            a.saves_found = Some(found);
+        });
+        post(SAVES_FOUND, 0, 0);
+    });
+}
+
+/// Offers the newest saves the search found, or a folder to pick, and imports the ones chosen.
+fn offer_saves(hwnd: HWND) {
+    let (found, ours, configuration) = app(|a| {
+        let id = a.title();
+        (a.saves_found.take().unwrap_or_default(), saves::ours(&a.layout.data(), id), saves::configuration(id))
+    });
+    let chosen = match found.first() {
+        Some(f) => {
+            let others = match found.len() {
+                1 => String::new(),
+                n => format!("\n({} other launchers' saves were found; these are the newest.)", n - 1),
+            };
+            let ask = format!(
+                "Saves of another launcher:\n\n{}\nlast saved {}, {} save files{others}\n\n\
+                 Copy them into Yotikz, so the game goes on where you stopped? Yotikz's own saves are \
+                 kept aside first.\n\nYes: copy them.   No: choose another folder.   Cancel: nothing.",
+                f.install().display(),
+                saves::age(f.newest),
+                f.containers,
+            );
+            match ask_three(hwnd, &ask) {
+                IDYES => Some(f.clone()),
+                IDNO => pick_saves(hwnd, &configuration),
+                _ => None,
+            }
+        }
+        None => {
+            let ask = "No saves of another launcher were found on this PC.\n\nChoose that launcher's folder?";
+            if message(hwnd, ask, MB_ICONQUESTION) == IDYES { pick_saves(hwnd, &configuration) } else { None }
+        }
+    };
+    let note = match chosen {
+        None => String::new(),
+        Some(from) => match saves::import(&from, &ours, &saves::stamp()) {
+            Ok(done) => format!(
+                "{} saves imported from {}: the game goes on from there.{}",
+                done.containers,
+                from.install().display(),
+                done.aside.map_or_else(String::new, |d| format!(" Yotikz's own are in data\\{}.", relative(&d))),
+            ),
+            Err(e) => format!("The saves could not be imported: {e}"),
+        },
+    };
+    app(|a| a.note = note);
+}
+
+/// `path` from the title's data folder on (`<title>\saves-before-import-...`).
+fn relative(path: &Path) -> String {
+    let parts: Vec<String> = path.iter().rev().take(2).map(|p| p.to_string_lossy().into_owned()).collect();
+    parts.into_iter().rev().collect::<Vec<_>>().join("\\")
+}
+
+/// Asks for another launcher's folder: the saves in it, once the user agrees to them.
+fn pick_saves(hwnd: HWND, configuration: &str) -> Option<saves::Found> {
+    let picked = pick_folder(hwnd, "Choose the other launcher's folder (the one with its data folder):")?;
+    let Some(found) = saves::in_folder(&picked, configuration) else {
+        message(hwnd, &format!("No saves of the game were found in {}.", picked.display()), MB_ICONERROR);
+        return None;
+    };
+    let ask = format!(
+        "Saves found in {}:\nlast saved {}, {} save files.\n\nCopy them into Yotikz? Yotikz's own saves are kept aside first.",
+        found.install().display(),
+        saves::age(found.newest),
+        found.containers,
+    );
+    (message(hwnd, &ask, MB_ICONQUESTION) == IDYES).then_some(found)
+}
+
+/// A question with Yes, No and Cancel: the button pressed.
+fn ask_three(hwnd: HWND, text: &str) -> i32 {
+    let (text, title) = (wide(text), wide(TITLE));
+    // SAFETY: NUL-terminated strings that outlive the call.
+    unsafe { MessageBoxW(hwnd, text.as_ptr(), title.as_ptr(), MB_YESNOCANCEL | MB_ICONQUESTION) }
+}
+
+/// Windows' folder box with `title`: the folder chosen.
+fn pick_folder(hwnd: HWND, title: &str) -> Option<PathBuf> {
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree};
+    use windows_sys::Win32::UI::Shell::{
+        BIF_NEWDIALOGSTYLE, BIF_RETURNONLYFSDIRS, BROWSEINFOW, SHBrowseForFolderW, SHGetPathFromIDListW,
+    };
+    let title = wide(title);
+    let info = BROWSEINFOW {
+        hwndOwner: hwnd,
+        lpszTitle: title.as_ptr(),
+        ulFlags: BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE,
+        ..Default::default()
+    };
+    let mut path = [0u16; 1024];
+    // SAFETY: the window's thread; the structure and the buffers it points to outlive the calls;
+    // the item list the box returns is freed once read.
+    let read = unsafe {
+        // The box's newer style needs COM on this thread (a second start only counts one more).
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let list = SHBrowseForFolderW(&info);
+        if list.is_null() {
+            return None;
+        }
+        let read = SHGetPathFromIDListW(list, path.as_mut_ptr());
+        CoTaskMemFree(Some(list as *const std::ffi::c_void));
+        read
+    };
+    let len = path.iter().position(|&c| c == 0).unwrap_or(path.len());
+    (read != 0 && len > 0).then(|| PathBuf::from(String::from_utf16_lossy(&path[..len])))
+}
+
 /// Starts the game and waits for its end on a thread of its own.
 fn play(hwnd: HWND) {
     let started = app(|a| {
         if !a.can_play() {
             return None;
+        }
+        a.check_now();
+        let blocking: Vec<&str> = a.checks.iter().flatten().filter(|p| p.blocking).map(|p| p.text.as_str()).collect();
+        if !blocking.is_empty() {
+            return Some(Err(format!("The game cannot start:\n\n{}", blocking.join("\n\n"))));
         }
         a.seed_now();
         let vram = a.pc.as_ref().map(|p| p.vram_mb);
@@ -363,6 +534,7 @@ fn play(hwnd: HWND) {
                 let quick = status.as_ref().is_ok_and(|s| !s.success()) && began.elapsed() < FAILED_START;
                 app(|a| {
                     a.running = false;
+                    a.check_now();
                     a.note = if quick {
                         format!("The game stopped as it started (exit code {:#x}): see the log.", code as u32)
                     } else {
@@ -661,6 +833,7 @@ unsafe fn draw_backdrop(dc: HDC, w: i32, h: i32, picture: Option<&picture::Pictu
 
 /// Where things are on the home page, at 96 dots an inch, for a page `w` x `h`.
 struct Home {
+    saves: [i32; 4],
     background: [i32; 4],
     settings: [i32; 4],
     title: [i32; 4],
@@ -668,20 +841,21 @@ struct Home {
     play: [i32; 4],
     note: [i32; 4],
     card: [i32; 4],
-    rows: [[i32; 4]; 4],
+    rows: [[i32; 4]; 5],
     logs: [i32; 4],
 }
 
 fn home(w: i32, h: i32) -> Home {
     let bottom = h - 40;
     let card_w = 460.min(w / 2 - EDGE);
-    let card = [w - EDGE - card_w, bottom - 196, w - EDGE, bottom - 24];
+    let card = [w - EDGE - card_w, bottom - 232, w - EDGE, bottom - 24];
     let rows = std::array::from_fn(|i| {
         let y = card[1] + 14 + i as i32 * 36;
         [card[0] + 20, y, card[2] - 20, y + 36]
     });
     let play = [EDGE, bottom - 112, EDGE + 300, bottom - 40];
     Home {
+        saves: [w - EDGE - 464, 16, w - EDGE - 312, 48],
         background: [w - EDGE - 300, 16, w - EDGE - 148, 48],
         settings: [w - EDGE - 136, 16, w - EDGE, 48],
         title: [EDGE - 4, play[1] - 170, card[0] - 16, play[1] - 82],
@@ -704,8 +878,8 @@ struct SettingsPage {
     value: (i32, i32),
 }
 
-const ROWS: usize = 11;
-const ROW_H: i32 = 36;
+const ROWS: usize = 12;
+const ROW_H: i32 = 34;
 
 fn settings_page(w: i32, h: i32) -> SettingsPage {
     let pw = 880.min(w - 2 * EDGE);
@@ -730,8 +904,12 @@ fn targets(a: &App) -> Vec<(Hit, [i32; 4])> {
             let g = home(w, h);
             t.push((Hit::Settings, g.settings));
             t.push((Hit::Background, g.background));
+            t.push((Hit::ImportSaves, g.saves));
             t.push((Hit::Play, g.play));
             t.push((Hit::OpenLogs, g.logs));
+            if a.checks.is_some() {
+                t.push((Hit::Check, g.rows[4]));
+            }
             if a.game != GameState::Searching {
                 t.push((Hit::PickGame, g.rows[0]));
             }
@@ -748,9 +926,9 @@ fn targets(a: &App) -> Vec<(Hit, [i32; 4])> {
             let mid = (g.value.0 + g.value.1) / 2;
             for (i, r) in g.rows.iter().enumerate() {
                 match i {
-                    8 => t.push((Hit::EditBindings, *r)),
-                    9 => t.push((Hit::PickGame, *r)),
-                    10 => {
+                    9 => t.push((Hit::EditBindings, *r)),
+                    10 => t.push((Hit::PickGame, *r)),
+                    11 => {
                         if a.background.is_some() {
                             t.push((Hit::ClearBackground, [g.value.0, r[1], mid, r[3]]));
                         }
@@ -783,7 +961,11 @@ fn row(a: &App, i: usize) -> (&'static str, String, &'static str) {
     let vram = a.pc.as_ref().map(|p| p.vram_mb);
     match i {
         0 => ("Console the game sees", if o.series_s { "Series S" } else { "Series X" }.to_owned(), "Series S takes less memory"),
-        1 => ("Output size", o.resolution.clone().unwrap_or_else(|| "Game's own".to_owned()), "smaller costs the card less"),
+        1 => (
+            "Output size",
+            o.resolution.clone().unwrap_or_else(|| "Game's own".to_owned()),
+            "smaller costs the card less; the wide ones for ultrawide screens",
+        ),
         2 => ("Frame-rate cap", format!("{} fps", o.frame_rate), "30 is the game's own"),
         3 => (
             "Texture budget",
@@ -806,8 +988,9 @@ fn row(a: &App, i: usize) -> (&'static str, String, &'static str) {
             },
             "only those on your own account",
         ),
-        8 => ("Key bindings", "Edit".to_owned(), "bindings.ini, in Notepad"),
-        9 => ("Game folder", if o.game_dir.is_empty() { "Choose".to_owned() } else { o.game_dir.clone() }, ""),
+        8 => ("Display", if o.fullscreen { "Full screen" } else { "Window" }.to_owned(), "Alt+Enter switches in the game"),
+        9 => ("Key bindings", "Edit".to_owned(), "bindings.ini, in Notepad"),
+        10 => ("Game folder", if o.game_dir.is_empty() { "Choose".to_owned() } else { o.game_dir.clone() }, ""),
         _ => (
             "Background picture",
             if a.background.is_some() { "Change".to_owned() } else { "Choose".to_owned() },
@@ -845,6 +1028,7 @@ fn step(o: &mut Options, i: usize, back: bool) {
             sets.push(ADDONS.iter().map(|(n, _, _)| (*n).to_owned()).collect());
             o.licenses = cycle(&sets, &o.licenses, back);
         }
+        8 => o.fullscreen = !o.fullscreen,
         _ => {}
     }
 }
@@ -867,6 +1051,7 @@ unsafe fn paint(dc: HDC, w: i32, h: i32, a: &App) {
         match a.view {
             View::Home => {
                 let g = home(pw, ph);
+                button(g.saves, "Import saves", Hit::ImportSaves);
                 button(g.background, "Background", Hit::Background);
                 button(g.settings, "Settings", Hit::Settings);
                 text(dc, "YOTIKZ", g.title, 76, 900, WHITE, DT_LEFT);
@@ -900,7 +1085,7 @@ unsafe fn paint(dc: HDC, w: i32, h: i32, a: &App) {
                 // This PC's state, on a see-through card.
                 shade(dc, g.card, BLACK, 150, 14);
                 let pc = a.pc.as_ref();
-                let rows: [(&str, String, u32, Option<Hit>); 4] = [
+                let rows: [(&str, String, u32, Option<Hit>); 5] = [
                     (
                         "Game",
                         match a.game {
@@ -954,6 +1139,17 @@ unsafe fn paint(dc: HDC, w: i32, h: i32, a: &App) {
                         if matches!(a.driver, Some(Driver::NeedsAdmin | Driver::Failed)) { WARN } else { WHITE },
                         Some(Hit::SetDriver),
                     ),
+                    (
+                        "Check",
+                        match a.checks.as_deref() {
+                            None => "Checking the install...".to_owned(),
+                            Some([]) => "No problem found".to_owned(),
+                            Some([one]) => one.text.clone(),
+                            Some([first, rest @ ..]) => format!("{}  (+{} more: click)", first.text, rest.len()),
+                        },
+                        if a.checks.as_ref().is_some_and(|c| !c.is_empty()) { WARN } else { WHITE },
+                        Some(Hit::Check),
+                    ),
                 ];
                 for (i, (label, value, colour, hit)) in rows.iter().enumerate() {
                     let r = g.rows[i];
@@ -976,21 +1172,21 @@ unsafe fn paint(dc: HDC, w: i32, h: i32, a: &App) {
                 for (i, &r) in g.rows.iter().enumerate() {
                     let (name, value, what) = row(a, i);
                     let over = matches!(hover, Some(Hit::Row(n, _)) if n == i)
-                        || (i == 8 && hover == Some(Hit::EditBindings))
-                        || (i == 9 && hover == Some(Hit::PickGame))
-                        || (i == 10 && matches!(hover, Some(Hit::Background | Hit::ClearBackground)));
+                        || (i == 9 && hover == Some(Hit::EditBindings))
+                        || (i == 10 && hover == Some(Hit::PickGame))
+                        || (i == 11 && matches!(hover, Some(Hit::Background | Hit::ClearBackground)));
                     if over {
                         shade(dc, [r[0] - 8, r[1], r[2] + 8, r[3]], WHITE, 22, 8);
                     }
                     text(dc, name, [r[0], r[1], r[0] + 210, r[3]], 14, 600, WHITE, DT_LEFT);
                     text(dc, what, [r[0] + 214, r[1], v0 - 8, r[3]], 12, 400, DIM, DT_LEFT | DT_END_ELLIPSIS);
                     match i {
-                        0..=7 => {
+                        0..=8 => {
                             text(dc, "<", [v0, r[1], v0 + 20, r[3]], 15, 700, BLUE, DT_LEFT);
                             text(dc, ">", [v1 - 20, r[1], v1, r[3]], 15, 700, BLUE, DT_RIGHT);
                             text(dc, &value, [v0 + 20, r[1], v1 - 20, r[3]], 14, 600, GREEN, DT_CENTER);
                         }
-                        10 => {
+                        11 => {
                             if a.background.is_some() {
                                 let colour = if hover == Some(Hit::ClearBackground) { WARN } else { DIM };
                                 text(dc, "Remove", [v0, r[1], (v0 + v1) / 2, r[3]], 13, 600, colour, DT_LEFT);
@@ -998,7 +1194,7 @@ unsafe fn paint(dc: HDC, w: i32, h: i32, a: &App) {
                             text(dc, &value, [(v0 + v1) / 2, r[1], v1, r[3]], 13, 600, BLUE, DT_RIGHT);
                         }
                         _ => {
-                            let format = if i == 9 { DT_RIGHT | DT_PATH_ELLIPSIS } else { DT_RIGHT };
+                            let format = if i == 10 { DT_RIGHT | DT_PATH_ELLIPSIS } else { DT_RIGHT };
                             text(dc, &value, [v0 - 120, r[1], v1, r[3]], 13, 600, BLUE, format);
                         }
                     }
@@ -1170,6 +1366,20 @@ fn click(hwnd: HWND, hit: Hit) {
             step(&mut a.options, i, back);
             a.save();
         }),
+        Hit::ImportSaves => import_saves(),
+        Hit::Check => {
+            let checks = app(|a| {
+                a.check_now();
+                a.checks.clone().unwrap_or_default()
+            });
+            if checks.is_empty() {
+                message(hwnd, "No problem found: the files the game needs are there, the folder can be written, and this PC has the memory the game asks for.", MB_ICONINFORMATION);
+            } else {
+                let list: Vec<String> =
+                    checks.iter().map(|p| format!("{} {}", if p.blocking { "[stops the game]" } else { "-" }, p.text)).collect();
+                message(hwnd, &list.join("\n\n"), MB_ICONINFORMATION);
+            }
+        }
     }
 }
 
@@ -1246,6 +1456,11 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                 InvalidateRect(hwnd, std::ptr::null(), 0);
                 return 0;
             }
+            SAVES_FOUND => {
+                offer_saves(hwnd);
+                InvalidateRect(hwnd, std::ptr::null(), 0);
+                return 0;
+            }
             GAME_ENDED => {
                 InvalidateRect(hwnd, std::ptr::null(), 0);
                 if lparam == 1 {
@@ -1316,6 +1531,8 @@ fn window() {
             style: CS_HREDRAW | CS_VREDRAW,
             lpfnWndProc: Some(proc),
             hInstance: instance,
+            // The program's icon (`build.rs`), on the title bar and the taskbar.
+            hIcon: LoadIconW(instance, ICON as usize as *const u16),
             hCursor: LoadCursorW(std::ptr::null_mut(), IDC_ARROW),
             lpszClassName: class.as_ptr(),
             ..std::mem::zeroed()
@@ -1379,6 +1596,7 @@ mod tests {
             (5, 2),
             (6, 2),
             (7, 2 + ADDONS.len()),
+            (8, 2),
         ] {
             let start = Options::default();
             let mut o = start.clone();
@@ -1408,13 +1626,16 @@ mod tests {
         let apart = |a: [i32; 4], b: [i32; 4]| a[2] <= b[0] || b[2] <= a[0] || a[3] <= b[1] || b[3] <= a[1];
         for (w, h) in [LEAST_SIZE, FIRST_SIZE, (3840, 2160)] {
             let g = home(w, h);
-            for r in [g.background, g.settings, g.title, g.subtitle, g.play, g.note, g.card, g.logs] {
+            for r in [g.saves, g.background, g.settings, g.title, g.subtitle, g.play, g.note, g.card, g.logs] {
                 assert!(inside(r, w, h), "{r:?} in {w}x{h}");
             }
             for r in [g.title, g.subtitle, g.play, g.note] {
                 assert!(apart(r, g.card), "{r:?} clear of the card at {w}x{h}");
             }
-            assert!(apart(g.background, g.settings));
+            assert!(g.rows.iter().all(|r| r[3] <= g.card[3]), "the card's rows in the card at {w}x{h}");
+            assert!(apart(g.background, g.settings) && apart(g.saves, g.background));
+            // The bar's buttons clear of the name at its left.
+            assert!(g.saves[0] >= EDGE + 200, "{:?} at {w}x{h}", g.saves);
             let s = settings_page(w, h);
             assert!(inside(s.panel, w, h), "the settings panel in {w}x{h}");
             assert!(s.rows.iter().all(|r| r[3] <= s.panel[3] - 40), "the rows above the panel's note at {w}x{h}");

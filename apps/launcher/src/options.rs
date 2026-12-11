@@ -8,8 +8,11 @@
 //! the rest of its line as written. A key left out has its default. Writing a key replaces its
 //! line and keeps every other line and comment; a key the file does not have goes at its end.
 
-/// The output sizes the game has a display mode for (`YOTIKZ_RESOLUTION`).
-pub const RESOLUTIONS: [&str; 5] = ["3840x2160", "2560x1440", "1920x1080", "1664x936", "1280x720"];
+/// The output sizes the layer takes (`YOTIKZ_RESOLUTION`): the game's own display modes, then the
+/// wide ones (21:9 and 32:9), which the layer lists for the game in place of 1664x936 and under
+/// which it lays the game's 16:9 interface in the middle.
+pub const RESOLUTIONS: [&str; 9] =
+    ["3840x2160", "2560x1440", "1920x1080", "1664x936", "1280x720", "5120x1440", "3840x1600", "3440x1440", "2560x1080"];
 
 /// The add-ons by name: the store id the game asks about, and what it is.
 pub const ADDONS: [(&str, &str, &str); 2] =
@@ -48,6 +51,9 @@ pub struct Options {
     /// Whether the translated shaders take the host's own products and 16-bit conversions
     /// (`YOTIKZ_FAST_MATH`): faster, not the console's bits everywhere.
     pub fast_math: bool,
+    /// Whether the game's window covers the screen from the start, borderless (`YOTIKZ_FULLSCREEN`);
+    /// Alt+Enter switches in the game either way.
+    pub fullscreen: bool,
 }
 
 impl Default for Options {
@@ -63,6 +69,7 @@ impl Default for Options {
             mouse_keyboard: true,
             frame_generation: false,
             fast_math: false,
+            fullscreen: true,
         }
     }
 }
@@ -85,8 +92,9 @@ console = series-x
 frame_rate = 60
 
 ; The output size the game renders at: default, or one of 3840x2160, 2560x1440, 1920x1080,
-; 1664x936, 1280x720. default leaves the size the game's own settings hold. A smaller size costs
-; the graphics card less.
+; 1664x936, 1280x720, or for an ultrawide screen 5120x1440, 3840x1600, 3440x1440, 2560x1080
+; (the game's interface stays 16:9, in the middle). default leaves the size the game's own
+; settings hold. A smaller size costs the graphics card less.
 resolution = default
 
 ; The upscaler (DLSS or FSR), its mode and sharpening, frame generation and Reflex are set in the
@@ -123,6 +131,10 @@ mouse_keyboard = on
 ; every case (where the game multiplies zero by an infinity, a pixel can turn black). A change
 ; translates the shaders again once, at the next start.
 fast_math = off
+
+; The game's window at the start: on covers the whole screen, without a frame; off is a window.
+; Alt+Enter switches between the two in the game.
+fullscreen = on
 ";
 
 impl Options {
@@ -208,6 +220,13 @@ impl Options {
                         _ => return Err(format!("fast_math is on or off, not {value}")),
                     }
                 }
+                "fullscreen" => {
+                    o.fullscreen = match value.as_str() {
+                        "on" => true,
+                        "off" => false,
+                        _ => return Err(format!("fullscreen is on or off, not {value}")),
+                    }
+                }
                 _ => return Err(format!("not an option: {line}")),
             }
         }
@@ -227,6 +246,7 @@ impl Options {
             ("mouse_keyboard", if self.mouse_keyboard { "on" } else { "off" }.to_owned()),
             ("frame_generation", if self.frame_generation { "on" } else { "off" }.to_owned()),
             ("fast_math", if self.fast_math { "on" } else { "off" }.to_owned()),
+            ("fullscreen", if self.fullscreen { "on" } else { "off" }.to_owned()),
         ]
     }
 
@@ -317,6 +337,14 @@ mod tests {
     }
 
     #[test]
+    fn the_ultrawide_sizes_are_taken() {
+        for size in ["5120x1440", "3840x1600", "3440x1440", "2560x1080"] {
+            let o = Options::parse(&format!("resolution = {size}")).unwrap();
+            assert_eq!(o.resolution.as_deref(), Some(size));
+        }
+    }
+
+    #[test]
     fn values_the_layer_does_not_take_are_refused() {
         for bad in [
             "frame_rate = 45",
@@ -347,6 +375,7 @@ mod tests {
             mouse_keyboard: false,
             frame_generation: true,
             fast_math: true,
+            fullscreen: false,
         };
         let text = o.write_into("");
         assert_eq!(Options::parse(&text), Ok(o.clone()));

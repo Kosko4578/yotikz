@@ -118,6 +118,9 @@ pub fn env(l: &Layout, o: &Options) -> Vec<(&'static str, OsString)> {
     if o.fast_math {
         env.push(("YOTIKZ_FAST_MATH", "1".into()));
     }
+    if o.fullscreen {
+        env.push(("YOTIKZ_FULLSCREEN", "1".into()));
+    }
     env
 }
 

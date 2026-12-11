@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 /// The game's program, in its folder.
 pub const GAME_EXE: &str = "game_scarlett_master.exe";
 
-/// Folders a walk does not enter: the system's, caches, and build trees.
-const SKIPPED: [&str; 14] = [
+/// Folders a walk does not enter: the system's, caches, and build trees (`crate::saves`' walk too).
+pub const SKIPPED: [&str; 14] = [
     "windows",
     "$recycle.bin",
     "system volume information",
@@ -69,7 +69,7 @@ fn places(known: &str, here: &Path) -> Vec<Place> {
 }
 
 /// The roots of this PC's fixed drives (`C:\`, `D:\`...).
-fn fixed_drives() -> Vec<PathBuf> {
+pub fn fixed_drives() -> Vec<PathBuf> {
     use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives};
     const DRIVE_FIXED: u32 = 3;
     // SAFETY: no arguments.
