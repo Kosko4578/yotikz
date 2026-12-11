@@ -231,16 +231,52 @@ pub fn capacities(blake3_hex: &str, base: usize) {
 /// 0x5200000, 2560x1440 0x5E00000, 1664x936 0x4E00000, 1280x720 0x4800000.
 /// Patched now where the run's size is known (the environment), else at
 /// the title's first settings apply, which names it and comes before the
-/// device is made.
+/// device is made. A size the title does not list (the wide ones) is put in
+/// its list of display modes at the same time ([`patch_display_modes`]).
 // shortcut: two buffers a set (the title makes three with triple buffering
 // on) of four bytes a pixel, at the size asked for (the title takes the
 // nearest of its listed modes).
 fn backbuffer_budget(c: &yotikz_game::hooks::Capacities, base: usize) {
-    let sites = c.backbuffer_budget;
+    let (sites, modes) = (c.backbuffer_budget, base + c.display_modes);
     if let Some((w, h)) = yotikz_hle::settings::output_size() {
         patch_backbuffer_budget(&sites, base, w, h);
+        patch_display_modes(modes, w, h);
     }
-    yotikz_hle::settings::on_output(move |w, h| patch_backbuffer_budget(&sites, base, w, h));
+    yotikz_hle::settings::on_output(move |w, h| {
+        patch_backbuffer_budget(&sites, base, w, h);
+        patch_display_modes(modes, w, h);
+    });
+}
+
+/// The title's display modes as it lists them (`Capacities::display_modes`).
+const DISPLAY_MODES: [(u32, u32); 5] = [(1280, 720), (1664, 936), (1920, 1080), (2560, 1440), (3840, 2160)];
+
+/// A `w` x `h` output the title does not list put in its display modes at
+/// `modes`, in place of its 1664x936 (no preset asks for it), once a run:
+/// else its device config takes a listed mode for the window and the back
+/// buffers while its targets keep the size asked for. The list is read
+/// into the title's output once (title+0x5A38A0E); with the size from the
+/// environment the patch comes before the title runs, while one made at the
+/// first settings apply was not seen to come before that read.
+fn patch_display_modes(modes: usize, w: u32, h: u32) {
+    static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if DISPLAY_MODES.contains(&(w, h)) || DONE.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let mode = |(w, h): (u32, u32)| {
+        let mut bytes = [0u8; 16];
+        for (i, v) in [w, h, 60, 1].into_iter().enumerate() {
+            bytes[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
+        }
+        bytes
+    };
+    // SAFETY: the table is for this exact image, mapped at the base `modes`
+    // was made from; the stock bytes are compared before the write; the
+    // title has not read the list yet.
+    match unsafe { yotikz_loader::patch(modes + 16, &mode(DISPLAY_MODES[1]), &mode((w, h))) } {
+        Ok(()) => tracing::info!("hook: display mode {w}x{h} listed for the title in place of 1664x936"),
+        Err(e) => tracing::warn!("hook: display mode {w}x{h} not listed ({e}): the title takes a listed size for its window"),
+    }
 }
 
 /// The budget for a `w` x `h` output, or `None` at 4K (the stock).

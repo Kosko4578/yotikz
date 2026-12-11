@@ -12602,6 +12602,12 @@ impl Host {
                 tracing::warn!(error = %e, "window: DXGI still handles Alt+Enter (its full-screen state shows nothing)");
             }
             SHOWN_IN.store(hwnd.0 as usize, Ordering::Release);
+            // Full screen from the start where asked, once a run (a second
+            // switch would put the window back).
+            static FULL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if std::env::var_os("YOTIKZ_FULLSCREEN").is_some_and(|v| v == "1") && !FULL.swap(true, Ordering::Relaxed) {
+                let _ = PostMessageW(Some(hwnd), fullscreen_message(), WPARAM(0), LPARAM(0));
+            }
             let copy = self.new_list()?;
             copy.close();
             tracing::info!(
@@ -13250,6 +13256,13 @@ extern "system" fn window_proc(
 /// a window of any size, so neither the copy into them nor frame
 /// generation (made for the picture's size) is told anything.
 pub fn alt_enter(hwnd: *mut std::ffi::c_void, message: u32, wparam: usize, lparam: isize) -> bool {
+    // The start's full screen ([`fullscreen_message`]): the switch Alt+Enter makes.
+    if message == fullscreen_message() {
+        if hwnd as usize == SHOWN_IN.load(Ordering::Acquire) {
+            switch_borderless(HWND(hwnd));
+        }
+        return true;
+    }
     // Alt held: bit 29 of the key's flags.
     const ALT: isize = 1 << 29;
     // The key was already down: a repeat.
@@ -13269,6 +13282,20 @@ pub fn alt_enter(hwnd: *mut std::ffi::c_void, message: u32, wparam: usize, lpara
         switch_borderless(HWND(hwnd));
     }
     true
+}
+
+/// The message that has the window the picture is shown in made borderless
+/// over its monitor at the start, where `YOTIKZ_FULLSCREEN=1` (the
+/// launcher's full screen): posted, so the switch is made on the window's
+/// own thread (the title's window belongs to a title thread that may be
+/// waiting for the swap chain), by [`alt_enter`] in its procedure.
+fn fullscreen_message() -> u32 {
+    static MESSAGE: OnceLock<u32> = OnceLock::new();
+    // SAFETY: a plain call with a NUL-terminated name.
+    *MESSAGE.get_or_init(|| match unsafe { RegisterWindowMessageW(w!("yotikz.fullscreen")) } {
+        0 => u32::MAX,
+        n => n,
+    })
 }
 
 /// How a window was before [`switch_borderless`] made it cover its monitor.

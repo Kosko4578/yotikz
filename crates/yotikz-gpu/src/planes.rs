@@ -13,7 +13,8 @@
 //! Here the window's back buffer is the screen: every plane is drawn over
 //! all of it, stretched if it is of another size, in the order the title
 //! gives them, the first as it is and each later one blended over what is
-//! there by its alpha. The blend takes the plane's colours as already
+//! there by its alpha. A later one of another shape (the 16:9 interface
+//! over a 21:9 or 32:9 output) keeps its shape, as large as fits, centred. The blend takes the plane's colours as already
 //! weighted by its alpha (one, one minus alpha): that is what blending
 //! interface elements into a cleared target leaves in it.
 //!
@@ -206,8 +207,25 @@ impl Pass {
     }
 }
 
+/// Where in a target of `size` a plane of `plane`'s shape is laid: all of
+/// it where the shapes are alike (within a pixel across), else as large as
+/// fits and centred. Left, top, width and height, in pixels.
+fn fitted(plane: &ID3D12Resource, size: [u32; 2]) -> [u32; 4] {
+    // SAFETY: a live resource.
+    let desc = unsafe { plane.GetDesc() };
+    let (pw, ph) = (desc.Width as f64, f64::from(desc.Height));
+    let (w, h) = (f64::from(size[0]), f64::from(size[1]));
+    if pw < 1.0 || ph < 1.0 || (pw * h - ph * w).abs() < ph {
+        return [0, 0, size[0], size[1]];
+    }
+    let scale = (w / pw).min(h / ph);
+    let (fw, fh) = ((pw * scale).round(), (ph * scale).round());
+    [((w - fw) / 2.0).round() as u32, ((h - fh) / 2.0).round() as u32, fw as u32, fh as u32]
+}
+
 /// Records into `list`, a list of the layer's own, the draw of `plane`
-/// over all of `back`: `back` a render target of `size` and `format`,
+/// over all of `back` (a laid plane of another shape: over its [`fitted`]
+/// part): `back` a render target of `size` and `format`,
 /// `plane` readable by pixel shaders and viewed as `viewed`; blended over
 /// what `back` holds (`blend`) or in place of it. The draw sets the list's
 /// descriptor heap, root signature, pipeline, target, viewport, scissor
@@ -236,6 +254,9 @@ pub(crate) fn record(
     let cpu = D3D12_CPU_DESCRIPTOR_HANDLE { ptr: pass.cpu + (slot * pass.step) as usize };
     let gpu = D3D12_GPU_DESCRIPTOR_HANDLE { ptr: pass.gpu + u64::from(slot * pass.step) };
     let target = host.rtv(0, Some(back), None);
+    // A plane laid over the picture keeps its own shape (the 16:9 interface
+    // over a wide output: stretched over all of it, it came out widened).
+    let [x, y, w, h] = if blend { fitted(plane, size) } else { [0, 0, size[0], size[1]] };
     // SAFETY: an open list; a slot of our heap; live resources and objects
     // (the pass's own live as long as the process).
     unsafe {
@@ -247,14 +268,14 @@ pub(crate) fn record(
         list.SetGraphicsRootDescriptorTable(0, gpu);
         list.OMSetRenderTargets(1, Some(&target), false, None);
         list.RSSetViewports(&[D3D12_VIEWPORT {
-            TopLeftX: 0.0,
-            TopLeftY: 0.0,
-            Width: size[0] as f32,
-            Height: size[1] as f32,
+            TopLeftX: x as f32,
+            TopLeftY: y as f32,
+            Width: w as f32,
+            Height: h as f32,
             MinDepth: 0.0,
             MaxDepth: 1.0,
         }]);
-        list.RSSetScissorRects(&[RECT { left: 0, top: 0, right: size[0] as i32, bottom: size[1] as i32 }]);
+        list.RSSetScissorRects(&[RECT { left: x as i32, top: y as i32, right: (x + w) as i32, bottom: (y + h) as i32 }]);
         list.IASetPrimitiveTopology(windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY(4));
         list.DrawInstanced(3, 1, 0, 0);
     }

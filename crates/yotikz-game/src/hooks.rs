@@ -342,6 +342,13 @@ pub struct Capacities {
     /// The title breaks unless the back buffers leave under 2 MiB of it:
     /// Series X's fits only a 4K output with no UI plane.
     pub backbuffer_budget: [(usize, u8, u32); 2],
+    /// The title's display modes, in its read-only data: five of 16 bytes
+    /// (width, height, a refresh rate of 60/1), 1280x720, 1664x936,
+    /// 1920x1080, 2560x1440 and 3840x2160, copied once into its output's
+    /// mode list (with each of its formats), from which its device config
+    /// takes the mode of its output size; a size not in it becomes a listed
+    /// one there.
+    pub display_modes: usize,
 }
 
 /// The title's pick of its upscaler (`YOTIKZ_UPSCALER`, `yotikz_gpu::dlss`).
@@ -1547,6 +1554,8 @@ const HOOKS: &[Hooks] = &[Hooks {
         wc_heap_free: Function { rva: 0x53E_A000, entry: &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20], rip_relative: &[] },
         alias_pages: [(0x1D4_88AC, 0xB8, 0x1290), (0x1D4_88B1, 0xBE, 0x2C60)],
         backbuffer_budget: [(0x247_AD45, 0xB8, 0x0520_0000), (0x247_AD4A, 0xB9, 0x0400_0000)],
+        // Read at 0x5A3_8A0E to 0x5A3_8A9D, an entry at a time.
+        display_modes: 0x615_C0C0,
         alias_page_table: 0x75E_AEE0,
         alias_page_table_uses: [
             (0x247_3FA1, [0x4C, 0x8D, 0x1D]),
