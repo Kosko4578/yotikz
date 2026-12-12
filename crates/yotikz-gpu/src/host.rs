@@ -6844,10 +6844,12 @@ impl Host {
         // texture's copies, under the same holds.
         self.mips_send(number);
         if let Some(drained) = crate::texevents::take() {
+            let _zone = yotikz_tracy::zone!("texture events: the drain");
             self.texture_drain(number, drained);
         }
         let due = crate::texevents::due();
         if !due.is_empty() {
+            let _zone = yotikz_tracy::zone!("texture events: the held slots made");
             let began = std::time::Instant::now();
             for handle in due {
                 crate::descriptor::mirror_now(handle);
@@ -7016,6 +7018,7 @@ impl Host {
             fail(format_args!("no host list for the mip handles' copies"));
         };
         crate::cardzones::layer(&list, true, "layer: mip handles' copies");
+        let recording = yotikz_tracy::zone!("mips: the copies recorded and sent");
         let mut seen: Vec<Seen> = Vec::new();
         let mut shows = Vec::new();
         let mut buffers = Vec::new();
@@ -7140,6 +7143,7 @@ impl Host {
         if let Err(e) = sent {
             fail(format_args!("the mip handles' copies could not be sent ({e})"));
         }
+        drop(recording);
         for s in &seen {
             s.hosted.drained();
         }
@@ -7161,6 +7165,7 @@ impl Host {
         }
         drop(seen);
         drop(ops);
+        let _remade = yotikz_tracy::zone!("mips: the slots showing them made again");
         for (handle, _) in shows {
             let slots = crate::texevents::slots_showing(handle);
             crate::mips::remade(slots.len() as u64);
