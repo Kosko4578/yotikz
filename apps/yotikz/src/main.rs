@@ -98,6 +98,13 @@ enum Command {
         /// Worker threads (default: every logical core).
         #[arg(long)]
         jobs: Option<usize>,
+        /// Write each emitted program to this folder as `<hash>.<stage>.dxil`,
+        /// named as a shader replacement folder names its files.
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Translate only the programs of these hashes (16 hex digits each).
+        #[arg(long, value_delimiter = ',')]
+        only: Vec<String>,
     },
     /// Prepare, map and bind a title executable; with --execute, run it.
     Run {
@@ -179,13 +186,15 @@ fn main() -> Result<()> {
             pipelines,
             list,
             jobs,
+            out,
+            only,
         } => {
             // `YOTIKZ_VIEW_LIMIT=<null slot>`: translate as on a host whose view heap is capped
             // there, with the end of the title's slots that follows from it.
             if let Some(n) = std::env::var("YOTIKZ_VIEW_LIMIT").ok().and_then(|v| v.parse().ok()) {
                 yotikz_hle::translate_as_host(n);
             }
-            translate::run(paths, validate, pipelines, list, jobs)
+            translate::run(paths, validate, pipelines, list, jobs, out, only)
         }
         Command::Run {
             exe,

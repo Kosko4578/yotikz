@@ -165,6 +165,10 @@ impl Tally {
 struct Checks {
     validator: Option<Validator>,
     host: Option<(Host, emit::HostShader)>,
+    /// `--out`: the folder emitted programs are written to.
+    out: Option<PathBuf>,
+    /// `--only`: the hashes translated, every one when empty.
+    only: HashSet<String>,
 }
 
 pub fn run(
@@ -173,8 +177,14 @@ pub fn run(
     pipelines: bool,
     list: bool,
     jobs: Option<usize>,
+    out: Option<PathBuf>,
+    only: Vec<String>,
 ) -> Result<()> {
     let paths = crate::default_paths(paths)?;
+    if let Some(dir) = &out {
+        std::fs::create_dir_all(dir)?;
+    }
+    let only: HashSet<String> = only.into_iter().map(|h| h.to_ascii_lowercase()).collect();
     // As the layer does, with our replacements (`shader_replace`).
     shader_replace::open().map_err(anyhow::Error::msg)?;
     // `YOTIKZ_HOST_MAX_WAVE=32`: translate as for a host whose waves have
@@ -230,6 +240,8 @@ pub fn run(
                             host: pipelines
                                 .then(|| Host::new().ok().map(|h| (h, host::stub_ps())))
                                 .flatten(),
+                            out: out.clone(),
+                            only: only.clone(),
                         };
                         while let Some(job) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
                             translate(job, entry.path(), &seen, &mut t, &mut checks);
@@ -332,6 +344,9 @@ fn translate(
     // The hash a run's log names the shader by (`hash=` in "first bind",
     // "shader does not translate", "host pipeline refused").
     let hash = blake3::hash(&bytes).to_hex()[..16].to_owned();
+    if !checks.only.is_empty() && !checks.only.contains(&hash) {
+        return;
+    }
     let _zone = yotikz_tracy::zone!("translate (offline)", "{hash}");
     let example = || format!("{}{} #{hash}", path.display(), source.label());
     t.containers += 1;
@@ -501,10 +516,29 @@ fn translate_program(
                                 t.lines.push(format!("{}  LDS meetings: {made} made, {left} left out", label()));
                             }
                         }
+                        let emitted_dxil = checks.out.is_some().then(|| shader.dxil.clone());
                         // As the layer does, our own code in place of
                         // the translation's; the checks below are then of it.
                         let replaced = shader_replace::stage_name(shader.stage)
                             .and_then(|stage| shader_replace::apply(hash, stage, &mut shader));
+                        // `--out`: the translation as the layer makes it. Not for a program
+                        // with a replacement of its own, nor for one whose views move halves
+                        // as unsigned integers: a replacement is shown none of those.
+                        if let (Some(dir), Some(dxil), Some(stage)) =
+                            (&checks.out, emitted_dxil, shader_replace::stage_name(shader.stage))
+                        {
+                            // `YOTIKZ_OUT_ALL`: every program, for a census (not a replacement folder).
+                            let all = std::env::var_os("YOTIKZ_OUT_ALL").is_some();
+                            let ir: usize = program.blocks.iter().map(|b| b.insts.len()).sum();
+                            println!("census       {hash}.{stage} ir={ir} half_views={}", shader.half_views.len());
+                            if !all && (replaced.is_some() || !shader.half_views.is_empty()) {
+                                println!("not written  {hash}.{stage}: it has a replacement or half views");
+                            } else if let Err(e) = std::fs::write(dir.join(format!("{hash}.{stage}.dxil")), &dxil) {
+                                println!("not written  {hash}.{stage}: {e}");
+                            } else {
+                                println!("written      {hash}.{stage}.dxil");
+                            }
+                        }
                         if let Some(file) = replaced {
                             t.replaced += 1;
                             if t.list {
