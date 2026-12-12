@@ -1991,7 +1991,16 @@ pub fn set_host_max_wave(lanes: u32) {
 /// Part of a kept translation's key (`crate::SWITCHES`).
 fn fast_math() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("YOTIKZ_FAST_MATH").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| std::env::var_os("YOTIKZ_FAST_MATH").is_some_and(|v| v == "1" || v == "2"))
+}
+
+/// `YOTIKZ_FAST_MATH=2`: [`fast_math`], and the host's plain product everywhere, its NaN
+/// (0 × ∞) not made 0: three instructions fewer for each legacy product whose sources are
+/// not constants (a mesh program of the town had 837 of them), at the risk of the specks of
+/// colour that NaN spreads into. Off unless asked for.
+fn fast_mul_plain() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("YOTIKZ_FAST_MATH").is_some_and(|v| v == "2"))
 }
 
 thread_local! {
@@ -4966,6 +4975,9 @@ impl<'a> Lower<'a> {
             // into specks of colour (seen through foliage at night). The legacy
             // product is 0 there; where a source was itself a NaN it would be a NaN.
             let m = self.s.m.bin(c, Bin::Mul, a, b);
+            if fast_mul_plain() {
+                return m;
+            }
             let nan = self.s.m.cmp(c, pred::UNO, m, m);
             let zero = self.s.m.f32(0);
             return self.s.m.select(c, nan, zero, m);
@@ -7877,29 +7889,8 @@ impl<'a> Lower<'a> {
             let h = self.handle(site, src, false, (11, 0))?;
             // The bytes the host's raw view begins early by (`view_shift`).
             let shift = self.view_shift(src)?;
-            let mut raw = Vec::new();
-            for k in 0..count {
-                let b = self.cur;
-                let off = self.s.m.i32(4 * k);
-                let a = self.s.m.bin(b, Bin::Add, addr, off);
-                let a = match shift {
-                    Some(shift) => self.shifted(a, shift),
-                    None => a,
-                };
-                let mask = self.s.m.i8(1);
-                let (u, al) = (self.s.m.undef(self.s.t.i32), self.s.m.i32(4));
-                let r = self.s.op(
-                    b,
-                    "rawBufferLoad.f32",
-                    Attr::ReadOnly,
-                    self.s.t.res_ret,
-                    139,
-                    &[h, a, u, mask, al],
-                );
-                let x = self.s.m.extract(b, r, 0);
-                let x = self.as_int(x);
-                raw.push((x, zero));
-            }
+            let b = self.cur;
+            let raw: Vec<(V, V)> = self.raw_dwords(b, h, addr, shift, count).into_iter().map(|x| (x, zero)).collect();
             let raw = self.end_guarded(at, &raw);
             let other = self.s.m.cmp(self.cur, pred::EQ, stride, zero);
             let at = self.begin_guarded(Some(other));
@@ -7922,25 +7913,7 @@ impl<'a> Lower<'a> {
             let h = self.handle(site, src, false, (11, 0))?;
             // The bytes the host's raw view begins early by (`view_shift`).
             let shift = self.view_shift(src)?;
-            for k in 0..count {
-                let off = self.s.m.i32(4 * k);
-                let a = self.s.m.bin(c, Bin::Add, addr, off);
-                let a = match shift {
-                    Some(shift) => self.shifted(a, shift),
-                    None => a,
-                };
-                let mask = self.s.m.i8(1);
-                let (u, al) = (self.s.m.undef(self.s.t.i32), self.s.m.i32(4));
-                let r = self.s.op(
-                    c,
-                    "rawBufferLoad.f32",
-                    Attr::ReadOnly,
-                    self.s.t.res_ret,
-                    139,
-                    &[h, a, u, mask, al],
-                );
-                let x = self.s.m.extract(c, r, 0);
-                let x = self.as_int(x);
+            for (k, x) in self.raw_dwords(c, h, addr, shift, count).into_iter().enumerate() {
                 self.write(inst, Reg::S(code + k as u8), x, None);
             }
             return Ok(());
@@ -9187,16 +9160,48 @@ impl<'a> Lower<'a> {
         self.as_int(f)
     }
 
+    /// `count` dwords from byte `addr` of raw view `h` (that begins `shift` bytes early,
+    /// [`Self::shifted`]), in block `b`, as integers: one load for each four dwords in a
+    /// row (`RawBufferLoad` with a mask of up to four, aligned on 4 bytes as a raw view
+    /// allows), not one a dword. The same bytes: a scalar load of 2 to 16 dwords reads
+    /// them in a row from one offset, and a raw view bounds each dword of a load on its
+    /// own. (A sum past 2^32 is taken back at the run's first dword, as each dword's was:
+    /// both lie outside every view.)
+    fn raw_dwords(&mut self, b: usize, h: V, addr: V, shift: Option<V>, count: u32) -> Vec<V> {
+        let mut out = Vec::with_capacity(count as usize);
+        let mut k = 0;
+        while k < count {
+            let n = (count - k).min(4);
+            let off = self.s.m.i32(4 * k);
+            let a = self.s.m.bin(b, Bin::Add, addr, off);
+            let a = match shift {
+                Some(shift) => self.shifted(a, shift),
+                None => a,
+            };
+            let mask = self.s.m.i8((1u8 << n) - 1);
+            let (u, al) = (self.s.m.undef(self.s.t.i32), self.s.m.i32(4));
+            let r = self.s.op(b, "rawBufferLoad.f32", Attr::ReadOnly, self.s.t.res_ret, 139, &[h, a, u, mask, al]);
+            for j in 0..n {
+                let x = self.s.m.extract(b, r, j);
+                out.push(self.as_int(x));
+            }
+            k += n;
+        }
+        out
+    }
+
     /// The byte offset `off` through a raw view that begins `shift` bytes
     /// early, in the current block: `off + shift`, or `off` itself where the
     /// sum passes 2^32. An offset of 2^32 - 4, say (an element below index
     /// 0), lies outside the console's view and outside the host's, and must
     /// not wrap onto the bytes the host's view has before the console's.
+    /// One unsigned max: a sum that passes 2^32 is below `off`, and one that
+    /// does not is at least `off` (the compare and select it was gave the same).
     fn shifted(&mut self, off: V, shift: V) -> V {
         let c = self.cur;
         let biased = self.s.m.bin(c, Bin::Add, off, shift);
-        let wrapped = self.s.m.cmp(c, pred::IULT, biased, shift);
-        self.s.m.select(c, wrapped, off, biased)
+        let i32t = self.s.t.i32;
+        self.s.op(c, "binary.i32", Attr::ReadNone, i32t, 39, &[off, biased])
     }
 
     /// The heap index of a descriptor that may differ between lanes,
