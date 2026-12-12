@@ -204,7 +204,7 @@ fn read(text: &str) -> Vec<Key> {
 }
 
 /// Whether the device is on an NVIDIA card.
-fn nvidia(device: &ID3D12Device) -> bool {
+pub(crate) fn nvidia(device: &ID3D12Device) -> bool {
     const NVIDIA: u32 = 0x10DE;
     // SAFETY: plain queries of the device's adapter.
     unsafe {

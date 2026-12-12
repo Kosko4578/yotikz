@@ -221,7 +221,13 @@ enum CopyMode {
 
 fn copy_mode() -> CopyMode {
     static MODE: OnceLock<CopyMode> = OnceLock::new();
-    *MODE.get_or_init(|| copy_mode_of(std::env::var("YOTIKZ_COPY_WORKER").ok().as_deref()))
+    *MODE.get_or_init(|| match std::env::var("YOTIKZ_COPY_WORKER").ok() {
+        Some(v) => copy_mode_of(Some(&v)),
+        // Unasked: the card's wait for a signal still to come was measured on NVIDIA
+        // only; another card's host queues wait once the signal is on the copy queue.
+        None if host().is_some_and(|h| crate::pipeline::sampler_order::nvidia(&h.device)) => CopyMode::Worker,
+        None => CopyMode::WorkerWait,
+    })
 }
 
 /// [`CopyMode`] for a value of `YOTIKZ_COPY_WORKER` (`None`: not set).

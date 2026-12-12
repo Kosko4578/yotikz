@@ -325,15 +325,34 @@ pub(crate) fn probe_view_limit() {
             };
             made.is_ok()
         };
-        let views = if fits(UNCAPPED_VIEWS) {
-            UNCAPPED_VIEWS
-        } else {
+        // The card's own answer where the runtime gives it (Agility SDK 1.613 on): a heap
+        // the driver lets us make may still be larger than the views its shaders reach
+        // (an AMD card made a heap of 2,097,152 and drew a mostly black picture). Never
+        // below the portable size, which every tier 3 card takes.
+        let reported = {
+            let mut o = D3D12_FEATURE_DATA_D3D12_OPTIONS19::default();
+            // SAFETY: a plain query into a sized structure.
+            unsafe {
+                host.device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS19, (&raw mut o).cast(), size_of_val(&o) as u32)
+            }
+            .ok()
+            .map(|()| o.MaxViewDescriptorHeapSize)
+            .filter(|&n| n > 0)
+        };
+        // `YOTIKZ_VIEW_HEAP=<n>`: this many views at most, for tests on other cards.
+        let asked = std::env::var("YOTIKZ_VIEW_HEAP").ok().and_then(|v| v.trim().parse::<u32>().ok());
+        // A card that refuses the uncapped heap (NVIDIA) keeps the portable one, as before.
+        let views = if asked.is_none() && !fits(UNCAPPED_VIEWS) {
             PORTABLE_VIEWS
+        } else {
+            let most = asked.or(reported).map_or(UNCAPPED_VIEWS, |n| n.clamp(PORTABLE_VIEWS, UNCAPPED_VIEWS));
+            if most > PORTABLE_VIEWS && fits(most) { most } else { PORTABLE_VIEWS }
         };
         tracing::info!(
             views,
-            "host view heaps: hold {views} views, view indices are clamped to the null slot at the end from the first \
-             shader on"
+            "host view heaps: hold {views} views (the card reports {} at most), view indices are clamped to the null \
+             slot at the end from the first shader on",
+            reported.map_or("nothing".to_owned(), |n| n.to_string())
         );
         yotikz_shader::emit::set_view_heap_limit(views - 1);
         let end = title_end(views);
