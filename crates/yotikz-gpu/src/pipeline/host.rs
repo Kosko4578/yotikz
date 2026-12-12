@@ -748,12 +748,21 @@ impl HostPipeline {
             }
             bound.push(stage);
         }
-        let (root, root_blob) = match root_signature(&host.device, &params, &samplers, compute.is_some()) {
+        let (root, mut root_blob) = match root_signature(&host.device, &params, &samplers, compute.is_some()) {
             Ok(root) => root,
             Err(e) => {
                 tracing::warn!(error = %e, ?shaders, "host root signature: refused");
                 return None;
             }
+        };
+        // On NVIDIA its static samplers' places are part of its name on disk; with one met
+        // first in this run, made without a blob (`super::sampler_order`).
+        let _no_blob = match super::sampler_order::places(&samplers) {
+            Some(places) => {
+                root_blob.extend_from_slice(&places);
+                None
+            }
+            None => Some(super::blobs::without_blob()),
         };
         let code = |i: usize| {
             stages.get(i).and_then(|&(s, _, quad)| translation(s, quad)).map_or(
@@ -1247,7 +1256,7 @@ fn code_bytes(code: &D3D12_SHADER_BYTECODE) -> Vec<u8> {
     unsafe { std::slice::from_raw_parts(code.pShaderBytecode.cast::<u8>(), code.BytecodeLength) }.to_vec()
 }
 
-fn root_signature(
+pub(super) fn root_signature(
     device: &ID3D12Device,
     params: &[D3D12_ROOT_PARAMETER1],
     samplers: &[D3D12_STATIC_SAMPLER_DESC],

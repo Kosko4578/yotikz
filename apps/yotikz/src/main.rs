@@ -12,6 +12,7 @@ mod inspect;
 mod mips;
 mod pieces;
 mod run;
+mod sampler;
 mod shader;
 mod subrender;
 mod translate;
@@ -20,6 +21,12 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand, ValueEnum};
+
+/// The layer's own allocations (the title's memory is its own): mimalloc, whose per-thread pools
+/// take the many small allocations each submission and draw makes without the system heap's
+/// lock, which the title's recording threads, the submission and the workers all went through.
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 #[derive(Parser)]
 #[command(

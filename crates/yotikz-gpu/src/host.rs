@@ -200,6 +200,38 @@ static COPY_COUNTS: [std::sync::atomic::AtomicU64; 2 * COPY_CLASSES + 2] =
 const COPY_LIST_COUNT: usize = 2 * COPY_CLASSES;
 const COPY_SIGNAL_COUNT: usize = 2 * COPY_CLASSES + 1;
 
+/// The copy calls the copies went in, once joined ([`joined`]).
+static COPY_CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The copies of `copies` that `run` names (no byte of them written twice:
+/// [`copy_runs`]), as copy calls: in order of their destination, a copy that
+/// goes on where the one before it ends in both buffers (the next source
+/// bytes into the next destination bytes) is joined to it. The same bytes go
+/// to the same places, in one driver call where there were several: a frame
+/// in town sent thousands of copies, most of them short lines of the heap the
+/// title fills. Each call: its first copy's index in `copies` and its length.
+fn joined(copies: &[CopyUp], run: &[usize]) -> Vec<(usize, u64)> {
+    let mut order = run.to_vec();
+    order.sort_unstable_by_key(|&i| (copies[i].to.as_raw() as usize, copies[i].at));
+    let mut calls: Vec<(usize, u64)> = Vec::with_capacity(order.len());
+    for i in order {
+        let c = &copies[i];
+        if let Some((first, len)) = calls.last_mut() {
+            let f = &copies[*first];
+            if f.to.as_raw() == c.to.as_raw()
+                && f.from.as_raw() == c.from.as_raw()
+                && f.at + *len == c.at
+                && f.offset + *len == c.offset
+            {
+                *len += c.len;
+                continue;
+            }
+        }
+        calls.push((i, c.len));
+    }
+    calls
+}
+
 /// What a copy on the copy queue carries (for the counts only).
 #[derive(Clone, Copy)]
 #[repr(usize)]
@@ -269,7 +301,84 @@ impl Spans {
 /// own: no two alias). A copy all of whose bytes later copies write is left
 /// out (those hold later bytes); a copy that writes a byte an earlier copy
 /// of the run writes begins the next run, which the queue runs after it.
+///
+/// Worked out from the copies sorted by place, once: a copy is kept where it
+/// is the last to write some stretch of bytes, and a run ends before a kept
+/// copy that shares a byte with an earlier kept copy of the run. The same as
+/// [`copy_runs_by_spans`], which took 3.4 ms a frame on the submitting thread
+/// in town (4,000 to 6,400 copies a frame, two tree walks and an allocation
+/// each); that one still does a send with an empty copy, or whose copies
+/// overlap so much that the pairs outnumber them several times.
 fn copy_runs(copies: &[(usize, u64, u64)]) -> Vec<Vec<usize>> {
+    let n = copies.len();
+    if copies.iter().any(|&(_, _, len)| len == 0) {
+        return copy_runs_by_spans(copies);
+    }
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_unstable_by_key(|&i| (copies[i].0, copies[i].1));
+    let groups: Vec<&[usize]> = order.chunk_by(|&a, &b| copies[a].0 == copies[b].0).collect();
+    // Kept: the last writer of a stretch between two of the group's ends.
+    let mut kept = vec![false; n];
+    let mut ends: Vec<u64> = Vec::new();
+    let mut open: std::collections::BinaryHeap<(usize, u64)> = std::collections::BinaryHeap::new();
+    for group in &groups {
+        ends.clear();
+        ends.extend(group.iter().flat_map(|&i| [copies[i].1, copies[i].1 + copies[i].2]));
+        ends.sort_unstable();
+        ends.dedup();
+        open.clear();
+        let mut next = 0;
+        for stretch in ends.windows(2) {
+            while let Some(&i) = group.get(next).filter(|&&i| copies[i].1 <= stretch[0]) {
+                open.push((i, copies[i].1 + copies[i].2));
+                next += 1;
+            }
+            while open.peek().is_some_and(|&(_, end)| end <= stretch[0]) {
+                open.pop();
+            }
+            if let Some(&(i, _)) = open.peek() {
+                kept[i] = true;
+            }
+        }
+    }
+    // For each kept copy, the latest earlier kept copy it shares a byte with.
+    let mut before: Vec<Option<usize>> = vec![None; n];
+    let mut pairs = 0usize;
+    let mut reaching: Vec<(u64, usize)> = Vec::new();
+    for group in &groups {
+        reaching.clear();
+        for &i in group.iter().filter(|&&i| kept[i]) {
+            let (_, at, len) = copies[i];
+            reaching.retain(|&(end, _)| end > at);
+            pairs += reaching.len();
+            for &(_, j) in &reaching {
+                let (first, last) = (i.min(j), i.max(j));
+                before[last] = before[last].max(Some(first));
+            }
+            reaching.push((at + len, i));
+        }
+        if pairs > 4 * n + 4096 {
+            return copy_runs_by_spans(copies);
+        }
+    }
+    let mut runs: Vec<Vec<usize>> = Vec::new();
+    let mut start = 0;
+    for i in (0..n).filter(|&i| kept[i]) {
+        if runs.is_empty() || before[i].is_some_and(|j| j >= start) {
+            runs.push(Vec::new());
+            start = i;
+        }
+        if let Some(last) = runs.last_mut() {
+            last.push(i);
+        }
+    }
+    runs
+}
+
+/// [`copy_runs`] with a tree of the bytes written per destination: walked
+/// for every copy, from the last back for what is kept, then from the first
+/// for the runs.
+fn copy_runs_by_spans(copies: &[(usize, u64, u64)]) -> Vec<Vec<usize>> {
     let mut later: std::collections::HashMap<usize, Spans> = std::collections::HashMap::new();
     let mut kept = vec![false; copies.len()];
     for (i, &(to, at, len)) in copies.iter().enumerate().rev() {
@@ -302,6 +411,7 @@ fn copy_runs(copies: &[(usize, u64, u64)]) -> Vec<Vec<usize>> {
 /// copy queue it explains.
 pub(crate) fn copy_line(frames: f64) {
     let c: [u64; 2 * COPY_CLASSES + 2] = std::array::from_fn(|i| COPY_COUNTS[i].swap(0, Ordering::Relaxed));
+    let calls = COPY_CALLS.swap(0, Ordering::Relaxed);
     let waits = COPY_WAITS.each_ref().map(|c| c.swap(0, Ordering::Relaxed));
     if c.iter().all(|&v| v == 0) && waits == [0, 0, 0] {
         return;
@@ -312,7 +422,7 @@ pub(crate) fn copy_line(frames: f64) {
     let [h, o, t, w] = [CopyClass::Heap, CopyClass::Object, CopyClass::Taken, CopyClass::Pieces].map(class);
     let line = format!(
         "the copy queue per frame: copies sent (MB) of the fed graphics heap {:.1} ({:.2}), of buffer objects {:.1} \
-         ({:.2}), of taken buffers {:.1} ({:.2}), of pieces {:.1} ({:.2}); {:.1} lists, {:.1} fence \
+         ({:.2}), of taken buffers {:.1} ({:.2}), of pieces {:.1} ({:.2}), in {:.1} copy calls; {:.1} lists, {:.1} fence \
          signals; host submissions put behind it {:.1}, of them {:.1} it had not reached; waits of its own for the \
          graphics queue's tile mappings {:.2}",
         h.0,
@@ -323,6 +433,7 @@ pub(crate) fn copy_line(frames: f64) {
         t.1,
         w.0,
         w.1,
+        n(calls),
         n(c[COPY_LIST_COUNT]),
         n(c[COPY_SIGNAL_COUNT]),
         n(waits[0]),
@@ -1477,17 +1588,15 @@ fn create() -> windows::core::Result<Host> {
         let mut device: Option<ID3D12Device> = None;
         D3D12CreateDevice(None, D3D_FEATURE_LEVEL_12_0, &mut device)?;
         let device = device.ok_or_else(windows::core::Error::empty)?;
+        // Before any root signature, ours or the title's.
+        crate::pipeline::sampler_order::put_in_place(&device);
         // Before any swap chain is made.
         crate::streamline::init(&device);
         #[cfg(feature = "aftermath")]
         crate::aftermath::initialize(&device);
         enhanced_barriers(&device)?;
-        // The runtime's background work (the driver compiling shaders again
-        // on the "D3D Background Thread"s, for minutes after pipelines were
-        // made or loaded) is left as it is: while those threads ran, the
-        // same shot took 1,000-1,200 ms a frame, and 830-950 ms from the
-        // moment they stopped (one run), but whether
-        // the card is slower with the shaders it then keeps is not known.
+        // Before any pipeline is made or loaded.
+        background_work(&device);
         // the widest wave the GPU runs: 32 (NVIDIA) gets console wave64 compute programs whose
         // cross-lane code stays in 32-lane halves translated for waves of 32. `YOTIKZ_HOST_MAX_WAVE`
         // (the launcher's 32 on an AMD card, whose waves are 32 or 64 lanes) translates as for a
@@ -1554,6 +1663,45 @@ fn create() -> windows::core::Result<Host> {
             presenter: Mutex::new(None),
             adapter,
         })
+    }
+}
+
+/// Turns off the runtime's background work on the shaders
+/// (`D3D12_BACKGROUND_PROCESSING_MODE_DISABLE_BACKGROUND_WORK`), unless
+/// `YOTIKZ_DRIVER_BACKGROUND=1`. Its threads, the "D3D Background Thread"s,
+/// compile pipelines again in the driver for minutes after they are made or
+/// loaded from their blobs: for the whole of a 5-minute run on an RTX 4060
+/// (2026-12-12, `YOTIKZ_SAMPLE`), six of them took about one core of the
+/// PC's six, beside recording threads that spend half their time in the
+/// driver; and in an earlier run one shot took 1,000-1,200 ms a frame while
+/// they ran, 830-950 ms from the moment they stopped. A pipeline keeps the
+/// code the driver first made, which is also what its blob holds.
+fn background_work(device: &ID3D12Device) {
+    if std::env::var_os("YOTIKZ_DRIVER_BACKGROUND").is_some_and(|v| v == "1") {
+        tracing::info!("host device: the driver's background work on the shaders left on (YOTIKZ_DRIVER_BACKGROUND=1)");
+        return;
+    }
+    let Ok(device) = device.cast::<ID3D12Device6>() else {
+        tracing::info!("host device: no ID3D12Device6, the driver's background work on the shaders left as it is");
+        return;
+    };
+    // SAFETY: a plain call, with no event to signal.
+    let set = unsafe {
+        device.SetBackgroundProcessingMode(
+            D3D12_BACKGROUND_PROCESSING_MODE_DISABLE_BACKGROUND_WORK,
+            D3D12_MEASUREMENTS_ACTION_KEEP_ALL,
+            None,
+            None,
+        )
+    };
+    match set {
+        Ok(()) => tracing::info!("host device: the driver's background work on the shaders turned off"),
+        Err(e) => {
+            // DXGI_ERROR_SDK_COMPONENT_MISSING without the Graphics Tools: the
+            // threads are kept aside instead (`crate::driverthreads`).
+            tracing::info!(error = %e, "host device: the driver's background work on the shaders cannot be turned off here, its threads are kept aside");
+            crate::driverthreads::keep_aside();
+        }
     }
 }
 
@@ -6180,12 +6328,15 @@ impl Host {
             let Some((lease, list)) = self.copy_list() else {
                 fail(format_args!("no list for the copy queue"));
             };
+            let calls = joined(copies, &run);
+            COPY_CALLS.fetch_add(calls.len() as u64, Ordering::Relaxed);
             // SAFETY: the list's last submission finished; live buffers (the
             // caller keeps them until this one has).
             let sent = unsafe {
                 crate::submitzones::host(|| -> windows::core::Result<()> {
-                    for copy in run.iter().map(|&i| &copies[i]) {
-                        list.CopyBufferRegion(&copy.to, copy.at, &copy.from, copy.offset, copy.len);
+                    for &(i, len) in &calls {
+                        let copy = &copies[i];
+                        list.CopyBufferRegion(&copy.to, copy.at, &copy.from, copy.offset, len);
                     }
                     list.Close()?;
                     self.copy_queue.ExecuteCommandLists(&[Some(list.cast()?)]);
@@ -6196,9 +6347,15 @@ impl Host {
                 fail(format_args!("copies could not be sent on the copy queue ({e})"));
             }
             keep_copy(number, (lease, list));
+            let mut counts = [0u64; 2 * COPY_CLASSES];
             for copy in run.iter().map(|&i| &copies[i]) {
-                COPY_COUNTS[2 * copy.class as usize].fetch_add(1, Ordering::Relaxed);
-                COPY_COUNTS[2 * copy.class as usize + 1].fetch_add(copy.len, Ordering::Relaxed);
+                counts[2 * copy.class as usize] += 1;
+                counts[2 * copy.class as usize + 1] += copy.len;
+            }
+            for (counter, &count) in COPY_COUNTS.iter().zip(&counts) {
+                if count != 0 {
+                    counter.fetch_add(count, Ordering::Relaxed);
+                }
             }
             COPY_COUNTS[COPY_LIST_COUNT].fetch_add(1, Ordering::Relaxed);
             COPIES_UNSIGNALLED.store(true, Ordering::Relaxed);
@@ -13437,5 +13594,50 @@ fn pump() {
             let _ = TranslateMessage(&message);
             DispatchMessageW(&message);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Copies as the heap feed sends them: a few destinations, mostly in
+    /// order, some touching, some overlapping, nested or repeated.
+    fn copies(seed: &mut u64, n: usize, span: u64) -> Vec<(usize, u64, u64)> {
+        let mut next = || {
+            *seed ^= *seed << 13;
+            *seed ^= *seed >> 7;
+            *seed ^= *seed << 17;
+            *seed
+        };
+        let mut out = Vec::with_capacity(n);
+        let mut at = 0;
+        for _ in 0..n {
+            let to = (next() % 3) as usize * 0x1000;
+            at = match next() % 4 {
+                0 => next() % span,
+                1 => at,
+                _ => at + next() % 64,
+            } % span;
+            out.push((to, at, 1 + next() % 96));
+        }
+        out
+    }
+
+    #[test]
+    fn the_runs_are_those_of_the_tree_of_bytes() {
+        let mut seed = 0x9E37_79B9_7F4A_7C15;
+        for round in 0..4000 {
+            let n = 1 + round % 300;
+            let span = [64, 512, 4096, 1 << 20][round % 4];
+            let c = copies(&mut seed, n, span);
+            assert_eq!(copy_runs(&c), copy_runs_by_spans(&c), "copies {c:?}");
+        }
+    }
+
+    #[test]
+    fn a_copy_all_later_ones_write_is_left_out_and_an_overlap_begins_a_run() {
+        let c = [(1, 0, 10), (1, 0, 4), (1, 4, 6), (1, 20, 5), (1, 22, 5), (2, 22, 5)];
+        assert_eq!(copy_runs(&c), vec![vec![1, 2, 3], vec![4, 5]]);
     }
 }

@@ -123,6 +123,8 @@ pub fn run(
     }
     // Which processors title threads run on, before anything starts one.
     yotikz_hle::modules::placement::start();
+    // `YOTIKZ_SAMPLE`: where the threads spend their time.
+    crate::sampler::start();
     // The settings file before the hooks that read it.
     yotikz_hle::settings::load(yotikz_hle::runtime::title().settings_file());
     yotikz_loader::report_crashes();

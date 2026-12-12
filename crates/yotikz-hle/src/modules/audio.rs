@@ -849,6 +849,33 @@ fn late_rest(rest: std::time::Duration, active: u32) {
     }
 }
 
+/// Sets the calling thread (the decoder's) up for audio; whether Windows took
+/// it into its "Pro Audio" class. That class (the multimedia class scheduler)
+/// raises the thread into the real-time priorities for as long as it runs,
+/// above every thread of the ordinary class, the title's render threads and
+/// the layer's included, which a time-critical priority alone does not do on
+/// a processor every thread wants. And floats too small to be normal are
+/// taken and made as zero (MXCSR's FTZ and DAZ bits): far below anything
+/// audible, and an x86 processor slows down on them many times over, which a
+/// voice fading out produces.
+fn tune_for_audio() -> bool {
+    use windows_sys::Win32::System::Threading::AvSetMmThreadCharacteristicsW;
+    let task: Vec<u16> = "Pro Audio".encode_utf16().chain([0]).collect();
+    let mut index = 0u32;
+    // SAFETY: a NUL-terminated name and an index for the call to fill; the
+    // registration lasts as long as the thread.
+    let joined = unsafe { !AvSetMmThreadCharacteristicsW(task.as_ptr(), &mut index).is_null() };
+    // MXCSR: bit 15 flush to zero, bit 6 denormals are zero.
+    let mut csr = 0u32;
+    // SAFETY: reads and writes this thread's MXCSR through a local word.
+    unsafe {
+        std::arch::asm!("stmxcsr [{}]", in(reg) &mut csr, options(nostack, preserves_flags));
+        csr |= 0x8040;
+        std::arch::asm!("ldmxcsr [{}]", in(reg) &csr, options(nostack, preserves_flags));
+    }
+    joined
+}
+
 /// Starts the decoding thread on the first enabled voice, and has it fill
 /// rings now: a voice just enabled or read from.
 fn wake_decoder() {
@@ -869,7 +896,12 @@ fn wake_decoder() {
                             GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL,
                         };
                         let raised = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL) != 0;
-                        tracing::info!(raised, "XMA decoding: the decoder started, time-critical like the title's mixer");
+                        let pro_audio = tune_for_audio();
+                        tracing::info!(
+                            raised,
+                            pro_audio,
+                            "XMA decoding: the decoder started, time-critical like the title's mixer"
+                        );
                     }
                     let mut busy = Vec::new();
                     loop {

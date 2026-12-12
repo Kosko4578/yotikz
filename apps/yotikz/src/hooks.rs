@@ -96,6 +96,7 @@ pub fn capacities(blake3_hex: &str, base: usize) {
     };
     yotikz_hle::title_wc_heap(base + c.wc_heap_allocator);
     backbuffer_budget(c, base);
+    camera_turns(c, base);
     // The heap committed as it is used: both entries hooked, or the heap
     // stays the title's own commit (at the size patched below).
     let entries = [
@@ -212,6 +213,27 @@ pub fn capacities(blake3_hex: &str, base: usize) {
         ALIAS_PAGES as usize >> 4,
         c.alias_pages.len()
     );
+}
+
+/// The player's camera turned as far in a frame as the mouse asks, not at
+/// most the title's own rate (`Capacities::camera_turn_limit`): its branch to
+/// the limited turn becomes a six-byte no-op. A quick turn spread over
+/// several frames gave the upscaler and frame generation motion that the
+/// picture did not have. `YOTIKZ_TURN_LIMIT=1` keeps the title's limit.
+fn camera_turns(c: &yotikz_game::hooks::Capacities, base: usize) {
+    if std::env::var_os("YOTIKZ_TURN_LIMIT").is_some_and(|v| v == "1") {
+        tracing::info!("hook: the camera's turn limit kept (YOTIKZ_TURN_LIMIT=1)");
+        return;
+    }
+    let (rva, stock) = c.camera_turn_limit;
+    const NOP6: [u8; 6] = [0x66, 0x0F, 0x1F, 0x44, 0x00, 0x00];
+    // SAFETY: the offset is for this exact image, mapped at `base`; the stock
+    // bytes (one whole instruction) are compared before the write; the title
+    // has not run yet.
+    match unsafe { yotikz_loader::patch(base + rva, &stock, &NOP6) } {
+        Ok(()) => tracing::info!("hook: the camera turns as far as asked in a frame (the title's turn limit removed)"),
+        Err(e) => tracing::warn!("hook: the camera's turn limit kept ({e})"),
+    }
 }
 
 /// The budget of the block the title's back buffers are carved from, sized

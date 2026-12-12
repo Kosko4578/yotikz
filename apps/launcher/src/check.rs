@@ -31,6 +31,13 @@ fn problem(blocking: bool, text: String) -> Problem {
 /// The problems of this install `l` on this PC (`pc`, when known), the blocking ones first.
 pub fn run(l: &Layout, pc: Option<&Pc>) -> Vec<Problem> {
     let mut found = Vec::new();
+    if !has_avx2() {
+        found.push(problem(
+            true,
+            "This processor lacks AVX2, which the layer is built for (Intel since 2013, AMD since Ryzen): it cannot run here."
+                .to_owned(),
+        ));
+    }
     for file in NEEDED {
         if !l.bin.join(file).is_file() {
             found.push(problem(
@@ -70,6 +77,14 @@ pub fn run(l: &Layout, pc: Option<&Pc>) -> Vec<Problem> {
     }
     found.sort_by_key(|p| !p.blocking);
     found
+}
+
+/// Whether the processor has AVX2: the layer is built for x86-64-v3, and would stop at its
+/// first such instruction without it.
+fn has_avx2() -> bool {
+    use windows_sys::Win32::System::Threading::{IsProcessorFeaturePresent, PF_AVX2_INSTRUCTIONS_AVAILABLE};
+    // SAFETY: a plain query.
+    unsafe { IsProcessorFeaturePresent(PF_AVX2_INSTRUCTIONS_AVAILABLE) != 0 }
 }
 
 /// Whether a file can be made and removed in `dir` (made if missing).

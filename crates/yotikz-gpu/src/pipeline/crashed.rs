@@ -13,7 +13,11 @@
 //! pipeline on the list is not made (its draws and dispatches are dropped, as
 //! for one the host refuses) until that file is deleted: the game starts, the
 //! one effect missing, and the log names its shaders. The other threads'
-//! slots, making pipelines when one crashed, are not marked.
+//! slots, making pipelines when one crashed, are not marked. The list holds
+//! for the translator build that wrote it (its `# build` line): another
+//! build's translations may compile, so its list is set aside and those
+//! pipelines are tried again (a left-out compute pipeline can leave the
+//! card reading what it never wrote: one run ended "device removed").
 
 use std::cell::Cell;
 use std::collections::HashSet;
@@ -53,8 +57,15 @@ fn guard() -> Option<&'static Guard> {
 fn set_up() -> Option<Guard> {
     let dir = super::blobs::dir()?;
     let list_file = dir.join("crashed.txt");
-    let mut listed: HashSet<String> = std::fs::read_to_string(&list_file)
-        .unwrap_or_default()
+    let build: String = crate::shader_cache::build().iter().map(|b| format!("{b:02x}")).collect();
+    let stamp = format!("# build {build}");
+    let mut kept = std::fs::read_to_string(&list_file).unwrap_or_default();
+    if !kept.is_empty() && !kept.lines().any(|l| l.trim() == stamp) {
+        tracing::info!(file = %list_file.display(), "pipelines: the list of those the driver crashed on is another translator build's; they are tried again");
+        let _ = std::fs::remove_file(&list_file);
+        kept.clear();
+    }
+    let mut listed: HashSet<String> = kept
         .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
@@ -78,9 +89,10 @@ fn set_up() -> Option<Guard> {
     bytes.fill(FREE);
     if !new.is_empty() {
         let mut text = std::fs::read_to_string(&list_file).unwrap_or_else(|_| {
-            "# Pipelines the graphics driver's compiler crashed on, one key a line: not made (their draws are \
-             dropped). Delete this file to try them again (after a driver update).\n"
-                .to_owned()
+            format!(
+                "# Pipelines the graphics driver's compiler crashed on, one key a line: not made (their draws are \
+                 dropped). Delete this file to try them again (after a driver update).\n{stamp}\n"
+            )
         });
         for key in &new {
             text.push_str(key);

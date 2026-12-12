@@ -8224,7 +8224,7 @@ impl<'a> Lower<'a> {
         }
         // Measured: the entry is a view of the host's with a size.
         self.note_slot(&src);
-        let h = self.handle(site, &src, false, props)?;
+        let h = self.measured_handle(site, &src, props)?;
         let c = self.cur;
         let i32t = self.s.t.i32;
         let dims = self.s.m.named_struct("dx.types.Dimensions", vec![i32t; 4]);
@@ -8600,6 +8600,21 @@ impl<'a> Lower<'a> {
                     && u.table_offset_dwords <= dword
             })
             .max_by_key(|u| u.table_offset_dwords)
+    }
+
+    /// The handle a size query of the descriptor `src` reads: one of its own, never the one
+    /// [`Self::handle`] keeps for the loads through the same view, and non-uniform. AMD's shader
+    /// compiler fails on a size query sharing a uniform heap handle with loads (an access
+    /// violation in `amdxc64.dll` at +0x861b9f, reading 0x8, while it made a compute pipeline;
+    /// larp issue #1723), and the guard then left those pipelines out. To every other host a
+    /// second handle of the same slot is the same view.
+    fn measured_handle(&mut self, site: Site, src: &Source, props: (u32, u32)) -> Result<V, Why> {
+        let Source::Loaded { load, first } = src else {
+            return self.handle(site, src, false, props);
+        };
+        let slot = self.heap_index(*load, *first, false)?;
+        let slot = self.listed(src, slot, false, props);
+        Ok(self.s.heap_handle(self.cur, slot, false, true, props))
     }
 
     /// A handle for the descriptor `src` read at `site`.

@@ -1579,6 +1579,50 @@ struct Picked {
     entry: Option<u32>,
 }
 
+/// The pass's look at each of `slots`, in their order: the slot's view made
+/// from the title's record if it changed (`HostHeap::mirror`), and the host
+/// copy it reads (`descriptor::host::buffer_copy_watched`). Each slot's look
+/// stands alone and every call it makes is one the recording threads make
+/// side by side, so a long list is shared out to up to four threads, a
+/// share of 512 slots at least each.
+#[cfg(not(feature = "diagnostics"))]
+fn look_at_slots(
+    slots: &[u32],
+    heap: &crate::descriptor::Heap,
+    host: &crate::descriptor::host::HostHeap,
+) -> Vec<Option<Picked>> {
+    const SPREAD: usize = 4;
+    const SHARE: usize = 512;
+    // The records' handles first, here: the title's heap object stays on
+    // this thread.
+    let records: Vec<(u32, Option<u64>)> = slots.iter().map(|&i| (i, heap.handle(i))).collect();
+    let look = |&(index, handle): &(u32, Option<u64>)| -> Option<Picked> {
+        let handle = handle?;
+        let view = host.mirror(index, handle, true)?;
+        crate::descriptor::host::buffer_copy_watched(&view).map(|(found, watch)| Picked {
+            copy: found.map(|((shadow, address, len), _)| (shadow.shared(), address, address + len)),
+            watch,
+            entry: crate::descriptor::entry_at(handle),
+        })
+    };
+    let parts = (records.len() / SHARE).clamp(1, SPREAD);
+    if parts == 1 {
+        return records.iter().map(look).collect();
+    }
+    let chunk = records.len().div_ceil(parts);
+    std::thread::scope(|s| {
+        let rest: Vec<_> = records[chunk..]
+            .chunks(chunk)
+            .map(|part| s.spawn(move || part.iter().map(look).collect::<Vec<_>>()))
+            .collect();
+        let mut out: Vec<Option<Picked>> = records[..chunk].iter().map(look).collect();
+        for part in rest {
+            out.extend(part.join().unwrap_or_else(|e| std::panic::resume_unwind(e)));
+        }
+        out
+    })
+}
+
 /// The pass's slots of one host heap, with what names the ones to look at
 /// again: a release by the entry of the view it ends, a change of host
 /// copies by the memory it is told for.
@@ -3501,7 +3545,36 @@ impl State {
         // Whether the device was there before the pass: a view that removes
         // it is named below.
         static GONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        // The looks themselves on several threads: one by one on the thread
+        // whose draw met the pass first, 5,000 to 8,000 slots took 16 to 33
+        // ms of every frame in town (2026-12-12), a phase of the frame's
+        // recording held up behind them. What is kept of them is put in
+        // order here, as the loop below does.
+        #[cfg(not(feature = "diagnostics"))]
+        {
+            let looks = look_at_slots(&slots, heap, host);
+            if !GONE.load(Ordering::Relaxed)
+                && let Some(why) = crate::descriptor::host::device_removed()
+            {
+                GONE.store(true, Ordering::Relaxed);
+                let last: Vec<String> = slots[slots.len().saturating_sub(64)..]
+                    .iter()
+                    .filter_map(|&i| crate::descriptor::view(heap.handle(i)?).map(|v| format!("{i}: {v:?}")))
+                    .map(|s| s.chars().take(200).collect())
+                    .collect();
+                tracing::error!(why, "host device: removed while buffer views of the heap were made; one of: {last:#?}");
+                crate::host::log_removal_context();
+            }
+            for (&index, now) in slots.iter().zip(looks) {
+                let _ = picks.take(index);
+                if let Some(now) = now {
+                    picks.put(index, now);
+                }
+            }
+        }
+        #[cfg(feature = "diagnostics")]
         let mut alive = !GONE.load(Ordering::Relaxed) && crate::descriptor::host::device_removed().is_none();
+        #[cfg(feature = "diagnostics")]
         for (n, &index) in slots.iter().enumerate() {
             let _before = picks.take(index);
             // For a slot of the sweep's share: whether the title wrote it
@@ -4662,32 +4735,30 @@ impl State {
         }
         #[cfg(feature = "diagnostics")]
         self.trace("mesh", x, 0);
-        let ran = self.prepare_for(list, false, true)
-            && match list.list.cast::<ID3D12GraphicsCommandList6>() {
-                Ok(l6) => {
-                    #[cfg(feature = "diagnostics")]
-                    list.note_op(|| self.op_text(format!("mesh {x}"), false));
-                    #[cfg(not(feature = "diagnostics"))]
-                    list.note_program(|| self.program_text("mesh"));
-                    #[cfg(feature = "diagnostics")]
-                    self.draw_bytes(list, None);
-                    #[cfg(feature = "diagnostics")]
-                    let cells = self.cells_before(list);
-                    #[cfg(feature = "diagnostics")]
-                    let recorded = self.record_before(list, false, || format!("mesh {x}"));
-                    // SAFETY: an open list with everything set.
-                    unsafe { l6.DispatchMesh(x, 1, 1) };
-                    #[cfg(feature = "diagnostics")]
-                    crate::passrec::after(list, recorded);
-                    #[cfg(feature = "diagnostics")]
-                    self.cells_after(list, cells);
-                    #[cfg(feature = "diagnostics")]
-                    self.note_views(list, false, None);
-                    DRAWN.fetch_add(1, Ordering::Relaxed);
-                    true
-                }
-                Err(_) => false,
-            };
+        let ran = self.prepare_for(list, false, true) && {
+            #[cfg(feature = "diagnostics")]
+            list.note_op(|| self.op_text(format!("mesh {x}"), false));
+            #[cfg(not(feature = "diagnostics"))]
+            list.note_program(|| self.program_text("mesh"));
+            #[cfg(feature = "diagnostics")]
+            self.draw_bytes(list, None);
+            #[cfg(feature = "diagnostics")]
+            let cells = self.cells_before(list);
+            #[cfg(feature = "diagnostics")]
+            let recorded = self.record_before(list, false, || format!("mesh {x}"));
+            // SAFETY: an open list with everything set. The list as
+            // `ID3D12GraphicsCommandList7` (a 6 with more), cast once when it
+            // was made: a cast here was a query and a release by draw.
+            unsafe { list.list7.DispatchMesh(x, 1, 1) };
+            #[cfg(feature = "diagnostics")]
+            crate::passrec::after(list, recorded);
+            #[cfg(feature = "diagnostics")]
+            self.cells_after(list, cells);
+            #[cfg(feature = "diagnostics")]
+            self.note_views(list, false, None);
+            DRAWN.fetch_add(1, Ordering::Relaxed);
+            true
+        };
         self.queried(list, ran);
         if !ran {
             DROPPED.fetch_add(1, Ordering::Relaxed);

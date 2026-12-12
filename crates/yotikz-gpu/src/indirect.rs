@@ -74,6 +74,7 @@ groupshared uint costs[64];
 groupshared uint fits[64];
 groupshared uint largest_asked;
 groupshared uint all_asked;
+groupshared uint changed_here;
 [numthreads(64, 1, 1)]
 void main(uint3 id : SV_DispatchThreadID, uint gi : SV_GroupIndex) {
     uint eff_count = records;
@@ -113,6 +114,7 @@ void main(uint3 id : SV_DispatchThreadID, uint gi : SV_GroupIndex) {
     if (gi == 0) {
         largest_asked = 0;
         all_asked = 0;
+        changed_here = 0;
     }
     if (active && rkind <= 1) {
         // Draws: vertex or index count, then instances.
@@ -195,13 +197,12 @@ void main(uint3 id : SV_DispatchThreadID, uint gi : SV_GroupIndex) {
         InterlockedMax(budget[1], largest_asked, was);
         InterlockedAdd(budget[2], all_asked, was);
     }
-    if (!active) {
-        return;
-    }
-    bool over = fits[gi] == 0;
-    {
-        // Diagnostics, budget words 5 and 6: the records whose counts
-        // leave here other than the title wrote them (5), all (6).
+    bool over = active && fits[gi] == 0;
+    // Diagnostics, budget words 5 and 6: the records whose counts leave
+    // here other than the title wrote them (5), all (6, the group's n).
+    // Counted in the group and charged by its first thread: an atomic per
+    // record had every thread of every group add to the same word.
+    if (active) {
         bool changed;
         if (rkind <= 1) {
             uint2 out2 = over ? uint2(0, 0) : draw_counts;
@@ -210,11 +211,21 @@ void main(uint3 id : SV_DispatchThreadID, uint gi : SV_GroupIndex) {
             uint3 out3 = over ? uint3(0, 0, 0) : groups;
             changed = out3.x != src_args[src_at] || out3.y != src_args[src_at + 1u] || out3.z != src_args[src_at + 2u];
         }
-        uint noted;
-        InterlockedAdd(budget[6], 1u, noted);
         if (changed) {
-            InterlockedAdd(budget[5], 1u, noted);
+            uint was;
+            InterlockedAdd(changed_here, 1u, was);
         }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (gi == 0 && n > 0) {
+        uint noted;
+        InterlockedAdd(budget[6], n, noted);
+        if (changed_here > 0) {
+            InterlockedAdd(budget[5], changed_here, noted);
+        }
+    }
+    if (!active) {
+        return;
     }
     if (rkind <= 1) {
         if (over) {

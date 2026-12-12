@@ -20,8 +20,19 @@ jobs:
       - name: Rust toolchain (the version rust-toolchain.toml pins)
         run: rustup show
 
+      # The launcher for any processor (it tells one without AVX2 the layer cannot run there),
+      # then the layer with fat LTO, one code unit and x86-64-v3 (AVX2).
       - name: Build (release profile)
-        run: cargo build --locked --release -p yotikz -p yotikz-launcher
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo build --locked --release -p yotikz-launcher
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $env:RUSTFLAGS = '-C target-cpu=x86-64-v3'
+          $env:CARGO_PROFILE_RELEASE_LTO = 'fat'
+          $env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS = '1'
+          cargo build --locked --release -p yotikz
+          if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - name: Redistributables
         shell: pwsh

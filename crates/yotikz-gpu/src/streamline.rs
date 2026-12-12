@@ -792,11 +792,22 @@ pub(crate) fn dlssg(on: bool, count: u32) -> bool {
     // SAFETY: options of the SDK's layout, alive for the call.
     let result = unsafe { (api.dlssg_set_options)(&viewport, &options) };
     said("slDLSSGSetOptions", result);
-    if result == 0 {
+    if went_through(result) {
         GIVEN.store(key, Relaxed);
         tracing::debug!(on, count, "Streamline: DLSS-G options given");
     }
-    result == 0
+    went_through(result)
+}
+
+/// Streamline's warning that the card's memory is near its budget
+/// (`sl::Result::eWarnOutOfVRAM`).
+const NEAR_BUDGET: i32 = 39;
+
+/// Whether a DLSS-G call went through: done (0), or done with [`NEAR_BUDGET`]'s warning, which
+/// an 8 GB card in town gets at nearly every ask (one run: "Streamline result 39") while its
+/// options and state are what it says. Taken as a failure, frame generation was given up.
+fn went_through(result: i32) -> bool {
+    result == 0 || result == NEAR_BUDGET
 }
 
 /// The budget of the card's own memory from which DLSS-G keeps its
@@ -830,5 +841,5 @@ pub(crate) fn dlssg_state() -> Option<(u32, u32, u32)> {
     // SAFETY: a state of the SDK's layout for it to write; no options.
     let result = unsafe { (api.dlssg_get_state)(&viewport, &mut state, std::ptr::null()) };
     said("slDLSSGGetState", result);
-    (result == 0).then_some((state.status, state.num_frames_actually_presented, state.num_frames_to_generate_max))
+    went_through(result).then_some((state.status, state.num_frames_actually_presented, state.num_frames_to_generate_max))
 }

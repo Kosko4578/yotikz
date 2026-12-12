@@ -321,6 +321,28 @@ pub(crate) fn unless_on_disk<T>(warming: bool, make: impl FnOnce() -> T) -> (T, 
     (made, passed)
 }
 
+thread_local! {
+    /// [`pipeline`] makes this thread's pipelines without a blob ([`without_blob`]).
+    static NO_BLOB: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// While it lives, [`pipeline`] makes this thread's pipelines without a blob ([`without_blob`]).
+pub(crate) struct NoBlob;
+
+impl Drop for NoBlob {
+    fn drop(&mut self) {
+        NO_BLOB.set(false);
+    }
+}
+
+/// Until the guard is dropped, the pipelines [`pipeline`] is asked for on this thread are made
+/// without a blob: none looked for, none written, and their names not noted. For a pipeline
+/// whose name the next run would not give it (`super::sampler_order::places`).
+pub(crate) fn without_blob() -> NoBlob {
+    NO_BLOB.set(true);
+    NoBlob
+}
+
 /// Whether [`pipeline`] passed over the creation it was last asked for on
 /// this thread ([`unless_on_disk`]): not a failure, and not to be tried
 /// another way.
@@ -461,6 +483,11 @@ pub(crate) fn pipeline(
     kind: &str,
     create: impl Fn(Option<&[u8]>) -> windows::core::Result<ID3D12PipelineState>,
 ) -> windows::core::Result<ID3D12PipelineState> {
+    if NO_BLOB.get() {
+        let _call = call("make", name);
+        MADE.fetch_add(1, Relaxed);
+        return create(None);
+    }
     LAST_NAME.set(u128::from_str_radix(name, 16).ok());
     if WARMING.get().0 && kind != "compute" && on_disk(name) {
         WARMING.set((true, true));
@@ -600,6 +627,8 @@ fn build() -> &'static str {
     BUILD.get_or_init(|| {
         let mut hash = blake3::Hasher::new();
         hash.update(crate::shader_cache::build());
+        // The static samplers put in their places at the start name the pipelines that have them.
+        hash.update(&(super::sampler_order::placed() as u64).to_le_bytes());
         for source in [include_str!("host.rs"), include_str!("blobs.rs"), include_str!("../root.rs"), include_str!("../signature.rs")] {
             hash.update(&(source.len() as u64).to_le_bytes());
             hash.update(source.as_bytes());

@@ -138,6 +138,23 @@ fn next_tick(kind: u32) -> (u64, Duration) {
     )
 }
 
+/// The end of a wait for a tick that is spun rather than slept ([`pause`]).
+const SPIN: Duration = Duration::from_micros(1500);
+
+/// Waits `wait`: asleep until [`SPIN`] before its end, then on the processor,
+/// giving its turn to other threads, until the end. Windows' sleep wakes up to
+/// a millisecond or more past the time asked, and a tick that ends late is a
+/// frame begun late: the frames at the cap came unevenly spaced.
+fn pause(wait: Duration) {
+    let until = Instant::now() + wait;
+    if wait > SPIN {
+        std::thread::sleep(wait - SPIN);
+    }
+    while Instant::now() < until {
+        std::thread::yield_now();
+    }
+}
+
 /// Device method: blocks until the next tick (or the time-out); an origin
 /// wait then hands out the new frame's token. Other events keep the token
 /// the title passes. Ticks are absolute (start plus whole intervals), so
@@ -177,7 +194,7 @@ pub(crate) extern "system" fn wait(
         std::thread::sleep(limit);
         TIMEOUT
     } else {
-        std::thread::sleep(wait);
+        pause(wait);
         last(kind).fetch_max(tick, Ordering::Relaxed);
         S_OK
     };

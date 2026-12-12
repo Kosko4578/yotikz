@@ -359,6 +359,13 @@ pub struct Capacities {
     /// the store), and the global's offset. The UI's layout asks the pick
     /// itself, not the global.
     pub camera_aspect: (usize, [u8; 11], usize),
+    /// The limit on how far the player's camera turns in one frame: the turn
+    /// of the frame in degrees (radians times 57.29578) compared with the
+    /// frame's most (its time times a global rate), and past it a branch
+    /// (`ja rel32`) to the path that turns the camera only that far. Its
+    /// offset and its six bytes. A quick turn of the mouse came out spread
+    /// over frames the motion vectors did not describe.
+    pub camera_turn_limit: (usize, [u8; 6]),
 }
 
 /// The title's pick of its upscaler (`YOTIKZ_UPSCALER`, `yotikz_gpu::dlss`).
@@ -1569,6 +1576,9 @@ const HOOKS: &[Hooks] = &[Hooks {
         // `sub rsp, 0x28; call 0x73_C790; vmovss [rip + disp32], xmm0`; the
         // global is returned by 0x73_C0D0.
         camera_aspect: (0x73_C770, [0x48, 0x83, 0xEC, 0x28, 0xE8, 0x17, 0x00, 0x00, 0x00, 0xC5, 0xFA], 0x6C3_2270),
+        // vucomiss xmm11, xmm12 (degrees against the frame's most) at 0x87_52CF;
+        // ja 0x87_5600, the limited turn.
+        camera_turn_limit: (0x87_52D4, [0x0F, 0x87, 0x26, 0x03, 0x00, 0x00]),
         alias_page_table: 0x75E_AEE0,
         alias_page_table_uses: [
             (0x247_3FA1, [0x4C, 0x8D, 0x1D]),

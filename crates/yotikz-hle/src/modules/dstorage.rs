@@ -26,7 +26,6 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::ffi::{CStr, c_char, c_void};
-use std::os::windows::fs::FileExt;
 use std::os::windows::io::FromRawHandle;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
@@ -130,6 +129,8 @@ extern "system" fn open_file(_: Factory, path: *const u16, iid: *const Guid, out
     const GENERIC_READ: u32 = 0x8000_0000;
     const FILE_SHARE_READ: u32 = 1;
     const OPEN_EXISTING: u32 = 3;
+    // Overlapped: every worker reads the file at once ([`read_at`]).
+    const FILE_FLAG_OVERLAPPED: u32 = 0x4000_0000;
     if path.is_null() {
         return E_INVALIDARG;
     }
@@ -140,7 +141,7 @@ extern "system" fn open_file(_: Factory, path: *const u16, iid: *const Guid, out
         FILE_SHARE_READ,
         std::ptr::null(),
         OPEN_EXISTING,
-        0,
+        FILE_FLAG_OVERLAPPED,
         std::ptr::null_mut(),
     );
     // SAFETY: the title passes a NUL-terminated path.
@@ -1036,8 +1037,17 @@ fn inflate(source: &[u8], out: &mut [u8]) -> Result<usize, HRESULT> {
 
 fn inflate_into(source: &[u8], out: &mut [u8]) -> Result<usize, HRESULT> {
     thread_local! {
+        static WHOLE: std::cell::RefCell<libdeflater::Decompressor> =
+            std::cell::RefCell::new(libdeflater::Decompressor::new());
         static INFLATE: std::cell::RefCell<zlib_rs::Inflate> =
             std::cell::RefCell::new(zlib_rs::Inflate::new(true, 15));
+    }
+    // A chunk is one whole stream whose output size is known: libdeflate
+    // inflates it in one go (in the town of one run inflating took 27.6 ms a
+    // frame summed over the workers, with zlib-rs alone). A stream it will
+    // not take goes through zlib-rs below, as every stream did before.
+    if let Ok(n) = WHOLE.with_borrow_mut(|whole| whole.zlib_decompress(source, out)) {
+        return Ok(n);
     }
     INFLATE.with_borrow_mut(|state| {
         state.reset(true);
@@ -1137,12 +1147,65 @@ fn read_from(request: &Request, out: &mut [u8]) -> Result<(), HRESULT> {
         if done == out.len() {
             break Ok(());
         }
-        match file.seek_read(&mut out[done..], request.offset + done as u64) {
+        match read_at(file, &mut out[done..], request.offset + done as u64) {
             Ok(0) => break Err(END_OF_FILE),
             Ok(n) => done += n,
             Err(error) => break Err(from_win32(&error)),
         }
     }
+}
+
+/// Reads into `out` from `file` at `at`: how many bytes came (0 at the end).
+///
+/// The title's files are opened for overlapped reads ([`open_file`]) because
+/// every worker reads the same few archives at once, and Windows runs the
+/// reads of a file opened for synchronous ones one at a time under that
+/// file's own lock: in the town of one run the workers spent 85 ms a frame
+/// between them in reading, most of it waiting there. Each read here starts
+/// with its own position and waits on an event of its thread's own, so
+/// reads on other threads neither wait for it nor wake it.
+fn read_at(file: &std::fs::File, out: &mut [u8], at: u64) -> std::io::Result<usize> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::{ERROR_HANDLE_EOF, ERROR_IO_PENDING, GetLastError, HANDLE};
+    use windows_sys::Win32::Storage::FileSystem::ReadFile;
+    use windows_sys::Win32::System::IO::{GetOverlappedResult, OVERLAPPED};
+    use windows_sys::Win32::System::Threading::CreateEventW;
+    thread_local! {
+        /// The thread's event for its reads (manual reset; a read clears it as it starts).
+        // SAFETY: a plain creation; kept for the thread's life.
+        static DONE: HANDLE = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
+    }
+    let event = DONE.with(|e| *e);
+    if event.is_null() {
+        return Err(std::io::Error::last_os_error());
+    }
+    let handle = file.as_raw_handle();
+    // One read of at most 1 GiB; the caller asks again for the rest.
+    let len = out.len().min(1 << 30) as u32;
+    // SAFETY: a plain structure; the position goes in its offset words.
+    let mut overlapped: OVERLAPPED = unsafe { std::mem::zeroed() };
+    overlapped.Anonymous.Anonymous.Offset = at as u32;
+    overlapped.Anonymous.Anonymous.OffsetHigh = (at >> 32) as u32;
+    overlapped.hEvent = event;
+    let mut read = 0u32;
+    // SAFETY: an open file handle, a buffer of `len` bytes and a structure that
+    // outlive the read (it is waited for before they go).
+    unsafe {
+        if ReadFile(handle, out.as_mut_ptr(), len, std::ptr::null_mut(), &mut overlapped) == 0 {
+            match GetLastError() {
+                ERROR_IO_PENDING => {}
+                ERROR_HANDLE_EOF => return Ok(0),
+                error => return Err(std::io::Error::from_raw_os_error(error as i32)),
+            }
+        }
+        if GetOverlappedResult(handle, &overlapped, &mut read, 1) == 0 {
+            return match GetLastError() {
+                ERROR_HANDLE_EOF => Ok(0),
+                error => Err(std::io::Error::from_raw_os_error(error as i32)),
+            };
+        }
+    }
+    Ok(read as usize)
 }
 
 /// Runs `fill` on the destination's first `len` bytes; `fill` returns how
@@ -1210,5 +1273,26 @@ pub(crate) fn module() -> HleModule {
         name: "dstorage",
         dlls: &["xcrdapi.dll"],
         exports: vec![hle_export!(DStorageGetFactory)],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_whole_stream_inflates_a_short_one_passes_and_garbage_fails() {
+        let data: Vec<u8> = (0..200_000u32).map(|i| (i * 7 % 251) as u8).collect();
+        let mut packed = vec![0u8; 300_000];
+        let n = libdeflater::Compressor::new(libdeflater::CompressionLvl::default())
+            .zlib_compress(&data, &mut packed)
+            .expect("compressed");
+        packed.truncate(n);
+        let mut out = vec![0u8; data.len()];
+        assert_eq!(inflate_into(&packed, &mut out), Ok(data.len()));
+        assert_eq!(out, data);
+        let mut longer = vec![0u8; data.len() + 64];
+        assert_eq!(inflate_into(&packed, &mut longer), Ok(data.len()));
+        assert!(inflate_into(&[0x78, 0x9c, 1, 2, 3, 4], &mut out).is_err());
     }
 }

@@ -285,6 +285,40 @@ fn kind(desc: &D3D12_RESOURCE_DESC) -> usize {
     }
 }
 
+/// The card's budget under which the alias pool's heaps are asked to be the
+/// last of the layer's memory Windows moves out of the card ([`keep_resident`]).
+const TIGHT_BUDGET: u64 = 10 << 30;
+
+/// Asks Windows to keep `heap`, one of the alias pool's, in the card's own
+/// memory before the layer's other memory, on a card whose budget is under
+/// [`TIGHT_BUDGET`]. The title draws every frame's passes in the pool, and an
+/// 8 GB card runs at its budget in town: past it Windows moves what it
+/// likes to the PC's memory, and with the pool among that every frame
+/// slowed after 15 to 20 minutes of play (the report of larp issue #186).
+fn keep_resident(host: &crate::host::Host, heap: &ID3D12Heap) {
+    use windows::Win32::Graphics::Direct3D12::{D3D12_RESIDENCY_PRIORITY_HIGH, ID3D12Device1, ID3D12Pageable};
+    use windows::core::Interface;
+    if !host.video_memory_groups().is_some_and(|g| g[0][0] > 0 && g[0][0] < TIGHT_BUDGET) {
+        return;
+    }
+    let (Ok(device), Ok(pageable)) = (host.device.cast::<ID3D12Device1>(), heap.cast::<ID3D12Pageable>()) else {
+        return;
+    };
+    let objects = [Some(pageable)];
+    let priority = D3D12_RESIDENCY_PRIORITY_HIGH;
+    // SAFETY: one live object and its priority, read during the call.
+    match unsafe { device.SetResidencyPriority(1, objects.as_ptr(), &priority) } {
+        Ok(()) => {
+            static SAID: std::sync::Once = std::sync::Once::new();
+            SAID.call_once(|| tracing::info!("alias pool: its heaps kept in the card's memory first (a budget under 10 GB)"));
+        }
+        Err(e) => {
+            static SAID: std::sync::Once = std::sync::Once::new();
+            SAID.call_once(|| tracing::warn!(error = %e, "alias pool: its heaps' residency priority not set (said once)"));
+        }
+    }
+}
+
 /// The layout of reservation `range`, the pool's `placement`th, for
 /// `members` (module comment).
 fn lay_out(members: &BTreeMap<usize, Member>, range: (usize, usize), placement: u64) -> Result<Layout, Why> {
@@ -406,6 +440,7 @@ fn lay_out(members: &BTreeMap<usize, Member>, range: (usize, usize), placement: 
         };
         crate::hostmem::heap(crate::hostmem::Pool::AliasPool, &heap);
         crate::host::name(&heap, || format!("the alias pool {:#x}+{:#x}, heap {n}", range.0, range.1 - range.0));
+        keep_resident(host, &heap);
         held += desc.SizeInBytes;
         heaps.push(heap);
     }
