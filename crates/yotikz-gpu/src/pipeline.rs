@@ -1017,8 +1017,10 @@ pub(crate) fn prepare_host() {
 
 /// At the end of a run: the pipelines' blobs still queued are written
 /// (`blobs::end`), and the title's creations the lists on disk lack
-/// (`created::save`).
+/// (`created::save`). The copy queue's thread ends first
+/// (`crate::host::copy_queue_end`).
 pub fn save_pipeline_cache() {
+    crate::host::copy_queue_end();
     blobs::end();
     blobs::save_created();
 }

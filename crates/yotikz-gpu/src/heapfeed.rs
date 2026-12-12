@@ -192,6 +192,9 @@ struct Queued {
     arena: Option<usize>,
     at: u64,
     len: u64,
+    /// Given to the copy queue's thread when it was queued
+    /// (`crate::host::copy_stream`): not sent again at the submission.
+    streamed: bool,
 }
 
 /// The card buffer and what it is of.
@@ -337,14 +340,30 @@ impl Feed {
             // SAFETY: `data` is mapped upload memory of `to - from` bytes,
             // apart from the model.
             unsafe { std::ptr::copy_nonoverlapping(beside.as_ptr(), data, to - from) };
-            self.queued.push(Queued { buffer, offset, arena, at: (from - start) as u64, len });
-            QUEUED.store(true, Ordering::Release);
+            self.push(buffer, offset, arena, (from - start) as u64, len);
             return Ok(());
         }
         take(from, data, to - from);
-        self.queued.push(Queued { buffer, offset, arena, at: (from - start) as u64, len });
-        QUEUED.store(true, Ordering::Release);
+        self.push(buffer, offset, arena, (from - start) as u64, len);
         Ok(())
+    }
+
+    /// A copy whose bytes are in upload memory, queued: to the copy queue's
+    /// thread at once where there is one (`crate::host::copy_stream`), still
+    /// noted for the submission's hold on its upload memory.
+    fn push(&mut self, buffer: ID3D12Resource, offset: u64, arena: Option<usize>, at: u64, len: u64) {
+        let streamed = self.heap.as_ref().is_some_and(|heap| {
+            crate::host::copy_stream(CopyUp {
+                class: CopyClass::Heap,
+                to: heap.shadow.buffer.clone(),
+                from: buffer.clone(),
+                offset,
+                at,
+                len,
+            })
+        });
+        self.queued.push(Queued { buffer, offset, arena, at, len, streamed });
+        QUEUED.store(true, Ordering::Release);
     }
 }
 
@@ -1623,8 +1642,11 @@ pub(crate) fn send(host: &crate::host::Host, number: u64) {
     if crate::cardzones::times() {
         lie(&queued);
     }
+    // (Those streamed are on the copy queue already, ahead of the signal
+    // this submission's queue waits for.)
     let copies: Vec<CopyUp> = queued
         .iter()
+        .filter(|q| !q.streamed)
         .map(|q| CopyUp {
             class: CopyClass::Heap,
             to: buffer.clone(),
@@ -1634,7 +1656,7 @@ pub(crate) fn send(host: &crate::host::Host, number: u64) {
             len: q.len,
         })
         .collect();
-    host.copy_send(number, &copies);
+    host.copy_send(number, copies);
     // A buffer of its own is kept until this submission has finished (its
     // queue ran behind the copy); an arena's piece by its arena.
     for q in queued {

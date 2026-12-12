@@ -180,6 +180,343 @@ fn keep_copy(number: u64, (lease, list): Small) {
     COPY_LISTS.lock().unwrap_or_else(|e| e.into_inner()).push((number, Some(lease), list));
 }
 
+/// The copy queue's work, in the order it was given ([`Host::copy_send`],
+/// [`Host::copies_behind_tiles`], [`Host::behind_copies`] under the
+/// submission lock; [`copy_stream`] under the fed heap's), for the one
+/// thread that sends it ([`copy_worker`]). The fence values are given when
+/// the work is handed over, so the copy queue's fence still rises in the
+/// order of the submissions, and the copies, lists and calls leave the
+/// submitting thread.
+enum CopyJob {
+    /// The copy queue waits for the tile mappings' fence at this value.
+    WaitTiles(u64),
+    /// Copies ahead of this submission ([`Host::copy_runs_send`]).
+    Copies(u64, Vec<CopyUp>),
+    /// A copy of the fed heap's, as soon as its bytes were taken
+    /// ([`copy_stream`]): recorded at once, and on the queue before the
+    /// submission that needs it is prepared.
+    Stream(CopyUp),
+    /// The copy queue's fence signalled at this value, for this submission
+    /// (whose queue waits for it).
+    Signal(u64, u64),
+    /// Everything before it is sent: said on the channel, and the thread
+    /// ends ([`copy_queue_end`]).
+    Stop(std::sync::mpsc::SyncSender<()>),
+}
+
+// SAFETY: D3D12 resources are free-threaded; the job is used by one thread
+// at a time.
+unsafe impl Send for CopyJob {}
+
+/// How the copy queue's work is sent (`YOTIKZ_COPY_WORKER`, read once): `0`
+/// on the submitting thread, as before; `attente` on its own thread, the
+/// host queues told to wait only once its signal is on the copy queue; by
+/// default on its own thread, the host queues' waits put at once.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CopyMode {
+    Inline,
+    Worker,
+    WorkerWait,
+}
+
+fn copy_mode() -> CopyMode {
+    static MODE: OnceLock<CopyMode> = OnceLock::new();
+    *MODE.get_or_init(|| copy_mode_of(std::env::var("YOTIKZ_COPY_WORKER").ok().as_deref()))
+}
+
+/// [`CopyMode`] for a value of `YOTIKZ_COPY_WORKER` (`None`: not set).
+fn copy_mode_of(value: Option<&str>) -> CopyMode {
+    match value.map(str::trim) {
+        Some("0") => CopyMode::Inline,
+        Some("attente") | Some("wait") => CopyMode::WorkerWait,
+        _ => CopyMode::Worker,
+    }
+}
+
+/// The copy queue's thread has ended ([`copy_queue_end`]): its work is done
+/// on the submitting thread from here on. Set and read under the
+/// submission lock.
+static COPY_STOPPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// At the end of the run: the copy queue's thread sends what it was given
+/// and ends. Under the submission lock, as all of its work is given: what
+/// a submission hands over after this goes on the submitting thread, behind
+/// the thread's last signal. Waits at most 2 s.
+pub(crate) fn copy_queue_end() {
+    // (Never started: nothing to end, and no host to make at the end.)
+    let Some(Some(jobs)) = COPY_JOBS.get() else { return };
+    let Some(host) = host() else { return };
+    let _submitting = host.submitted.lock().unwrap_or_else(|e| e.into_inner());
+    if COPY_STOPPED.load(Ordering::Acquire) {
+        return;
+    }
+    let (done, ended) = std::sync::mpsc::sync_channel(1);
+    if jobs.send(CopyJob::Stop(done)).is_ok() && ended.recv_timeout(std::time::Duration::from_secs(2)).is_err() {
+        tracing::warn!("copy queue: its thread did not end within 2 s");
+    }
+    COPY_STOPPED.store(true, Ordering::Release);
+}
+
+/// The last value of the copy queue's fence whose signal the copy queue's
+/// thread put on the queue.
+static COPY_SIGNAL_SENT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The way to the copy queue's thread, started at the first use; `None`
+/// with `YOTIKZ_COPY_WORKER=0` or if it could not be started (the work then
+/// stays on the submitting thread for the whole run).
+static COPY_JOBS: OnceLock<Option<std::sync::mpsc::Sender<CopyJob>>> = OnceLock::new();
+
+fn copy_jobs() -> Option<&'static std::sync::mpsc::Sender<CopyJob>> {
+    if COPY_STOPPED.load(Ordering::Acquire) {
+        return None;
+    }
+    COPY_JOBS.get_or_init(|| {
+        if copy_mode() == CopyMode::Inline {
+            return None;
+        }
+        let (jobs, given) = std::sync::mpsc::channel::<CopyJob>();
+        match std::thread::Builder::new().name("yotikz copy queue".into()).spawn(move || copy_worker(given)) {
+            Ok(_) => {
+                tracing::info!("copy queue: its work goes on a thread of its own");
+                Some(jobs)
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "copy queue: no thread of its own; its work stays on the submitting thread");
+                None
+            }
+        }
+    })
+    .as_ref()
+}
+
+/// A copy of the fed heap's (`crate::heapfeed`) goes to the copy queue's
+/// thread as soon as its bytes are in upload memory, so that the copy queue
+/// runs it while the frame is still being recorded, as the console's GPU
+/// sees a CPU write at once (the title writes no byte that work it
+/// submitted still reads). False with no such thread: the copy then goes
+/// at the next submission ([`Host::copy_send`]). Taken under the fed heap's
+/// lock, ahead of the submission that takes the copy: the signal its queue
+/// waits for is handed over after it.
+/// `YOTIKZ_COPY_STREAM=0` keeps the fed heap's copies for the submission,
+/// on the copy queue's thread all the same.
+pub(crate) fn copy_stream(copy: CopyUp) -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var("YOTIKZ_COPY_STREAM").map_or(true, |v| v.trim() != "0")) {
+        return false;
+    }
+    let Some(jobs) = copy_jobs() else { return false };
+    if jobs.send(CopyJob::Stream(copy)).is_err() {
+        // (The thread ended at the end of the run.)
+        return false;
+    }
+    COPIES_UNSIGNALLED.store(true, Ordering::Release);
+    true
+}
+
+/// The copy queue's thread: its work, one job after another, in the order
+/// given. It takes none of the submission's locks: a submission waited for
+/// holds them while the graphics queue waits for this thread's signal.
+fn copy_worker(given: std::sync::mpsc::Receiver<CopyJob>) {
+    // SAFETY: this thread's own handle.
+    unsafe {
+        use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL};
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+    }
+    let Some(host) = host() else {
+        fail(format_args!("the copy queue's thread found no host"));
+    };
+    run_copy_jobs(&given, &mut HostCopies::new(host));
+}
+
+/// What the copy queue's thread does with each job ([`run_copy_jobs`]).
+trait CopySink {
+    fn wait_tiles(&mut self, value: u64);
+    fn copies(&mut self, number: u64, copies: &[CopyUp]);
+    /// A streamed copy into the open list.
+    fn stream(&mut self, copy: CopyUp);
+    /// The open list of streamed copies to the queue, if it holds any and
+    /// at least `least`.
+    fn flush(&mut self, least: usize);
+    /// The fence signalled; the lists of streamed copies sent since the last
+    /// signal are kept until submission `number` has finished.
+    fn signal(&mut self, value: u64, number: u64);
+    /// The end: what is open goes to the queue, kept until the next
+    /// submission has finished.
+    fn stop(&mut self);
+}
+
+/// Streamed copies an idle thread sends at once: fewer wait for the next
+/// job (a list a call, each call some microseconds).
+const STREAM_IDLE_LEAST: usize = 64;
+
+/// The host's copy queue, and the list of streamed copies being recorded.
+struct HostCopies {
+    host: &'static Host,
+    /// The open list, its last copy (not recorded yet: the next may go on
+    /// where it ends), the bytes its copies write per destination, and the
+    /// copies taken into it.
+    open: Option<Small>,
+    last: Option<CopyUp>,
+    spans: std::collections::HashMap<usize, Spans>,
+    taken: usize,
+    /// Lists sent since the last signal, kept once it names their submission.
+    sent: Vec<Small>,
+}
+
+impl HostCopies {
+    fn new(host: &'static Host) -> HostCopies {
+        HostCopies { host, open: None, last: None, spans: std::collections::HashMap::new(), taken: 0, sent: Vec::new() }
+    }
+
+    /// The copy held back, into the open list (opened here if none is).
+    fn record_last(&mut self) {
+        let Some(c) = self.last.take() else { return };
+        if self.open.is_none() {
+            let Some(small) = self.host.copy_list() else {
+                fail(format_args!("no list for the copy queue"));
+            };
+            self.open = Some(small);
+        }
+        if let Some((_, list)) = &self.open {
+            // SAFETY: an open list of ours; live buffers (the fed heap keeps
+            // the upload memory and its buffer until the submission that
+            // takes the copy has finished, which waits for these copies).
+            unsafe { list.CopyBufferRegion(&c.to, c.at, &c.from, c.offset, c.len) };
+        }
+        COPY_CALLS.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+impl CopySink for HostCopies {
+    fn wait_tiles(&mut self, value: u64) {
+        // SAFETY: our queue and a fence of ours, at a value whose signal is
+        // on the graphics queue.
+        if let Err(e) = unsafe { self.host.copy_queue.Wait(&self.host.tiles_fence, value) } {
+            fail(format_args!("the copy queue could not be told to wait for the tile mappings ({e})"));
+        }
+    }
+
+    fn copies(&mut self, number: u64, copies: &[CopyUp]) {
+        self.host.copy_runs_send(number, copies);
+    }
+
+    fn stream(&mut self, c: CopyUp) {
+        COPY_COUNTS[2 * c.class as usize].fetch_add(1, Ordering::Relaxed);
+        COPY_COUNTS[2 * c.class as usize + 1].fetch_add(c.len, Ordering::Relaxed);
+        let (key, from, to) = (c.to.as_raw() as usize, c.at, c.at + c.len);
+        // A byte a copy of the open list writes: the list goes first, and
+        // this one is in a later list, which the queue runs after it.
+        if self.spans.get(&key).is_some_and(|s| s.meets(from, to)) {
+            self.flush(0);
+        }
+        let goes_on = self.last.as_ref().is_some_and(|l| {
+            l.to.as_raw() == c.to.as_raw() && l.from.as_raw() == c.from.as_raw() && l.at + l.len == c.at && l.offset + l.len == c.offset
+        });
+        match self.last.as_mut() {
+            Some(l) if goes_on => l.len += c.len,
+            _ => {
+                self.record_last();
+                self.last = Some(c);
+            }
+        }
+        self.spans.entry(key).or_default().add(from, to);
+        self.taken += 1;
+    }
+
+    fn flush(&mut self, least: usize) {
+        if self.taken == 0 || self.taken < least {
+            return;
+        }
+        let _zone = yotikz_tracy::zone!("copy queue: streamed copies sent");
+        self.record_last();
+        if let Some((lease, list)) = self.open.take() {
+            let queue = &self.host.copy_queue;
+            // SAFETY: an open list of ours, and our queue.
+            let sent = unsafe {
+                crate::submitzones::host(|| -> windows::core::Result<()> {
+                    list.Close()?;
+                    queue.ExecuteCommandLists(&[Some(list.cast()?)]);
+                    Ok(())
+                })
+            };
+            if let Err(e) = sent {
+                fail(format_args!("streamed copies could not be sent on the copy queue ({e})"));
+            }
+            lease.closed();
+            self.sent.push((lease, list));
+            COPY_COUNTS[COPY_LIST_COUNT].fetch_add(1, Ordering::Relaxed);
+        }
+        self.spans.clear();
+        self.taken = 0;
+    }
+
+    fn signal(&mut self, value: u64, number: u64) {
+        // SAFETY: our queue and its fence.
+        if let Err(e) = unsafe { self.host.copy_queue.Signal(&self.host.copy_fence, value) } {
+            fail(format_args!("the copy queue's fence could not be signalled ({e})"));
+        }
+        COPY_SIGNAL_SENT.store(value, Ordering::Release);
+        for small in self.sent.drain(..) {
+            keep_copy(number, small);
+        }
+    }
+
+    fn stop(&mut self) {
+        self.flush(0);
+        // No submission is being prepared (the end holds the lock): the next
+        // one's queue goes behind these, with a signal of its own.
+        let number = STARTED.load(Ordering::Acquire) + 1;
+        for small in self.sent.drain(..) {
+            keep_copy(number, small);
+        }
+    }
+}
+
+/// The jobs one after another, in the order given, until a stop or the
+/// channel's end. Streamed copies go to the queue before any other job, and
+/// whenever no job waits and enough of them are open.
+fn run_copy_jobs(given: &std::sync::mpsc::Receiver<CopyJob>, sink: &mut impl CopySink) {
+    use std::sync::mpsc::TryRecvError;
+    loop {
+        let job = match given.try_recv() {
+            Ok(job) => job,
+            Err(TryRecvError::Empty) => {
+                sink.flush(STREAM_IDLE_LEAST);
+                match given.recv() {
+                    Ok(job) => job,
+                    Err(_) => break,
+                }
+            }
+            Err(TryRecvError::Disconnected) => break,
+        };
+        match job {
+            CopyJob::Stream(copy) => sink.stream(copy),
+            CopyJob::WaitTiles(value) => {
+                sink.flush(0);
+                sink.wait_tiles(value);
+            }
+            CopyJob::Copies(number, copies) => {
+                sink.flush(0);
+                sink.copies(number, &copies);
+            }
+            CopyJob::Signal(value, number) => {
+                sink.flush(0);
+                sink.signal(value, number);
+            }
+            CopyJob::Stop(done) => {
+                // Copies streamed by threads that had not yet seen the end.
+                while let Ok(CopyJob::Stream(copy)) = given.try_recv() {
+                    sink.stream(copy);
+                }
+                sink.stop();
+                let _ = done.send(());
+                return;
+            }
+        }
+    }
+    sink.stop();
+}
+
 /// Copies were sent to the copy queue ([`Host::copy_send`]) that its fence
 /// is not yet signalled behind: signalled where the next host submission's
 /// queue goes behind them ([`Host::behind_copies`]).
@@ -5293,19 +5630,37 @@ fn late_helper() {
 fn late_threads() {
     static HELPER: std::sync::Once = std::sync::Once::new();
     HELPER.call_once(|| {
-        if let Err(e) = std::thread::Builder::new().name("yotikz-late-wait".into()).spawn(late_helper) {
+        if let Err(e) = std::thread::Builder::new().name("yotikz-late-wait".into()).spawn(|| raised(ABOVE_NORMAL, late_helper)) {
             tracing::warn!(error = %e, "submissions: no thread to look at what queues hold once flights land");
         }
         // Without it landed lists would never come back for reuse.
-        if let Err(e) = std::thread::Builder::new().name("yotikz-land".into()).spawn(lander) {
+        if let Err(e) = std::thread::Builder::new().name("yotikz-land".into()).spawn(|| raised(ABOVE_NORMAL, lander)) {
             fail(format_args!("no thread to reset the lists of landed submissions: {e}"));
         }
         tracing::debug!("submissions: sent to the card without a wait for each, landed by a thread of their own");
-        // Without it nothing would ever land.
-        if let Err(e) = std::thread::Builder::new().name("yotikz-relay".into()).spawn(relay_worker) {
+        // Without it nothing would ever land. Highest: a landing it is late
+        // for holds the title's waits on the card (its fences, the lists
+        // coming back) while the game's own threads keep every core busy.
+        if let Err(e) = std::thread::Builder::new().name("yotikz-relay".into()).spawn(|| raised(HIGHEST, relay_worker)) {
             fail(format_args!("no thread to land submissions sent ahead: {e}"));
         }
     });
+}
+
+const ABOVE_NORMAL: i32 = windows_sys::Win32::System::Threading::THREAD_PRIORITY_ABOVE_NORMAL;
+const HIGHEST: i32 = windows_sys::Win32::System::Threading::THREAD_PRIORITY_HIGHEST;
+
+/// `f` on this thread at `priority` (a `THREAD_PRIORITY_` value):
+/// `YOTIKZ_LATE_PRIORITY=0` leaves the thread as it is.
+fn raised<R>(priority: i32, f: impl FnOnce() -> R) -> R {
+    if std::env::var("YOTIKZ_LATE_PRIORITY").map_or(true, |v| v.trim() != "0") {
+        // SAFETY: this thread's own handle.
+        unsafe {
+            use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority};
+            SetThreadPriority(GetCurrentThread(), priority);
+        }
+    }
+    f()
 }
 
 /// With [`late`]: waits until `done` says so of the line, looked at each
@@ -6224,7 +6579,7 @@ impl Host {
                     len: send.len,
                 })
                 .collect();
-            self.copy_send(number, &copies);
+            self.copy_send(number, copies);
             // Until this submission has finished (it is counted started),
             // whose queue runs behind the copies: the copies they go into,
             // and the upload buffers of their own (an arena's piece is kept
@@ -6318,11 +6673,30 @@ impl Host {
     /// are used again once submission `number` has finished; what they read
     /// and write (the upload buffers and the destinations) is the caller's
     /// to keep until then.
-    pub(crate) fn copy_send(&self, number: u64, copies: &[CopyUp]) {
+    ///
+    /// With the copy queue's thread ([`copy_jobs`]) all of that is done
+    /// there, in the order given: here the copies are only handed over.
+    pub(crate) fn copy_send(&self, number: u64, copies: Vec<CopyUp>) {
         let _zone = yotikz_tracy::zone!("copy_send");
         if copies.is_empty() {
             return;
         }
+        COPIES_UNSIGNALLED.store(true, Ordering::Relaxed);
+        match copy_jobs() {
+            Some(jobs) => {
+                if jobs.send(CopyJob::Copies(number, copies)).is_err() {
+                    fail(format_args!("the copy queue's thread is gone"));
+                }
+            }
+            None => self.copy_runs_send(number, &copies),
+        }
+    }
+
+    /// [`Host::copy_send`]'s work: the runs, their lists and their
+    /// `ExecuteCommandLists` calls on the copy queue, on the thread that
+    /// sends the copy queue's work.
+    fn copy_runs_send(&self, number: u64, copies: &[CopyUp]) {
+        let _zone = yotikz_tracy::zone!("copy queue: runs sent");
         let places: Vec<(usize, u64, u64)> = copies.iter().map(|c| (c.to.as_raw() as usize, c.at, c.len)).collect();
         for run in copy_runs(&places) {
             let Some((lease, list)) = self.copy_list() else {
@@ -6358,7 +6732,6 @@ impl Host {
                 }
             }
             COPY_COUNTS[COPY_LIST_COUNT].fetch_add(1, Ordering::Relaxed);
-            COPIES_UNSIGNALLED.store(true, Ordering::Relaxed);
         }
     }
 
@@ -6373,10 +6746,22 @@ impl Host {
     /// sends to the queue after it returns is behind the copies.
     fn behind_copies(&self, queue: usize) {
         if COPIES_UNSIGNALLED.swap(false, Ordering::Relaxed) {
+            // The value is given here, under the submission lock, whichever
+            // thread puts its signal on the copy queue: behind every copy
+            // handed over before it ([`copy_jobs`]).
             let value = self.copy_sent.load(Ordering::Acquire) + 1;
-            // SAFETY: our queue and its fence.
-            if let Err(e) = unsafe { self.copy_queue.Signal(&self.copy_fence, value) } {
-                fail(format_args!("the copy queue's fence could not be signalled ({e})"));
+            match copy_jobs() {
+                Some(jobs) => {
+                    if jobs.send(CopyJob::Signal(value, STARTED.load(Ordering::Acquire))).is_err() {
+                        fail(format_args!("the copy queue's thread is gone"));
+                    }
+                }
+                None => {
+                    // SAFETY: our queue and its fence.
+                    if let Err(e) = unsafe { self.copy_queue.Signal(&self.copy_fence, value) } {
+                        fail(format_args!("the copy queue's fence could not be signalled ({e})"));
+                    }
+                }
             }
             self.copy_sent.store(value, Ordering::Release);
             COPY_COUNTS[COPY_SIGNAL_COUNT].fetch_add(1, Ordering::Relaxed);
@@ -6392,8 +6777,17 @@ impl Host {
         if unsafe { self.copy_fence.GetCompletedValue() } >= value {
             return;
         }
+        // With the copy queue's thread the signal may not be on the copy
+        // queue yet: the host queue's wait is the card's, and D3D12 lets a
+        // queue wait for a value signalled later. `YOTIKZ_COPY_WORKER=attente`
+        // waits here until the thread has put it there.
+        if copy_mode() == CopyMode::WorkerWait && copy_jobs().is_some() {
+            while COPY_SIGNAL_SENT.load(Ordering::Acquire) < value {
+                std::thread::yield_now();
+            }
+        }
         // SAFETY: our queue and the copy queue's fence, at a value whose
-        // signal is on the copy queue.
+        // signal is on the copy queue or handed to its thread.
         if let Err(e) = unsafe { self.queues[queue].Wait(&self.copy_fence, value) } {
             fail(format_args!("a host queue could not be told to wait for the copy queue ({e})"));
         }
@@ -6421,16 +6815,16 @@ impl Host {
         }
         crate::sparse::send(self);
         self.copies_behind_tiles();
-        self.copy_send(number, &copies);
         crate::pieces::sent(&copies);
         // Until this submission has finished (it is counted started), whose
         // queue runs behind the copies: the upload memory, and the buffer
         // written (a piece's own buffer is let go when its piece's release
         // has settled, which can be before the copy has run).
-        for c in copies {
-            retire(c.from);
-            retire(c.to);
+        for c in &copies {
+            retire(c.from.clone());
+            retire(c.to.clone());
         }
+        self.copy_send(number, copies);
     }
 
     /// Ahead of submission `number`'s lists: what waits in
@@ -8344,10 +8738,20 @@ impl Host {
         if unsafe { self.tiles_fence.GetCompletedValue() } >= value {
             return;
         }
-        // SAFETY: our queue and a fence of ours, at a value whose signal is
-        // on the graphics queue.
-        if let Err(e) = unsafe { self.copy_queue.Wait(&self.tiles_fence, value) } {
-            fail(format_args!("the copy queue could not be told to wait for the tile mappings ({e})"));
+        match copy_jobs() {
+            // In order with the copies handed over before and after it.
+            Some(jobs) => {
+                if jobs.send(CopyJob::WaitTiles(value)).is_err() {
+                    fail(format_args!("the copy queue's thread is gone"));
+                }
+            }
+            // SAFETY: our queue and a fence of ours, at a value whose signal
+            // is on the graphics queue.
+            None => {
+                if let Err(e) = unsafe { self.copy_queue.Wait(&self.tiles_fence, value) } {
+                    fail(format_args!("the copy queue could not be told to wait for the tile mappings ({e})"));
+                }
+            }
         }
         crate::pieces::copies_waited();
         COPY_WAITS[2].fetch_add(1, Ordering::Relaxed);
@@ -13600,6 +14004,98 @@ fn pump() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a [`CopySink`] was asked, in order.
+    #[derive(Debug, PartialEq)]
+    enum Done {
+        Tiles(u64),
+        Copies(u64, usize),
+        Signal(u64, u64),
+        Stop,
+    }
+
+    #[derive(Default)]
+    struct Noted(Vec<Done>);
+
+    impl CopySink for Noted {
+        fn wait_tiles(&mut self, value: u64) {
+            self.0.push(Done::Tiles(value));
+        }
+        fn copies(&mut self, number: u64, copies: &[CopyUp]) {
+            self.0.push(Done::Copies(number, copies.len()));
+        }
+        fn stream(&mut self, _: CopyUp) {}
+        fn flush(&mut self, _: usize) {}
+        fn signal(&mut self, value: u64, number: u64) {
+            self.0.push(Done::Signal(value, number));
+        }
+        fn stop(&mut self) {
+            self.0.push(Done::Stop);
+        }
+    }
+
+    /// The copy queue's thread does its jobs in the order given (a signal
+    /// behind the copies handed over before it), says a stop once all
+    /// before it are done, and does nothing after it.
+    #[test]
+    fn copy_jobs_in_order_until_stop() {
+        let (jobs, given) = std::sync::mpsc::channel();
+        let (done, ended) = std::sync::mpsc::sync_channel(1);
+        for job in [
+            CopyJob::WaitTiles(3),
+            CopyJob::Copies(10, Vec::new()),
+            CopyJob::Signal(1, 10),
+            CopyJob::Copies(11, Vec::new()),
+            CopyJob::WaitTiles(4),
+            CopyJob::Copies(11, Vec::new()),
+            CopyJob::Signal(2, 11),
+            CopyJob::Stop(done),
+            CopyJob::Signal(3, 12),
+        ] {
+            jobs.send(job).unwrap();
+        }
+        let worker = std::thread::spawn(move || {
+            let mut noted = Noted::default();
+            run_copy_jobs(&given, &mut noted);
+            noted.0
+        });
+        ended.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        let noted = worker.join().unwrap();
+        assert_eq!(
+            noted,
+            vec![
+                Done::Tiles(3),
+                Done::Copies(10, 0),
+                Done::Signal(1, 10),
+                Done::Copies(11, 0),
+                Done::Tiles(4),
+                Done::Copies(11, 0),
+                Done::Signal(2, 11),
+                Done::Stop,
+            ]
+        );
+    }
+
+    /// The thread also ends when the channel does, with what it was given done.
+    #[test]
+    fn copy_jobs_end_with_the_channel() {
+        let (jobs, given) = std::sync::mpsc::channel();
+        jobs.send(CopyJob::Signal(7, 3)).unwrap();
+        drop(jobs);
+        let mut noted = Noted::default();
+        run_copy_jobs(&given, &mut noted);
+        assert_eq!(noted.0, vec![Done::Signal(7, 3), Done::Stop]);
+    }
+
+    #[test]
+    fn copy_worker_modes() {
+        assert!(copy_mode_of(None) == CopyMode::Worker);
+        assert!(copy_mode_of(Some("1")) == CopyMode::Worker);
+        assert!(copy_mode_of(Some("0")) == CopyMode::Inline);
+        assert!(copy_mode_of(Some(" 0 ")) == CopyMode::Inline);
+        assert!(copy_mode_of(Some("attente")) == CopyMode::WorkerWait);
+        assert!(copy_mode_of(Some("wait")) == CopyMode::WorkerWait);
+    }
 
     /// Copies as the heap feed sends them: a few destinations, mostly in
     /// order, some touching, some overlapping, nested or repeated.
