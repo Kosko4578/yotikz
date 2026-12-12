@@ -7025,6 +7025,50 @@ impl Host {
         let sent = unsafe {
             (|| -> windows::core::Result<()> {
                 let mut barriers = Vec::new();
+                // Where no texture is both read and written by the copies, every texture
+                // moves to its copy state in one barrier call ahead of all the copies, not
+                // one call between each texture's copies and the next's: each such call
+                // waited for the copies before it on the card. The same states for the same
+                // copies; a texture read and written here keeps the order it had.
+                let mut roles: Vec<(usize, bool, bool)> = Vec::new();
+                for op in &ops {
+                    let mut note = |h: &std::sync::Arc<Hosted>, read: bool| {
+                        let key = std::sync::Arc::as_ptr(h) as usize;
+                        match roles.iter_mut().find(|r| r.0 == key) {
+                            Some(r) => *(if read { &mut r.1 } else { &mut r.2 }) = true,
+                            None => roles.push((key, read, !read)),
+                        }
+                    };
+                    match op {
+                        Op::Upload { into, .. } => note(into, false),
+                        Op::Copy { from, into, .. } => {
+                            note(from, true);
+                            note(into, false);
+                        }
+                        Op::Shows { .. } => {}
+                    }
+                }
+                if roles.iter().all(|&(_, read, written)| !(read && written)) {
+                    for op in &ops {
+                        match op {
+                            Op::Upload { into, .. } => {
+                                if let Some(i) = find(&mut seen, into) {
+                                    move_to(&mut seen, i, D3D12_RESOURCE_STATE_COPY_DEST, &mut barriers);
+                                }
+                            }
+                            Op::Copy { from, into, .. } => {
+                                if let (Some(f), Some(i)) = (find(&mut seen, from), find(&mut seen, into)) {
+                                    move_to(&mut seen, f, D3D12_RESOURCE_STATE_COPY_SOURCE, &mut barriers);
+                                    move_to(&mut seen, i, D3D12_RESOURCE_STATE_COPY_DEST, &mut barriers);
+                                }
+                            }
+                            Op::Shows { .. } => {}
+                        }
+                    }
+                    if !barriers.is_empty() {
+                        list.ResourceBarrier(&std::mem::take(&mut barriers));
+                    }
+                }
                 for op in &ops {
                     match op {
                         Op::Upload { into, buffer, copies } => {
