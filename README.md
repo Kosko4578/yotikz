@@ -19,29 +19,24 @@ comes with its own launcher: unpack it, start it, press PLAY.
 **This repository contains no game files, code or assets.** You need your own copy of the
 game. Yotikz is not affiliated with or endorsed by the game's developer or publisher.
 
-## What's new in v2026.12.11.02
+## What's new in v2.5
 
-- **Ultrawide without stretching.** On a 21:9 or 32:9 output size, the game's view now takes
-  the screen's whole width, where it used to be a 16:9 view stretched across it. The menus and
-  the HUD stay 16:9, in the middle.
-- **AMD graphics cards.** The launcher sees an AMD card and has the game's shaders made the
-  way NVIDIA's take them, to avoid the AMD driver crash seen at a first start (the form AMD
-  cards alone got is the one it crashed on). If the driver still crashes while the shaders are
-  prepared, the launcher starts the game again by itself and the preparation goes on where it
-  stopped. `amd_compatibility = off` in `options.ini` goes back to AMD's own form.
-- **A faster first start.** Every processor thread now prepares the shaders while the game
-  waits for them (three quarters of them before), as long as the PC has memory free: about 30%
-  faster on the test PC.
-- **Update in one click.** At its first start, a new Yotikz finds an earlier one and offers to
-  bring everything over: options, saves, settings, downloads, and the caches (moved, so the
-  shaders are not prepared again).
-- **Welcome and news.** A short card says what the launcher does at its first start, and what
-  is new after each update. It stays until you press Continue.
-- **Play sooner, if you want.** `shader_wait = needed` in `options.ini` lets you in once the
-  shaders of the first scenes are ready and prepares the rest while you play; there can be
-  short pauses until it is done. By default, everything is still prepared first.
+Releases are now numbered: this is v2.5 (the earlier ones are v1.0, then v2.0 to v2.4).
 
-Updating from v2026.12.11.01 does not prepare the shaders again. Earlier changes:
+- **More fps in town, lighter on the processor.** The game's recording threads wait less on
+  each other, the copy queue's work runs on a thread of its own while the frame is being made,
+  and texture and geometry loading runs below the game's own threads, half as many at once. On
+  the test PC (RTX 4060, Ryzen 5 7600X) the city went from 18-21 fps to about 26, with fewer
+  drops while it loads.
+- **No more blocky shadows.** The sun's shadows, and on NVIDIA cards the shadows, muzzle flashes
+  and textures of later starts (samplers kept in the same places at every start).
+- **AMD graphics cards:** no more mostly black picture (the view heap takes the size the card
+  reports), and a crash in AMD's shader compiler fixed.
+- **Lighter shaders:** the heaviest are about 12% shorter, and `fast_math = max` in `options.ini`
+  takes about 2.5% more off the graphics card's work, with a risk of black or white specks.
+- **The camera turns freely:** the game's limit on how far it turns in a frame is lifted.
+
+Updating from v2.4 prepares the shaders again, once. Earlier changes:
 [all releases](https://github.com/Kosko4578/yotikz/releases).
 
 ## Features
@@ -158,6 +153,7 @@ What frees the most with the least change to the picture, tried on an RTX 4060 8
 | F10, Untested | Small object cull size: 2 (4 on a slow processor) | small far objects are not drawn |
 | F10, Untested | Particle shadows: off | hardly visible |
 | `options.ini` | `fast_math = on` | less work for the card in the heaviest draws, the same picture to the eye |
+| `options.ini` | `fast_math = max` | about 2.5% less again; go back to `on` if black or white specks show |
 
 Leave **Object detail distance** and the **texture distances** at their defaults: lower, they
 can break textures (the water's). The F10 menu's other pages: the right arrow key.
@@ -169,6 +165,7 @@ and frame generation off.
 ## Requirements
 
 - Windows 10 or 11, 64-bit.
+- A processor with AVX2 (most from 2013 on); the launcher checks it.
 - A DirectX 12 graphics card with 8 GB of memory or more; DLSS and its frame generation need
   an NVIDIA RTX card (frame generation an RTX 40 or 50), FSR works on any. On an AMD card,
   keep the driver up to date.

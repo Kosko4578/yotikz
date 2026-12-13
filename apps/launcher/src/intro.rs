@@ -12,7 +12,7 @@ use std::path::Path;
 use std::time::Duration;
 
 /// The version whose news [`NEWS`] tells. Changed with the news, at each release.
-pub const RELEASE: &str = "2026.12.11.02";
+pub const RELEASE: &str = "2.5";
 
 /// How long the card takes to go once closed.
 pub const OUT: Duration = Duration::from_millis(400);
@@ -42,12 +42,12 @@ const WELCOME: [Item; 6] = [
 ];
 
 const NEWS: [Item; 6] = [
-    Item { title: "Ultrawide without stretching", line: "the view takes your screen's width, the menus stay 16:9 in the middle" },
-    Item { title: "AMD graphics cards", line: "shaders made as on NVIDIA's, and a driver crash restarts the game" },
-    Item { title: "A shorter first start", line: "every processor thread prepares the shaders: about 30% faster" },
-    Item { title: "Update in one click", line: "options, saves, settings and caches come from the earlier Yotikz" },
-    Item { title: "Play sooner, if you want", line: "shader_wait = needed in options.ini: the rest is made while you play" },
-    Item { title: "Welcome and news", line: "this card, at a first start and after each update" },
+    Item { title: "More fps in town", line: "the game's threads wait less, loading stays out of their way" },
+    Item { title: "Fewer drops while loading", line: "textures and geometry load below the game's own threads" },
+    Item { title: "No more blocky shadows", line: "the sun's, and shadows and textures on later starts" },
+    Item { title: "AMD graphics cards", line: "no more black picture, a shader crash fixed" },
+    Item { title: "fast_math = max", line: "in options.ini: about 2.5% less work for the graphics card" },
+    Item { title: "Version 2.5", line: "releases are numbered now; the shaders are prepared again once" },
 ];
 
 /// The card's small line on top, its title and the line under it, and its lines.
