@@ -1107,6 +1107,13 @@ pub fn landed(into: Destination, ok: bool) {
     // to its memory with it, which the memory outlives while a request still
     // holds it.
     drop(b);
+    // The texture its copies go into, made here on the reading thread, outside
+    // the handles' lock, if nothing made it yet: else the submission that
+    // sends the copies makes it, on the title's submitting thread (up to 2 ms
+    // a frame there in a town run's slowest frames).
+    if let Some(Op::Upload { into, .. }) = &d.upload {
+        let _ = into.texture(crate::texevents::Maker::Thread);
+    }
     with_mips(|m| {
         let Ok(r) = record_in(&mut m.slots, handle) else { return };
         // Queued under the handles' lock, before a completion it allows.

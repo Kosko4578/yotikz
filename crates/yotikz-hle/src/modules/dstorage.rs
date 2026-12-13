@@ -432,7 +432,16 @@ fn scheduler() -> Option<&'static Scheduler> {
         })
         .as_ref()?;
     STARTED.call_once(|| {
-        let workers = std::thread::available_parallelism().map_or(4, |n| n.get());
+        // Half the processor's threads (at least four), or
+        // `YOTIKZ_DSTORAGE_WORKERS` (at least one). One a thread ran up to
+        // twelve inflating, copying and detiling at once in a burst, beside
+        // the title's eight recording threads, whose phases took twice as long
+        // in those frames: fewer at once spread a burst over more frames.
+        let workers = std::env::var("YOTIKZ_DSTORAGE_WORKERS")
+            .ok()
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .filter(|&n| n > 0)
+            .unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |n| (n.get() / 2).max(4)));
         let started = (0..workers)
             .filter(|i| {
                 std::thread::Builder::new()
@@ -441,7 +450,7 @@ fn scheduler() -> Option<&'static Scheduler> {
                     .is_ok()
             })
             .count();
-        tracing::debug!(workers = started, "dstorage: workers");
+        tracing::info!(workers = started, "dstorage: workers (YOTIKZ_DSTORAGE_WORKERS)");
         #[cfg(feature = "diagnostics")]
         yotikz_gpu::on_report(stats::report);
     });
@@ -473,8 +482,39 @@ fn depth_now() -> (usize, usize) {
         .fold((0, 0), |(w, r), l| (w + l.reads.len(), r + l.running.len()))
 }
 
+/// The workers' priority (`YOTIKZ_DSTORAGE_PRIORITY`, read once): below
+/// the title's threads by default, `lowest` lower still, `0` as Windows
+/// gives it (the title's own). The workers read, inflate, copy and detile
+/// (`yotikz_gpu::mips::landed`): in a town run's slowest frames that was
+/// about 135 ms of processor a frame between them, at the title's own
+/// priority on a 12-thread processor, and the title's recording phases took
+/// twice as long in those frames as in the fast ones (a Tracy capture). Below
+/// it, a recording thread that becomes ready takes a worker's place at once;
+/// the workers run on what is left, which most frames have plenty of.
+fn worker_priority() -> Option<i32> {
+    use windows_sys::Win32::System::Threading::{THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRIORITY_LOWEST};
+    match std::env::var("YOTIKZ_DSTORAGE_PRIORITY").ok().as_deref().map(str::trim) {
+        Some("0") | Some("normal") => None,
+        Some("lowest") => Some(THREAD_PRIORITY_LOWEST),
+        _ => Some(THREAD_PRIORITY_BELOW_NORMAL),
+    }
+}
+
 /// A worker: runs the next read of the most deserving queue.
 fn work(scheduler: &'static Scheduler) {
+    static PRIORITY: OnceLock<Option<i32>> = OnceLock::new();
+    if let Some(priority) = *PRIORITY.get_or_init(|| {
+        let priority = worker_priority();
+        tracing::info!(
+            priority = ?priority,
+            "dstorage: the workers' priority (YOTIKZ_DSTORAGE_PRIORITY; none: the title's own)"
+        );
+        priority
+    }) {
+        use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority};
+        // SAFETY: this thread's own handle.
+        unsafe { SetThreadPriority(GetCurrentThread(), priority) };
+    }
     let mut lanes = scheduler.lock();
     loop {
         let Some(mut job) = lanes.start() else {
