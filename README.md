@@ -19,24 +19,17 @@ comes with its own launcher: unpack it, start it, press PLAY.
 **This repository contains no game files, code or assets.** You need your own copy of the
 game. Yotikz is not affiliated with or endorsed by the game's developer or publisher.
 
-## What's new in v2.5
+## What's new in v2.6
 
-Releases are now numbered: this is v2.5 (the earlier ones are v1.0, then v2.0 to v2.4).
+- **AMD graphics cards: textures no longer black.** AMD cards now get the same view heap as
+  NVIDIA cards (one million slots); with the larger one the AMD driver allowed, almost every
+  texture was black. AMD cards prepare the shaders again once; NVIDIA cards do not.
+- **Low fps with frame generation on?** On a PC where the processor is the limit, turn frame
+  generation off and compare (see [For weaker PCs](#for-weaker-pcs)).
 
-- **More fps in town, lighter on the processor.** The game's recording threads wait less on
-  each other, the copy queue's work runs on a thread of its own while the frame is being made,
-  and texture and geometry loading runs below the game's own threads, half as many at once. On
-  the test PC (RTX 4060, Ryzen 5 7600X) the city went from 18-21 fps to about 26, with fewer
-  drops while it loads.
-- **No more blocky shadows.** The sun's shadows, and on NVIDIA cards the shadows, muzzle flashes
-  and textures of later starts (samplers kept in the same places at every start).
-- **AMD graphics cards:** no more mostly black picture (the view heap takes the size the card
-  reports), and a crash in AMD's shader compiler fixed.
-- **Lighter shaders:** the heaviest are about 12% shorter, and `fast_math = max` in `options.ini`
-  takes about 2.5% more off the graphics card's work, with a risk of black or white specks.
-- **The camera turns freely:** the game's limit on how far it turns in a frame is lifted.
-
-Updating from v2.4 prepares the shaders again, once. Earlier changes:
+v2.5 brought more fps in town and fewer drops while the city loads, the end of the blocky
+shadows, the AMD shader compiler crash fix, `fast_math = max` and a camera that turns freely.
+Releases are numbered since v2.5 (the earlier ones are v1.0, then v2.0 to v2.4):
 [all releases](https://github.com/Kosko4578/yotikz/releases).
 
 ## Features

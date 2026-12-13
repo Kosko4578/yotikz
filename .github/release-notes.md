@@ -6,109 +6,43 @@ press PLAY. You need your own copy of the game. The first start prepares the gam
 
 **Updating:** unpack the new version into a new folder and start it: it finds your earlier
 Yotikz and offers to bring everything over (options, saves, settings, downloads and caches).
-Copying the new files over the old ones works too. **This update prepares the shaders again,
-once** (the shader translation changed): plan 15 to 30 minutes at its first start.
+Copying the new files over the old ones works too.
+- **NVIDIA cards:** from v2.5, this update does not prepare the shaders again.
+- **AMD cards:** the shaders are prepared again once (15 to 30 minutes), for the fix below.
 
-**Version numbers:** releases are now numbered. This one is **v2.5**; the earlier ones are
-v1.0 (2026-12-04), v2.0 (2026-12-08, the first on the new base), v2.1, v2.2, v2.3 and v2.4
-(2026-12-11).
+## AMD graphics cards: textures no longer black
 
-## At a glance
+On AMD cards (RX 9060 XT and others) almost every texture was black, in v2.4 and still in v2.5.
+The layer gave the game's views a heap of over two million slots, as large as the AMD driver
+lets it make, and the card drew from it mostly black. AMD cards now get the same heap as NVIDIA
+cards (one million slots), the size AMD cards draw correctly with elsewhere. The first start
+after the update prepares the shaders again, once.
 
-| | |
-| --- | --- |
-| 🏙️ **More fps in town** | about 26 fps on average in the city on the test PC (RTX 4060, Ryzen 5 7600X), up from 18 to 21 |
-| 🧠 **For weaker processors** | locks split, copies on a thread of their own, loading kept out of the game's way |
-| 📉 **Fewer drops while the city loads** | texture and geometry loading runs below the game's own threads |
-| 🟦 **No more blocky shadows** | the sun's shadows, and shadows, muzzle flashes and textures on later starts |
-| 🔴 **AMD graphics cards** | no more mostly black picture, and a shader crash fixed |
-| ⚡ **`fast_math = max`** | a new step for the graphics card: about 2.5% less of its work in town |
-| 🎥 **The camera turns freely** | the game's limit on how far the camera turns in a frame is lifted |
+NVIDIA cards are not affected: their heap was already this size.
 
-## Weaker processors
+## If your fps are low with frame generation on
 
-Most of this version is work on the processor's side, measured frame by frame in the city,
-where the game asks the most of it.
+Frame generation (DLSS or FSR) shows two pictures for each one the game makes, but each picture
+the game makes then costs the **processor** more, and DLSS frame generation turns NVIDIA Reflex
+on, which makes the processor and the graphics card take turns. On a PC where the processor is
+the limit (the F9 panel's card busy % well under 90, as on a Ryzen 7 5800X with DDR4 memory),
+that lowers the game's own frame rate: one such run made 18 to 22 pictures a second with its
+graphics card about 57% busy. There:
 
-- **Fewer waits between the game's recording threads.** The view heap's lock is split into 512
-  parts, two other shared sets became lock-free bits, and the pass over the heap's buffer views
-  is spread over up to four threads. On the test PC the city went from 18-21 fps to about 26.
-- **The copy queue on a thread of its own.** Every copy a frame needs goes to its own thread as
-  soon as its bytes are ready, while the frame is still being made, instead of all of it at the
-  moment the game submits. The game's submitting thread spends 5 to 7 ms a frame there, where it
-  spent 9 to 14.
-- **Loading out of the game's way.** The threads that read, unpack and lay out textures and
-  geometry now run below the game's own threads, and half as many of them work at once (one for
-  every two processor threads, at least four). When the city loads in bursts, the game's own
-  threads keep their place: on the test PC the worst moments went from about 17 to about 20 fps.
-  Reads no longer queue behind one another on the same file, and unpacking is faster (libdeflate).
-- **Textures made off the submitting thread.** A streamed texture's memory is made by the thread
-  that just read it, not by the game's submitting thread.
-- **The driver's background shader threads stay on one core** when Windows does not let them be
-  turned off, so they do not take the game's cores.
-- **Smaller costs:** a faster memory allocator (mimalloc), the audio decoder in Windows' Pro
-  Audio class, Windows' efficiency mode (EcoQoS) turned off for the game, frame pacing that ends
-  on time, and builds made for current processors (see Requirements in the README: AVX2).
+- turn **frame generation off** (F10, Picture) and compare: under about 30 of the game's own
+  pictures a second, generated ones also smear edges;
+- keep the **30 fps cap**, **Small object cull size 2** (4 on a slow processor) and close other
+  programs.
 
-## Graphics card
+## Still in this version (from v2.5)
 
-- **Fewer instructions in the heaviest shaders.** The translation reads several words of a buffer
-  at once where it read one at a time: the city's heaviest mesh shaders are about 12% shorter.
-  This is why the shaders are prepared again.
-- **`fast_math = max`** in `options.ini`: on top of `on`, the card's plain product in every
-  multiply. Measured in town: about 0.85 ms less work for the card a frame (2.5%). Where the game
-  multiplies zero by an infinity, a pixel can turn black or white: go back to `on` if you see such
-  specks. Like any change of `fast_math`, it prepares the shaders again once.
-- **Texture copies without needless waits:** streamed textures' copies move to their copy state
-  in one step where nothing is both read and written.
-- Ray queries skip what the game never uses, and the ray-tracing counters are left out of normal
-  builds.
-
-## Picture fixes
-
-- **Blocky shadows on later starts, fixed.** On NVIDIA cards, a pipeline kept from an earlier
-  start could find its built-in samplers in other places, which made shadows blocky, a muzzle
-  flash square and textures wrong for the first seconds. Yotikz now puts them in the same places
-  at every start. The package carries the list of the game's samplers, so this costs no second
-  preparation of the shaders.
-- **Blocky sun shadows, fixed.** The sun's shadow shader read its tile lists as decimals where
-  they hold whole numbers.
-- **The camera turns as far as you push it** in a frame: the game's turn limit is lifted
-  (`YOTIKZ_TURN_LIMIT=1` keeps it).
-
-## AMD graphics cards
-
-- **No more mostly black picture.** The layer made its view heap as large as the AMD driver
-  allowed (over two million views), and the card drew mostly black. It now takes the size the
-  card itself reports. NVIDIA cards keep exactly the heap they had.
-- **A crash in AMD's shader compiler, fixed:** size queries get a handle of their own.
-- The copy queue's waits are made the cautious way on cards other than NVIDIA's, where the faster
-  way was not measured.
-- Still from v2.4: shaders made the way NVIDIA's take them, and a driver crash while they are
-  prepared restarts the game where it stopped.
-
-## Memory
-
-- On cards under 10 GB, the memory the game shares between short-lived textures is kept resident
-  at high priority, so Windows does not move it out in the middle of a frame.
+More fps in town and fewer drops while the city loads (the processor-side work of v2.5), no
+more blocky shadows, the AMD shader compiler crash fix, `fast_math = max`, and the camera that
+turns freely. See the [v2.5 notes](https://github.com/Kosko4578/yotikz/releases/tag/v2.5).
 
 ## For testers
 
-All of these are environment variables; none is needed to play.
-
-| Variable | What it does |
-| --- | --- |
-| `YOTIKZ_DSTORAGE_PRIORITY` | the loading threads' priority: `0` the game's own, `lowest` lower still |
-| `YOTIKZ_DSTORAGE_WORKERS` | how many loading threads (default: half the processor's threads, at least 4) |
-| `YOTIKZ_COPY_WORKER` | `0`: the copy queue's work back on the submitting thread; `attente`: the cautious waits |
-| `YOTIKZ_COPY_STREAM` | `0`: copies wait for the submission instead of going as soon as they are ready |
-| `YOTIKZ_LATE_PRIORITY` | `0`: the layer's relay threads at normal priority |
-| `YOTIKZ_VIEW_HEAP` | a cap on the view heap's size |
-| `YOTIKZ_SAMPLER_ORDER` | `0`: samplers left where the driver puts them |
-| `YOTIKZ_SAMPLE` | a file: the layer's own sampling profiler writes the busiest functions there |
-| `YOTIKZ_INPUT_SCRIPT` | a file of timed pad steps, for repeatable runs nobody plays |
-
-The log now names the loading threads' count and priority, the view heap's size against the
-card's reported maximum, and how many calls the copies took.
+- `YOTIKZ_VIEW_HEAP=<n>` still asks for a larger view heap (up to 2,097,152) where the card
+  takes it; by default every card has 1,000,000.
 
 See the README for everything, and CREDITS.md for everyone whose work is in Yotikz.
