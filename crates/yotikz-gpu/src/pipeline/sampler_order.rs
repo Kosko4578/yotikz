@@ -89,7 +89,22 @@ pub(crate) fn put_in_place(device: &ID3D12Device) {
     {
         return;
     }
-    let file = super::blobs::dir().and_then(|dir| std::fs::read_to_string(dir.join(FILE)).ok()).unwrap_or_default();
+    let file = match super::blobs::dir().map(|dir| (std::fs::read_to_string(dir.join(FILE)), dir)) {
+        Some((Ok(text), _)) => text,
+        // None written yet: the package's list (`bin\pipeline-lists`), written here as this
+        // cache's, so a first start already makes its pipelines with the samplers in place,
+        // once, and later starts append to the same order.
+        Some((Err(_), dir)) => {
+            let carried = super::created::carried(FILE);
+            if !carried.is_empty()
+                && std::fs::create_dir_all(dir).and_then(|()| std::fs::write(dir.join(FILE), &carried)).is_ok()
+            {
+                tracing::info!("static samplers: the package's order taken as this cache's");
+            }
+            carried
+        }
+        None => String::new(),
+    };
     let mut placed = HashMap::new();
     let mut written = HashSet::new();
     let mut roots = Vec::new();

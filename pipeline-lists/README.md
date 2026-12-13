@@ -11,3 +11,7 @@ do not wait for them.
 
 A key is a hash of a pipeline's shaders' hashes and its state, as the layer works it out. Nothing
 of the game is in them. To grow them, append the same files from a run's `cache\pipelines`.
+- `static-sampler-order.txt`: the static samplers the game's shaders use (filter, addressing, bias,
+  anisotropy, compare, border, level range: ten hex words a line), in the order NVIDIA's driver is
+  given them at every start. A first start with no list in its cache takes this one, so its
+  pipelines are made once with the samplers in their places (no blocky shadows on later starts).

@@ -399,7 +399,7 @@ fn quads_on_disk() -> HashSet<String> {
 /// from, read with this cache's own: with them a first start makes and
 /// keeps what those runs drew with, and the quad mask variants they drew
 /// with, as a later start does with its own runs' lists.
-fn carried(file: &str) -> String {
+pub(super) fn carried(file: &str) -> String {
     static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
     let dir = DIR.get_or_init(|| {
         let exe = std::env::current_exe().ok()?;

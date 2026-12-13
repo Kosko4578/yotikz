@@ -48,9 +48,10 @@ pub struct Options {
     /// Whether frame generation is on from the start (`crate::play::stream_budget` makes room for
     /// it on an 8 GB card).
     pub frame_generation: bool,
-    /// Whether the translated shaders take the host's own products and 16-bit conversions
-    /// (`YOTIKZ_FAST_MATH`): faster, not the console's bits everywhere.
-    pub fast_math: bool,
+    /// How far the translated shaders take the host's own arithmetic (`YOTIKZ_FAST_MATH`): 0 not
+    /// at all, 1 its products with zero and 16-bit conversions, 2 its plain product everywhere.
+    /// Faster each step, not the console's bits everywhere.
+    pub fast_math: u8,
     /// Whether the game's window covers the screen from the start, borderless (`YOTIKZ_FULLSCREEN`);
     /// Alt+Enter switches in the game either way.
     pub fullscreen: bool,
@@ -75,7 +76,7 @@ impl Default for Options {
             intro: false,
             mouse_keyboard: true,
             frame_generation: false,
-            fast_math: false,
+            fast_math: 0,
             fullscreen: true,
             amd_compatibility: true,
             shader_wait_needed: false,
@@ -134,11 +135,12 @@ intro = skip
 ; Mouse and keyboard as a pad, bound as bindings.ini (beside this file) says: on or off (pads only).
 mouse_keyboard = on
 
-; Fast math in the translated shaders: off or on. On, the graphics card does two kinds of the
+; Fast math in the translated shaders: off, on or max. On, the graphics card does two kinds of the
 ; console's arithmetic its own way (a product with zero, and the 16-bit conversions): fewer
 ; instructions, about a tenth less work in the heaviest draws, but not the console's results in
-; every case (where the game multiplies zero by an infinity, a pixel can turn black). A change
-; translates the shaders again once, at the next start.
+; every case (where the game multiplies zero by an infinity, a pixel can turn black). max goes
+; further: the card's plain product in every multiply, about 2.5% less work for the card in town,
+; with more such pixels possible. A change translates the shaders again once, at the next start.
 fast_math = off
 
 ; The game's window at the start: on covers the whole screen, without a frame; off is a window.
@@ -236,9 +238,10 @@ impl Options {
                 }
                 "fast_math" => {
                     o.fast_math = match value.as_str() {
-                        "on" => true,
-                        "off" => false,
-                        _ => return Err(format!("fast_math is on or off, not {value}")),
+                        "off" => 0,
+                        "on" => 1,
+                        "max" => 2,
+                        _ => return Err(format!("fast_math is off, on or max, not {value}")),
                     }
                 }
                 "fullscreen" => {
@@ -280,7 +283,7 @@ impl Options {
             ("intro", if self.intro { "play" } else { "skip" }.to_owned()),
             ("mouse_keyboard", if self.mouse_keyboard { "on" } else { "off" }.to_owned()),
             ("frame_generation", if self.frame_generation { "on" } else { "off" }.to_owned()),
-            ("fast_math", if self.fast_math { "on" } else { "off" }.to_owned()),
+            ("fast_math", ["off", "on", "max"][usize::from(self.fast_math.min(2))].to_owned()),
             ("fullscreen", if self.fullscreen { "on" } else { "off" }.to_owned()),
             ("amd_compatibility", if self.amd_compatibility { "on" } else { "off" }.to_owned()),
             ("shader_wait", if self.shader_wait_needed { "needed" } else { "all" }.to_owned()),
@@ -411,7 +414,7 @@ mod tests {
             intro: true,
             mouse_keyboard: false,
             frame_generation: true,
-            fast_math: true,
+            fast_math: 2,
             fullscreen: false,
             amd_compatibility: false,
             shader_wait_needed: true,
