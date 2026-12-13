@@ -121,8 +121,16 @@ pub fn env(l: &Layout, o: &Options, amd: bool) -> Vec<(&'static str, OsString)> 
     if o.fullscreen {
         env.push(("YOTIKZ_FULLSCREEN", "1".into()));
     }
+    if !o.ray_tracing {
+        env.push(("YOTIKZ_RAY_TRACING", "0".into()));
+    }
     if amd && o.amd_compatibility {
         env.push(("YOTIKZ_HOST_MAX_WAVE", "32".into()));
+    }
+    // On an AMD card the runtime keeps each list's commands and how far the card came in them
+    // (device-removed data), so a card that stops answering names in the log what it stood in.
+    if amd {
+        env.push(("YOTIKZ_D3D12_DRED", "1".into()));
     }
     if o.shader_wait_needed {
         env.push(("YOTIKZ_SHADER_WAIT", "needed".into()));

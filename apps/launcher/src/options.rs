@@ -55,6 +55,9 @@ pub struct Options {
     /// Whether the game's window covers the screen from the start, borderless (`YOTIKZ_FULLSCREEN`);
     /// Alt+Enter switches in the game either way.
     pub fullscreen: bool,
+    /// Whether the graphics card traces the game's rays (`YOTIKZ_RAY_TRACING=0` when off): off, the
+    /// game's ray-traced effects are not drawn, for a card whose ray tracing stops answering.
+    pub ray_tracing: bool,
     /// Whether an AMD card's shaders are made as for NVIDIA's, in waves of 32 lanes
     /// (`YOTIKZ_HOST_MAX_WAVE`), not in AMD's waves of 64, under which AMD's compiler crashed.
     pub amd_compatibility: bool,
@@ -78,6 +81,7 @@ impl Default for Options {
             frame_generation: false,
             fast_math: 0,
             fullscreen: true,
+            ray_tracing: true,
             amd_compatibility: true,
             shader_wait_needed: false,
         }
@@ -146,6 +150,11 @@ fast_math = off
 ; The game's window at the start: on covers the whole screen, without a frame; off is a window.
 ; Alt+Enter switches between the two in the game.
 fullscreen = on
+
+; The graphics card's ray tracing: on, or off where the card stops answering in the game (its
+; picture freezes, then the game ends: device removed). Off, the game's ray-traced effects are
+; not drawn.
+ray_tracing = on
 
 ; On an AMD graphics card: on makes the game's shaders as for an NVIDIA card (in waves of 32
 ; lanes, which AMD's cards run too), the form every NVIDIA card plays with; off makes them in
@@ -251,6 +260,13 @@ impl Options {
                         _ => return Err(format!("fullscreen is on or off, not {value}")),
                     }
                 }
+                "ray_tracing" => {
+                    o.ray_tracing = match value.as_str() {
+                        "on" => true,
+                        "off" => false,
+                        _ => return Err(format!("ray_tracing is on or off, not {value}")),
+                    }
+                }
                 "amd_compatibility" => {
                     o.amd_compatibility = match value.as_str() {
                         "on" => true,
@@ -285,6 +301,7 @@ impl Options {
             ("frame_generation", if self.frame_generation { "on" } else { "off" }.to_owned()),
             ("fast_math", ["off", "on", "max"][usize::from(self.fast_math.min(2))].to_owned()),
             ("fullscreen", if self.fullscreen { "on" } else { "off" }.to_owned()),
+            ("ray_tracing", if self.ray_tracing { "on" } else { "off" }.to_owned()),
             ("amd_compatibility", if self.amd_compatibility { "on" } else { "off" }.to_owned()),
             ("shader_wait", if self.shader_wait_needed { "needed" } else { "all" }.to_owned()),
         ]
@@ -416,6 +433,7 @@ mod tests {
             frame_generation: true,
             fast_math: 2,
             fullscreen: false,
+            ray_tracing: false,
             amd_compatibility: false,
             shader_wait_needed: true,
         };

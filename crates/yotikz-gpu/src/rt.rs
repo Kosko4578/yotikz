@@ -231,6 +231,12 @@ fn make_ready() -> Option<Ready> {
     };
     let tier = if asked.is_ok() { options.RaytracingTier.0 } else { 0 };
     TIER.store(tier as u64, Ordering::Relaxed);
+    // `YOTIKZ_RAY_TRACING=0`: none, as on a card without it (a way to play where the card's
+    // ray tracing stops answering).
+    if std::env::var("YOTIKZ_RAY_TRACING").is_ok_and(|v| v.trim() == "0") {
+        tracing::warn!("host ray tracing: off (YOTIKZ_RAY_TRACING=0)");
+        return None;
+    }
     tracing::info!(tier = format_args!("{}.{}", tier / 10, tier % 10), "host ray tracing: the device's ray-tracing tier");
     if tier < D3D12_RAYTRACING_TIER_1_1.0 {
         tracing::warn!("host ray tracing: needs tier 1.1 (inline ray queries, the tier-1.1 vertex formats)");
@@ -3768,6 +3774,10 @@ void main(uint3 id : SV_DispatchThreadID) {
     float3 q = float3(float(d.x >> 8), float(((d.y & 0xFFFFu) << 8) | (d.x & 0xFFu)), float(d.y >> 16));
     float3 p = q * scale + offset;
     float3 o = head.w == 0u ? p.zyx : (head.w == 1u ? p.yzx : p);
+    // A position that is not finite (a header of garbage) makes its triangles inactive, as
+    // D3D12 defines for an X of NaN, instead of giving the card's traversal an infinity.
+    // (Finite: an exponent not all ones; isfinite is not in every compiler the layer meets.)
+    if (any((asuint(o) & 0x7F800000u) == 0x7F800000u)) o = float3(asfloat(0x7FC00000u), 0.0f, 0.0f);
     outb.Store3(12u * v, asuint(o));
 }
 ";
@@ -3801,6 +3811,11 @@ void main(uint3 id : SV_DispatchThreadID) {
     uint4 d3 = src.Load4(at + 48u);
     // Of the flags byte only the four D3D12 instance flags: the title's can hold 0xC0.
     d3.y &= 0x0FFFFFFFu;
+    // A transform that is not finite: the instance is hit by no ray (mask 0), as one with no
+    // host structure, instead of a traversal through an infinite box.
+    uint4 inf = uint4(0x7F800000u, 0x7F800000u, 0x7F800000u, 0x7F800000u);
+    bool finite = !any((d0 & inf) == inf) && !any((d1 & inf) == inf) && !any((d2 & inf) == inf);
+    if (!finite) d3.x &= 0x00FFFFFFu;
     uint2 blas = d3.zw;
     uint copy = 4294967295u;
     if (blas.x != 0u || blas.y != 0u) {
