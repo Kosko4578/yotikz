@@ -19,16 +19,16 @@ comes with its own launcher: unpack it, start it, press PLAY.
 **This repository contains no game files, code or assets.** You need your own copy of the
 game. Yotikz is not affiliated with or endorsed by the game's developer or publisher.
 
-## What's new in v2.6
+## What's new in v2.7
 
-- **AMD graphics cards: textures no longer black.** AMD cards now get the same view heap as
-  NVIDIA cards (one million slots); with the larger one the AMD driver allowed, almost every
-  texture was black. AMD cards prepare the shaders again once; NVIDIA cards do not.
-- **Low fps with frame generation on?** On a PC where the processor is the limit, turn frame
-  generation off and compare (see [For weaker PCs](#for-weaker-pcs)).
+- **AMD graphics cards: no more freeze after entering the town.** The ray-tracing structures the
+  layer builds from the game's data leave out values that are not finite numbers, which an AMD
+  card's ray tracing could walk without end. If an AMD card still stops answering,
+  `ray_tracing = off` in `options.ini` plays without it, and the log now names what the card was
+  running.
+- From v2.6: AMD textures no longer black. From v2.5: more fps in town, fewer drops while the city
+  loads, no more blocky shadows, `fast_math = max`, a camera that turns freely.
 
-v2.5 brought more fps in town and fewer drops while the city loads, the end of the blocky
-shadows, the AMD shader compiler crash fix, `fast_math = max` and a camera that turns freely.
 Releases are numbered since v2.5 (the earlier ones are v1.0, then v2.0 to v2.4):
 [all releases](https://github.com/Kosko4578/yotikz/releases).
 
