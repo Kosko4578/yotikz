@@ -288,9 +288,9 @@ pub(crate) fn near_heaps(va: u64) -> String {
 /// tiers 1 and 2; tier 3 hardware may take more.
 const PORTABLE_VIEWS: u32 = 1_000_000;
 
-/// The size of every host view heap on a host that takes more than
-/// [`PORTABLE_VIEWS`] (AMD): the title's heap (a little over 1,000,000
-/// views in the retail game) plus the lists' slots ([`SINGLES`],
+/// The most views a test may ask for (`YOTIKZ_VIEW_HEAP`) on a host that
+/// takes more than [`PORTABLE_VIEWS`]: the title's heap (a little over
+/// 1,000,000 views in the retail game) plus the lists' slots ([`SINGLES`],
 /// [`STAGED`]) fits, and the last slot is the null slot every view index at
 /// or past it reads.
 const UNCAPPED_VIEWS: u32 = 1 << 21;
@@ -341,12 +341,17 @@ pub(crate) fn probe_view_limit() {
         };
         // `YOTIKZ_VIEW_HEAP=<n>`: this many views at most, for tests on other cards.
         let asked = std::env::var("YOTIKZ_VIEW_HEAP").ok().and_then(|v| v.trim().parse::<u32>().ok());
-        // A card that refuses the uncapped heap (NVIDIA) keeps the portable one, as before.
-        let views = if asked.is_none() && !fits(UNCAPPED_VIEWS) {
-            PORTABLE_VIEWS
-        } else {
-            let most = asked.or(reported).map_or(UNCAPPED_VIEWS, |n| n.clamp(PORTABLE_VIEWS, UNCAPPED_VIEWS));
-            if most > PORTABLE_VIEWS && fits(most) { most } else { PORTABLE_VIEWS }
+        // Every card the portable heap unless a test asks for more: NVIDIA's (which refuses
+        // the uncapped one) as before, and AMD's too. An RX 9060 XT reports 33,554,432 views,
+        // took the 2,097,152 of the uncapped heap and drew its textures black in two players'
+        // runs (v2026.12.11.02 and v2.5); the portable heap is what AMD cards draw with
+        // elsewhere.
+        let views = match asked {
+            Some(n) => {
+                let most = n.clamp(PORTABLE_VIEWS, UNCAPPED_VIEWS);
+                if most > PORTABLE_VIEWS && fits(most) { most } else { PORTABLE_VIEWS }
+            }
+            None => PORTABLE_VIEWS,
         };
         tracing::info!(
             views,
