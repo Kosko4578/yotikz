@@ -1074,7 +1074,8 @@ impl HostHeap {
         #[cfg(feature = "diagnostics")]
         crate::copystat::add(crate::copystat::C::DynamicNs, started.elapsed().as_nanos() as u64);
         taken[first..first + n].fill(true);
-        self.free.fetch_sub(n as u32, std::sync::atomic::Ordering::Relaxed);
+        let left = self.free.fetch_sub(n as u32, std::sync::atomic::Ordering::Relaxed).saturating_sub(n as u32);
+        crate::heaproom::singles_left(left);
         #[cfg(feature = "diagnostics")]
         drawstat::free_left(self.free.load(std::sync::atomic::Ordering::Relaxed));
         *next = ((first + n) % self.dynamic as usize) as u32;
@@ -1659,6 +1660,9 @@ impl HostHeap {
     fn make_from(&self, index: u32, handle: u64, by: By, again: bool) -> Option<View> {
         let _zone = yotikz_tracy::zone_fine!("views: mirror a title slot");
         let for_draw = by == By::Draw;
+        if !for_draw {
+            crate::heaproom::title_written(index);
+        }
         // Diagnostics: the title slots device calls write (they must lie
         // below the host's own regions).
         #[cfg(feature = "diagnostics")]

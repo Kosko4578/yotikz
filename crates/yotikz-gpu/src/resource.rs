@@ -2531,11 +2531,29 @@ impl Drop for Resource {
             }
         }
         // A running submission may still read the host copy (and a depth
-        // texture's colour twin).
+        // texture's colour twin); off NVIDIA's cards it stands a while
+        // longer (`crate::host::retire_title_texture`). A target, depth or
+        // unordered texture of 1 MiB or more is said.
         if let Some((host, twin)) = made {
-            crate::host::retire(host);
+            let (desc, bytes) = (&self.desc, host.bytes);
+            let say = || {
+                (desc.flags & 7 != 0 && bytes >= 1 << 20).then(|| {
+                    format!(
+                        "{}x{} f{} flags {:#x}, {} KiB{}",
+                        desc.width,
+                        desc.height,
+                        desc.format,
+                        desc.flags,
+                        bytes >> 10,
+                        crate::object::title_name(std::ptr::from_ref::<Resource>(self).cast())
+                            .map(|n| format!(" \"{n}\""))
+                            .unwrap_or_default()
+                    )
+                })
+            };
+            crate::host::retire_title_texture(host, say);
             if let Some(twin) = twin {
-                crate::host::retire(twin);
+                crate::host::retire_title_texture(twin, || None);
             }
         }
         if let Backing::Address(at) = self.backing {

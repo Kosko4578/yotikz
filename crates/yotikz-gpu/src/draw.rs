@@ -5329,6 +5329,7 @@ impl State {
             tablefill::add(if matches!(described, Described::Persistent(_)) { N::BuiltPersistent } else { N::BuiltTransient }, 1);
             tablefill::add(N::Entries, built.entries.len() as u64);
             tablefill::add(N::Bytes, built.bytes.len() as u64);
+            crate::heaproom::list_built(&built.words);
             if !from_before {
                 return Some(());
             }

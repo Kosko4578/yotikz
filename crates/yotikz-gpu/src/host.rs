@@ -1216,8 +1216,75 @@ pub(crate) fn retire<T: 'static>(object: T) {
         .push((started, Retired(Box::new(object))));
 }
 
+/// Title textures' host copies the title let go off NVIDIA's cards, kept
+/// [`texture_grace`] frames ([`retire_title_texture`]): the frame they were
+/// let go in, the submissions started then, the copy.
+static LATE: Mutex<Vec<(u64, u64, Retired)>> = Mutex::new(Vec::new());
+
+/// Whether the host card is NVIDIA's (read once the host is made).
+fn nvidia_card() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| host().is_some_and(|h| crate::pipeline::sampler_order::nvidia(&h.device)))
+}
+
+/// The frames a title texture's host copy stands after the title lets it go
+/// (`YOTIKZ_TEXTURE_GRACE`; by default 180 off NVIDIA's cards, none on them).
+/// Two AMD runs (v2.7, v2.8) removed the device with a page fault in the
+/// ray-traced lighting's dispatches, the second at the bytes of a title
+/// texture the host had destroyed; on the console the title's memory stays
+/// mapped after a release, and a view of it reads old bytes. The cause is
+/// not found: a copy that stands a while longer covers a late read of it.
+fn texture_grace() -> u64 {
+    static N: OnceLock<u64> = OnceLock::new();
+    *N.get_or_init(|| {
+        let n = std::env::var("YOTIKZ_TEXTURE_GRACE")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .unwrap_or(if nvidia_card() { 0 } else { 180 });
+        if n > 0 {
+            tracing::info!(frames = n, "title textures: their host copies stand that many frames after the title lets them go (YOTIKZ_TEXTURE_GRACE)");
+        }
+        n
+    })
+}
+
+/// [`retire`] for a title texture's host copy the title let go: with
+/// [`texture_grace`], dropped that many frames later and once every
+/// submission running now has finished. `say`: what to log of it, if
+/// anything (`crate::resource`: the large targets, depth and unordered
+/// textures, off NVIDIA's cards).
+pub(crate) fn retire_title_texture<T: 'static>(object: T, say: impl FnOnce() -> Option<String>) {
+    let grace = texture_grace();
+    if grace == 0 {
+        retire(object);
+        return;
+    }
+    let frame = crate::frame::current();
+    if let Some(what) = say() {
+        tracing::info!(frame, grace, "title texture let go by the title, its host copy kept a while: {what}");
+    }
+    let started = STARTED.load(Ordering::Acquire);
+    LATE.lock().unwrap_or_else(|e| e.into_inner()).push((frame, started, Retired(Box::new(object))));
+}
+
 /// Drops what waited for submissions up to `finished`.
 fn bury(finished: u64) {
+    // Title textures' copies past their grace ([`retire_title_texture`]).
+    let late: Vec<(u64, u64, Retired)> = {
+        let mut late = LATE.lock().unwrap_or_else(|e| e.into_inner());
+        if late.is_empty() {
+            Vec::new()
+        } else {
+            let now = crate::frame::current();
+            let grace = texture_grace();
+            let (done, keep) = std::mem::take(&mut *late)
+                .into_iter()
+                .partition(|(frame, started, _)| frame + grace <= now && *started <= finished);
+            *late = keep;
+            done
+        }
+    };
+    drop(late);
     let done: Vec<(u64, Retired)> = {
         let mut retired = RETIRED.lock().unwrap_or_else(|e| e.into_inner());
         if retired.is_empty() {
