@@ -620,10 +620,12 @@ fn tag_stub(s: &Subrender) -> Vec<u8> {
 }
 
 /// The recording threads to run, if more than the build's: what
-/// `YOTIKZ_SUBRENDER_WORKERS` asks for, else `most`.
+/// `YOTIKZ_SUBRENDER_WORKERS` asks for, else by the PC's logical
+/// processors ([`by_processors`]), `most` at most.
 fn asked(most: usize) -> Option<usize> {
     let Ok(text) = std::env::var("YOTIKZ_SUBRENDER_WORKERS") else {
-        return (most > BUILT).then_some(most);
+        let n = by_processors().min(most);
+        return (n > BUILT).then_some(n);
     };
     match text.trim().parse::<usize>() {
         Ok(n) if n == BUILT => None,
@@ -632,6 +634,22 @@ fn asked(most: usize) -> Option<usize> {
             tracing::warn!("recording threads: YOTIKZ_SUBRENDER_WORKERS={text} is not {BUILT} to {most}; the title keeps its {BUILT}");
             None
         }
+    }
+}
+
+/// The recording threads for a PC of this many logical processors: six up
+/// to 12, seven up to 14, eight from 15 on. Each thread the title runs
+/// beside its own is one more taking processor time from its other threads
+/// and from ours; on 12 (a Ryzen 5 7600X) six recorded the town's heavy
+/// streets faster than eight did, at the same draws (25.7 against 21.9 and
+/// 23.6 fps at 7,000 draws, 24.4 against 21.5 at 8,000, 22.1 against 19.8 at
+/// 9,000), and as fast where they are light.
+fn by_processors() -> usize {
+    let processors = std::thread::available_parallelism().map_or(12, std::num::NonZeroUsize::get);
+    match processors {
+        ..=12 => 6,
+        13..=14 => 7,
+        _ => 8,
     }
 }
 
