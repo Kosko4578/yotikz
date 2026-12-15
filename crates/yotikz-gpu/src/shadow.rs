@@ -1872,7 +1872,7 @@ impl Shadow {
             None => {
                 if crate::heapfeed::direct_wanted() {
                     tracing::warn!(
-                        "the fed graphics heap: YOTIKZ_HEAP_DIRECT=1, but the host has no card memory the CPU maps                          (GPU upload heaps: a large BAR, Resizable BAR on); fed through the copy queue"
+                        "the fed graphics heap: the host has no card memory the CPU maps (GPU upload heaps: Resizable BAR on); fed through the copy queue"
                     );
                 }
                 host()?.uav_buffer_in_heap(crate::hostmem::Pool::FedHeap, size)?

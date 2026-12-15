@@ -385,7 +385,9 @@ impl Feed {
     }
 }
 
-/// Whether the fed heap is to be written in place by the CPU (`YOTIKZ_HEAP_DIRECT=1`): its card
+/// Whether the fed heap is to be written in place by the CPU (by default; `YOTIKZ_HEAP_DIRECT=0`
+/// feeds it through the copy queue as before. Measured in town on an RTX 4060: the card idle a
+/// frame 5.7 ms down to 3.5, the processor's preparing 3.0 ms down to 2.0, 24.1 fps up to 26.8): its card
 /// buffer in the card's memory that the CPU maps (a large BAR), each announced range written
 /// there at the announcement, with no upload memory, no copy and no wait of the host queues for
 /// the copy queue. The title writes no byte of the heap that work it has submitted still reads
@@ -394,7 +396,7 @@ impl Feed {
 /// the copy queue as before.
 pub(crate) fn direct_wanted() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("YOTIKZ_HEAP_DIRECT").is_ok_and(|v| v.trim() == "1"))
+    *ON.get_or_init(|| !std::env::var("YOTIKZ_HEAP_DIRECT").is_ok_and(|v| v.trim() == "0"))
 }
 
 /// The fed heap's card buffer mapped for the CPU, and its bytes ([`direct_wanted`]): set once
@@ -408,7 +410,7 @@ pub(crate) fn direct_at(data: *mut u8, bytes: u64) {
     DIRECT.store(data, Ordering::Release);
     tracing::info!(
         mb = bytes >> 20,
-        "the fed graphics heap: written in place in the card's memory the CPU maps (YOTIKZ_HEAP_DIRECT=1); no copies,          no waits for the copy queue"
+        "the fed graphics heap: written in place in the card's memory the CPU maps (YOTIKZ_HEAP_DIRECT=0 feeds it by copies): no copies, no waits for the copy queue"
     );
 }
 
