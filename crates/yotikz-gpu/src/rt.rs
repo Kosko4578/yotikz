@@ -1166,6 +1166,12 @@ pub(crate) fn structure(list: &HostList, title: Option<u64>, hash: &str, view: u
         });
         return None;
     };
+    // Off NVIDIA, the first frames that trace (and those after a stretch with none: a loading
+    // screen) are not traced: they met the world's loading on AMD cards and stopped them.
+    if held() {
+        count(hash, P_DROPPED);
+        return None;
+    }
     let pool = ready.copies.gpu;
     if let Some(title) = title
         && let Some(s) = map().as_ref().and_then(|m| m.get(&title)).filter(|s| s.top)
@@ -1188,10 +1194,58 @@ pub(crate) fn structure(list: &HostList, title: Option<u64>, hash: &str, view: u
         count(hash, P_BOUND_HOST);
         return Some((s.gpu, array));
     }
+    // Off NVIDIA, a query over a top level nothing has built is not traced at all: one program
+    // never finished over the empty top level on AMD cards (the device was removed).
+    if !nvidia() && !std::env::var("YOTIKZ_RT_EMPTY").is_ok_and(|v| v.trim() == "1") {
+        count(hash, P_DROPPED);
+        return None;
+    }
     list.keep(&ready.empty);
     count(hash, P_BOUND_EMPTY);
     // SAFETY: a live buffer.
     Some((unsafe { ready.empty.GetGPUVirtualAddress() }, pool))
+}
+
+/// Whether the host card is NVIDIA's (read once).
+fn nvidia() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| host().is_some_and(|h| crate::pipeline::sampler_order::nvidia(&h.device)))
+}
+
+/// The frames a stretch of tracing frames begins with that are not traced
+/// (`YOTIKZ_RT_HOLD_FRAMES`: by default 60 off NVIDIA, none on it).
+fn hold_frames() -> u64 {
+    static N: OnceLock<u64> = OnceLock::new();
+    *N.get_or_init(|| {
+        let n = std::env::var("YOTIKZ_RT_HOLD_FRAMES")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .unwrap_or(if nvidia() { 0 } else { 60 });
+        if n > 0 {
+            tracing::info!(frames = n, "host ray tracing: the first frames that trace are not traced (YOTIKZ_RT_HOLD_FRAMES)");
+        }
+        n
+    })
+}
+
+/// A stretch of tracing frames ends after this many frames with none (a loading screen).
+const HOLD_GAP: u64 = 30;
+/// The last frame a query was asked for, and the first of its stretch.
+static TRACED_LAST: AtomicU64 = AtomicU64::new(0);
+static TRACED_FROM: AtomicU64 = AtomicU64::new(0);
+
+/// Whether a query asked for in this frame is held back ([`hold_frames`]).
+fn held() -> bool {
+    let hold = hold_frames();
+    if hold == 0 {
+        return false;
+    }
+    let frame = crate::frame::current();
+    let last = TRACED_LAST.swap(frame, Ordering::Relaxed);
+    if last == 0 || frame > last + HOLD_GAP {
+        TRACED_FROM.store(frame, Ordering::Relaxed);
+    }
+    frame < TRACED_FROM.load(Ordering::Relaxed) + hold
 }
 
 // ---- the prebuilt structures' buffers ----
@@ -1799,7 +1853,8 @@ impl Drop for Remake {
 /// (an in-place rebuild changes what a top level holds). False before [`Ready`] is made: the
 /// dispatch is dropped (counted for `hash`).
 pub(crate) fn heap_structures(list: &HostList, hash: &str) -> bool {
-    if made().is_none() {
+    // (Held back as a query of [`structure`] is: off NVIDIA, the first frames that trace.)
+    if made().is_none() || held() {
         count(hash, P_DROPPED);
         return false;
     }
@@ -2907,6 +2962,11 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
         // SAFETY: a live buffer.
         let base = unsafe { out.GetGPUVirtualAddress() };
         let mut at = 0u64;
+        // Everything before goes first: the title's writes of the vertices and indices the
+        // passes read (an AMD card keeps a barrier's scope strictly, and the first frames that
+        // trace raced on those buffers there).
+        // SAFETY: an open list.
+        unsafe { l.list.ResourceBarrier(&[uav_barrier()]) };
         if jobs.iter().any(|j| !j.decodes.is_empty()) {
             ready.decode.bind(l);
         }

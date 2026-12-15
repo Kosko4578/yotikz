@@ -8752,6 +8752,13 @@ impl Host {
     /// them reaches their tiles. Either way the send is marked, so that every
     /// compute submission from here on goes behind it ([`Host::sends_signal`]).
     pub(crate) fn tiles_send(&self, unmaps: bool, send: impl FnOnce(&ID3D12CommandQueue)) {
+        // Off NVIDIA, the mappings go behind the copy queue's writes sent so far too: a mapping
+        // of a buffer another queue is still writing is a race (the D3D12 debug layer's
+        // message 1047), which NVIDIA's cards were seen to take and others not.
+        static CAUTIOUS: OnceLock<bool> = OnceLock::new();
+        if *CAUTIOUS.get_or_init(|| !crate::pipeline::sampler_order::nvidia(&self.device)) {
+            self.behind_copies(crate::queues::GRAPHICS);
+        }
         if unmaps {
             self.graphics_send(crate::queues::SEND_TILES, |_| false);
         } else {
