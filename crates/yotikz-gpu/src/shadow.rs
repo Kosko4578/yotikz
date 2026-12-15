@@ -1859,7 +1859,18 @@ impl Shadow {
     /// the copies of memory the GPU owns.
     fn fed_copy(start: u64, len: u64) -> Option<Shadow> {
         let size = len.next_multiple_of(1 << 16);
-        let (buffer, heap) = host()?.uav_buffer_in_heap(crate::hostmem::Pool::FedHeap, size)?;
+        // Written in place by the CPU where the feed asks it and the host can (`crate::heapfeed`
+        // `direct_wanted`), else fed through the copy queue.
+        let mapped = crate::heapfeed::direct_wanted()
+            .then(|| host()?.mapped_uav_buffer_in_heap(crate::hostmem::Pool::FedHeap, size))
+            .flatten();
+        let (buffer, heap) = match mapped {
+            Some((buffer, heap, data)) => {
+                crate::heapfeed::direct_at(data, size);
+                (buffer, heap)
+            }
+            None => host()?.uav_buffer_in_heap(crate::hostmem::Pool::FedHeap, size)?,
+        };
         crate::host::name(&buffer, || format!("the title's graphics heap {start:#x}+{len:#x}, fed in the card's memory"));
         // SAFETY: a live buffer.
         let gpu = unsafe { buffer.GetGPUVirtualAddress() };

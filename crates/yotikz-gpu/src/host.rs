@@ -13722,6 +13722,38 @@ impl Host {
         Some((buffer, heap))
     }
 
+    /// [`Host::uav_buffer_in_heap`] with the heap in the card's memory that the CPU maps (heap
+    /// type GPU_UPLOAD, a large BAR), and the buffer mapped whole: the CPU writes its bytes where
+    /// the card reads them, with no copy. `None` where the host has no such heaps or the heap or
+    /// its mapping cannot be made.
+    pub(crate) fn mapped_uav_buffer_in_heap(&self, pool: Pool, size: u64) -> Option<(ID3D12Resource, ID3D12Heap, *mut u8)> {
+        let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS16::default();
+        // SAFETY: a plain query into a struct of its size.
+        let asked = unsafe {
+            self.device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS16, (&raw mut options).cast(), size_of_val(&options) as u32)
+        };
+        if asked.is_err() || !options.GPUUploadHeapSupported.as_bool() {
+            return None;
+        }
+        let desc = D3D12_HEAP_DESC {
+            SizeInBytes: size.max(1),
+            Properties: D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_GPU_UPLOAD, ..Default::default() },
+            Alignment: 0,
+            Flags: D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS,
+        };
+        let mut heap: Option<ID3D12Heap> = None;
+        // SAFETY: plain creation.
+        let heap = unsafe { self.device.CreateHeap(&desc, &mut heap) }.ok().and(heap)?;
+        crate::hostmem::heap(pool, &heap);
+        let buffer = self.uav_buffer_from(&heap, 0, size)?;
+        let mut data = std::ptr::null_mut();
+        // SAFETY: a buffer in a CPU-visible heap, mapped whole for the run.
+        unsafe { buffer.Map(0, None, Some(&mut data)) }.ok()?;
+        crate::made::at("card buffer the CPU maps", size);
+        note_buffer("unordered access, over a heap of its own the CPU maps", &buffer, size);
+        Some((buffer, heap, data.cast()))
+    }
+
     /// A buffer as [`Host::uav_buffer`]'s of `size` bytes placed at byte
     /// `from` (a multiple of 64 KiB) of `heap`, a heap of
     /// [`Host::uav_buffer_in_heap`]'s: it takes no memory of its own and

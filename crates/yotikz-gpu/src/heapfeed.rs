@@ -330,6 +330,24 @@ impl Feed {
     /// made, and nothing was taken or queued.
     fn queue(&mut self, start: usize, from: usize, to: usize, made: &mut Option<Made>) -> Result<(), Want> {
         let len = (to - from) as u64;
+        // Written in place: the card buffer is mapped ([`direct_at`]). The bytes are where the
+        // card reads them as soon as they are taken, before any submission that can read them.
+        let direct = DIRECT.load(Ordering::Acquire);
+        if !direct.is_null() && ((to - start) as u64) <= DIRECT_BYTES.load(Ordering::Acquire) {
+            // SAFETY: the mapping covers the heap's range from its start (checked above); a
+            // range is written by one thread at a time, under the feed's lock.
+            let into = unsafe { direct.add(from - start) };
+            #[cfg(feature = "diagnostics")]
+            if let Some(model) = &mut self.model {
+                let beside = &mut model[from - start..to - start];
+                take(from, beside.as_mut_ptr(), to - from);
+                // SAFETY: as above; the model is apart from the mapping.
+                unsafe { std::ptr::copy_nonoverlapping(beside.as_ptr(), into, to - from) };
+                return Ok(());
+            }
+            take(from, into, to - from);
+            return Ok(());
+        }
         let Piece { buffer, offset, data, arena } = self.staging.cut_from(len, made)?;
         // With the check: taken into the model, and from there into the
         // upload memory (write-combined: not read back).
@@ -365,6 +383,33 @@ impl Feed {
         self.queued.push(Queued { buffer, offset, arena, at, len, streamed });
         QUEUED.store(true, Ordering::Release);
     }
+}
+
+/// Whether the fed heap is to be written in place by the CPU (`YOTIKZ_HEAP_DIRECT=1`): its card
+/// buffer in the card's memory that the CPU maps (a large BAR), each announced range written
+/// there at the announcement, with no upload memory, no copy and no wait of the host queues for
+/// the copy queue. The title writes no byte of the heap that work it has submitted still reads
+/// (as the copies streamed to the copy queue at once already take), and the CPU's writes before
+/// a submission are seen by its lists. Where the host has no such memory the heap is fed through
+/// the copy queue as before.
+pub(crate) fn direct_wanted() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("YOTIKZ_HEAP_DIRECT").is_ok_and(|v| v.trim() == "1"))
+}
+
+/// The fed heap's card buffer mapped for the CPU, and its bytes ([`direct_wanted`]): set once
+/// when the buffer is made, before its first fill.
+static DIRECT: std::sync::atomic::AtomicPtr<u8> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+static DIRECT_BYTES: AtomicU64 = AtomicU64::new(0);
+
+/// The fed heap's card buffer is mapped at `data`, `bytes` long ([`direct_wanted`]).
+pub(crate) fn direct_at(data: *mut u8, bytes: u64) {
+    DIRECT_BYTES.store(bytes, Ordering::Release);
+    DIRECT.store(data, Ordering::Release);
+    tracing::info!(
+        mb = bytes >> 20,
+        "the fed graphics heap: written in place in the card's memory the CPU maps (YOTIKZ_HEAP_DIRECT=1); no copies,          no waits for the copy queue"
+    );
 }
 
 /// No upload memory could be made for a range of the heap: it did not go
