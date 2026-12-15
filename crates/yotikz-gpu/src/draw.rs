@@ -714,12 +714,17 @@ struct Scratch {
     words: Vec<u32>,
     starts: Vec<Placed>,
     selected: Vec<u32>,
+    /// [`State::reused_entry`]: the entries list builds made, by the
+    /// table record they were made from, the kind the layout names, and
+    /// whether the stage read them; and what they stand under.
+    entries: crate::host::FastMap<([u64; 4], ResourceType, bool), Entry>,
+    entries_under: Option<(u64, u64, u64, usize, Counts)>,
 }
 
 impl Scratch {
     fn clear(&mut self) {
         use crate::host::Reuse;
-        let Scratch { values, made, addresses, constants, rtvs, words, starts, selected } = self;
+        let Scratch { values, made, addresses, constants, rtvs, words, starts, selected, entries, entries_under } = self;
         values.reuse();
         made.reuse();
         addresses.reuse();
@@ -728,6 +733,8 @@ impl Scratch {
         words.reuse();
         starts.reuse();
         selected.reuse();
+        entries.clear();
+        *entries_under = None;
     }
 }
 
@@ -1022,6 +1029,7 @@ impl Own {
 /// An entry of a list ([`State::list_entry`]): its word, whether its
 /// memory's work is owed again at its next use, how long the work done
 /// stands, and what the word is.
+#[derive(Clone, Copy)]
 struct Entry {
     word: u32,
     owed: bool,
@@ -1801,6 +1809,50 @@ fn root_view(list: &HostList, memo: &mut Memo, address: u64, size: u64) -> Optio
     let (gpu, to) = list.scratch(len)?;
     list.defer_fill(to, address as *const u8, len as usize, crate::host::StepFrom::FillRoot);
     Some(gpu)
+}
+
+/// The most entries [`State::reused_entry`] keeps for a host list.
+const REUSED_MOST: usize = 4096;
+
+/// Entries [`State::reused_entry`] gave, of them those made again to
+/// compare (`YOTIKZ_LIST_REUSE_CHECK=1`), and of those the ones that
+/// differed.
+static REUSED: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+
+/// The counts of [`REUSED`], for the room report (`crate::heaproom`).
+pub(crate) fn reused() -> [u64; 3] {
+    REUSED.each_ref().map(|c| c.load(Ordering::Relaxed))
+}
+
+/// Whether list builds take entries made before ([`State::reused_entry`];
+/// `YOTIKZ_LIST_REUSE=0`: no).
+fn reuse_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| !std::env::var("YOTIKZ_LIST_REUSE").is_ok_and(|v| v.trim() == "0"))
+}
+
+/// Whether each entry taken so is made again and compared
+/// (`YOTIKZ_LIST_REUSE_CHECK=1`).
+fn reuse_check() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("YOTIKZ_LIST_REUSE_CHECK").is_ok_and(|v| v.trim() == "1"))
+}
+
+/// An entry taken from before against the one made again for it: counted,
+/// and the first that differ said.
+fn reuse_compared(reused: &Entry, fresh: &Entry) {
+    REUSED[1].fetch_add(1, Ordering::Relaxed);
+    if reused.word != fresh.word || reused.own != fresh.own {
+        let n = REUSED[2].fetch_add(1, Ordering::Relaxed) + 1;
+        if n <= 16 || n.is_power_of_two() {
+            tracing::warn!(
+                n,
+                reused = reused.word,
+                fresh = fresh.word,
+                "list entries: one taken from an earlier build differs from the one made again (YOTIKZ_LIST_REUSE_CHECK)"
+            );
+        }
+    }
 }
 
 /// The user-data dword `USER_VIEW_BIAS` of the root view at `slot` of
@@ -5321,7 +5373,30 @@ impl State {
                         Entry { word, owed: false, lasts: Lasts::List, own: Own::Place }
                     }
                     None => {
-                        self.list_entry(list, title(k), host, heap_key, staged_here, handle(k), entry_kind(e), reads.has(k), kept)?
+                        let (kind, read) = (entry_kind(e), reads.has(k));
+                        // An entry made for the same record at a build before
+                        // ([`State::reused_entry`]).
+                        let key = record.filter(|_| kept.is_none() && reuse_on()).map(|r| (r, kind, read));
+                        match key.and_then(|key| self.reused_entry(list, heap_key, now, key)) {
+                            Some(entry) => {
+                                if reuse_check() {
+                                    let fresh = self.list_entry(list, title(k), host, heap_key, staged_here, handle(k), kind, read, None)?;
+                                    reuse_compared(&entry, &fresh);
+                                }
+                                REUSED[0].fetch_add(1, Ordering::Relaxed);
+                                entry
+                            }
+                            None => {
+                                let entry =
+                                    self.list_entry(list, title(k), host, heap_key, staged_here, handle(k), kind, read, kept)?;
+                                if let Some(key) = key
+                                    && entry.own == Own::None
+                                {
+                                    self.keep_entry(list, heap_key, now, key, entry);
+                                }
+                                entry
+                            }
+                        }
                     }
                 };
                 changed |= entry.word != built.words[k as usize];
@@ -5454,6 +5529,38 @@ impl State {
             tablefill::add(N::WorkedEntries, worked);
         }
         Some(())
+    }
+
+    /// An entry a list build made before for table record `key.0` of kind
+    /// `key.1`, read by its stage or not (`key.2`), standing as it was made:
+    /// in the same part of the title's list, host list, live serial and view
+    /// heap, under the same counts. A record names its view whole (a staged
+    /// view's number and generation ride in it, `crate::descriptor::stage`):
+    /// the same record gives the same entry there, whatever table holds it,
+    /// and the title fills a new table for most of its draws. Only entries
+    /// of a staged view or the null slot are kept ([`State::keep_entry`]).
+    /// `YOTIKZ_LIST_REUSE=0`: none; `YOTIKZ_LIST_REUSE_CHECK=1`: each is made
+    /// again as well and compared ([`reuse_compared`]).
+    fn reused_entry(&mut self, list: &HostList, heap_key: usize, now: Counts, key: ([u64; 4], ResourceType, bool)) -> Option<Entry> {
+        let under = (self.part, list.id(), self.live.serial(), heap_key, now);
+        if self.scratch.entries_under != Some(under) {
+            self.scratch.entries.clear();
+            self.scratch.entries_under = Some(under);
+            return None;
+        }
+        self.scratch.entries.get(&key).copied()
+    }
+
+    /// Keeps `entry`, just made for `key`, for [`State::reused_entry`].
+    fn keep_entry(&mut self, list: &HostList, heap_key: usize, now: Counts, key: ([u64; 4], ResourceType, bool), entry: Entry) {
+        let under = (self.part, list.id(), self.live.serial(), heap_key, now);
+        if self.scratch.entries_under != Some(under) {
+            self.scratch.entries.clear();
+            self.scratch.entries_under = Some(under);
+        }
+        if self.scratch.entries.len() < REUSED_MOST {
+            self.scratch.entries.insert(key, entry);
+        }
     }
 
     /// Diagnostics builds: the word a build finds

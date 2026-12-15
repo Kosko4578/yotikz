@@ -105,4 +105,9 @@ pub(crate) fn report(frames: f64) {
         per(distinct_entries),
         if fewest == u32::MAX { "unchanged".to_owned() } else { fewest.to_string() },
     );
+    let [taken, checked, differed] = crate::draw::reused();
+    tracing::info!(
+        "list entries taken from earlier builds (YOTIKZ_LIST_REUSE), since the start: {taken}; made again and compared \
+         (YOTIKZ_LIST_REUSE_CHECK) {checked}, of them differing {differed}"
+    );
 }
