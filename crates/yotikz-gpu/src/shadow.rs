@@ -1869,7 +1869,14 @@ impl Shadow {
                 crate::heapfeed::direct_at(data, size);
                 (buffer, heap)
             }
-            None => host()?.uav_buffer_in_heap(crate::hostmem::Pool::FedHeap, size)?,
+            None => {
+                if crate::heapfeed::direct_wanted() {
+                    tracing::warn!(
+                        "the fed graphics heap: YOTIKZ_HEAP_DIRECT=1, but the host has no card memory the CPU maps                          (GPU upload heaps: a large BAR, Resizable BAR on); fed through the copy queue"
+                    );
+                }
+                host()?.uav_buffer_in_heap(crate::hostmem::Pool::FedHeap, size)?
+            }
         };
         crate::host::name(&buffer, || format!("the title's graphics heap {start:#x}+{len:#x}, fed in the card's memory"));
         // SAFETY: a live buffer.
