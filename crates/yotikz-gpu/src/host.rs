@@ -13098,7 +13098,8 @@ impl Host {
         if (p.width, p.height, p.format) != (width, height, format) {
             // Presents sent ahead hold back buffers until they have run.
             settle_now(WHY_SYNC);
-            crate::dlssfg::before_resize();
+            // (No present of frame generation's beside the resize.)
+            let _screen = crate::dlssfg::before_resize();
             // SAFETY: no back buffer is held; every submission was waited for.
             let resized = unsafe {
                 p.swap_chain
@@ -13130,6 +13131,9 @@ impl Host {
             p.meter.frame(p.hwnd);
             return Some(false);
         }
+        // The swap chain's buffer from the copy to the present, with no present
+        // of frame generation's pacer between (`crate::dlssfg::screen`).
+        let _screen = crate::dlssfg::screen();
         // SAFETY: our swap chain, list and a live source texture.
         unsafe {
             let index = p.swap_chain.GetCurrentBackBufferIndex();

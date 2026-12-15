@@ -333,6 +333,21 @@ pub fn running() -> Option<Generator> {
     Generator::BOTH.into_iter().find(|g| g.index() as u32 + 1 == RUNNING.load(Relaxed))
 }
 
+/// Held by whatever puts a picture into the swap chain's current buffer and
+/// presents it, from the one to the other (and, at a resize, until the
+/// buffers are made again): the pacer while it presents for its blanks
+/// without [`PRESENTING`] ([`pacer`]), the title's thread when it shows a
+/// picture itself ([`Presenting::show`]) and when the host presents the
+/// title's frame as it is (`crate::host`). Two that write the same buffer,
+/// or a present beside a resize, would show the wrong picture or fail. Taken
+/// after [`PRESENTING`] where both are held, never before.
+static SCREEN: Mutex<()> = Mutex::new(());
+
+/// [`SCREEN`].
+pub(crate) fn screen() -> MutexGuard<'static, ()> {
+    held(&SCREEN)
+}
+
 fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -985,6 +1000,7 @@ impl Presenting {
 
     /// Shows one of our pictures at once: [`Self::draw`], then presented.
     fn show(&mut self, host: &Host, shown: Shown) {
+        let _screen = screen();
         Self::present(self.draw(host, shown, 0));
     }
 
@@ -1718,7 +1734,9 @@ fn streamline_frame(
 
 /// The swap chain's buffers are about to be made again: nothing of ours
 /// waits to be shown, and no list of ours that names a buffer still runs.
-pub(crate) fn before_resize() {
+/// The screen ([`SCREEN`]) is held while the guard given back lives: no
+/// present of ours comes beside the resize.
+pub(crate) fn before_resize() -> MutexGuard<'static, ()> {
     if crate::streamline::active() && SL_EACH.load(Relaxed) != 0 {
         // Off for the resize (DLSS-G presents on a thread of its own while
         // on); the next frame with inputs turns it on again.
@@ -1729,12 +1747,14 @@ pub(crate) fn before_resize() {
         }
     }
     let mut presenting = held(&PRESENTING);
-    let Some(p) = presenting.as_mut() else { return };
+    let screen = screen();
+    let Some(p) = presenting.as_mut() else { return screen };
     DROPPED.fetch_add(p.waiting.len() as u64, Relaxed);
     p.waiting.clear();
     p.anew = true;
     p.earlier = None;
     p.wait();
+    screen
 }
 
 /// How long a vertical blank of the screen the swap chain's window is on
@@ -1801,11 +1821,15 @@ fn pacer() {
             presenting = WAITING.wait(presenting).unwrap_or_else(|e| e.into_inner());
             continue;
         };
+        // The screen from the drawing to the present ([`SCREEN`]), taken while
+        // [`PRESENTING`] is held, as everywhere.
+        let screen = screen();
         let put = presenting.as_mut().and_then(|p| p.draw(host, shown, blanks));
         // Without the lock: the present may wait for a blank, and the title's
         // next present takes the lock.
         drop(presenting);
         Presenting::present(put);
+        drop(screen);
         presenting = held(&PRESENTING);
     }
 }
