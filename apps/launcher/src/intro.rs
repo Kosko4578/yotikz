@@ -12,7 +12,7 @@ use std::path::Path;
 use std::time::Duration;
 
 /// The version whose news [`NEWS`] tells. Changed with the news, at each release.
-pub const RELEASE: &str = "2.7";
+pub const RELEASE: &str = "2.8";
 
 /// How long the card takes to go once closed.
 pub const OUT: Duration = Duration::from_millis(400);
@@ -42,7 +42,7 @@ const WELCOME: [Item; 6] = [
 ];
 
 const NEWS: [Item; 6] = [
-    Item { title: "AMD graphics cards", line: "no more freeze in town; textures no longer black" },
+    Item { title: "AMD graphics cards", line: "no more crash as the world first draws" },
     Item { title: "Still stopping on AMD?", line: "ray_tracing = off in options.ini, and send logs\\play.log" },
     Item { title: "More fps in town", line: "the game's threads wait less, loading stays out of their way" },
     Item { title: "No more blocky shadows", line: "the sun's, and shadows and textures on later starts" },

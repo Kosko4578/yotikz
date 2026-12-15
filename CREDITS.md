@@ -12,6 +12,10 @@ General Public License, version 3 or later. Thank you to them, and to everyone l
 - **[Darner](https://git.gtahub.st/TrustNo1/Darner)** by TrustNo1 and its contributors (GPL-3.0):
   the mouse and keyboard support (the bindings, the 1:1 look hook, the map and menu hooks) came
   from its v2026.12.04.01 release. Its contributors are listed below.
+- **[VODKA](https://github.com/skuza-oss/vodka)** by skuza-oss, **[VODKA-RDNA](https://github.com/VGLALALA/vodka-rdna)**
+  by VGLALALA and **[LarpCity](https://github.com/larpcity/larp)** and their contributors (GPL-3.0):
+  forks of the same base whose findings (changelogs, issues, measurements) pointed at fixes for
+  speed and for AMD cards; the fixes were written anew in Yotikz's own code.
 
 What Yotikz adds: the app (`apps/launcher`); the pipelines a run draws with made and kept at the
 next start, with the lists of its test runs carried in the package; pipelines checked on disk
