@@ -34,10 +34,14 @@
 //! that list is submitted ([`submitted`], on the thread that also presents).
 //!
 //! With FSR, at a present the frames between the last picture and this one
-//! are generated on a list of ours and the first is shown at once; the others
-//! and the title's own picture, kept in a texture of ours, are shown at
-//! even steps of the title's frame time by a thread of ours ([`pacer`]).
-//! The title's present call never waits for any of it.
+//! are generated on a list of ours; the first and the title's own picture,
+//! kept in a texture of ours, are put into the swap chain one behind the
+//! other at once, before the title's next frame is at the card (behind which
+//! anything given later waits), and each is presented to stay on the screen
+//! for its part of the title's frame time, in vertical blanks ([`steps`]):
+//! so they come out evenly, and none is dropped for coming behind the other.
+//! A thread of ours does it ([`pacer`]). The title's present call never
+//! waits for any of it.
 //!
 //! Where the title presents more planes than its picture (`crate::planes`:
 //! its interface, of another size), frames are generated from the picture
@@ -88,8 +92,9 @@ use windows::Win32::Graphics::Direct3D12::{
     ID3D12GraphicsCommandList, ID3D12Resource,
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_SAMPLE_DESC};
-use windows::Win32::Graphics::Dxgi::IDXGISwapChain3;
-use windows::core::Interface;
+use windows::Win32::Graphics::Dxgi::{DXGI_PRESENT, IDXGISwapChain3};
+use windows::Win32::Graphics::Gdi::{DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW};
+use windows::core::{Interface, PCWSTR};
 
 use crate::host::{Host, HostList, transition};
 use crate::object::This;
@@ -802,8 +807,11 @@ struct Presenting {
     refused: Option<Made>,
     /// Things lists of ours name, each until our fence passes its value.
     retiring: Vec<(u64, Box<dyn std::any::Any + Send>)>,
-    /// The pictures still to show of the title's last frame, with their times.
-    waiting: VecDeque<(Instant, Shown)>,
+    /// The pictures still to show of the title's last frame, each with the
+    /// vertical blanks it is to stay on the screen.
+    waiting: VecDeque<(Shown, u32)>,
+    /// How long a vertical blank of the screen the window is on lasts.
+    blank: Duration,
     /// The title's last present, and the time between its presents.
     last: Option<Instant>,
     interval: Duration,
@@ -841,6 +849,7 @@ impl Presenting {
             refused: None,
             retiring: Vec::new(),
             waiting: VecDeque::new(),
+            blank: blank_of(swap_chain),
             last: None,
             interval: Duration::from_micros(33_333),
             earlier: None,
@@ -913,10 +922,12 @@ impl Presenting {
         self.retiring.push((self.sent, thing));
     }
 
-    /// Shows one of our pictures: put into the swap chain's buffer on a
-    /// list of ours, with the planes over it, then presented.
-    fn show(&mut self, host: &Host, shown: Shown) {
-        let Some(pictures) = self.pictures.clone() else { return };
+    /// Puts one of our pictures into the swap chain's buffer on a list of
+    /// ours, with the planes over it. What is left is to present it to stay
+    /// for `blanks` vertical blanks (0: at once), which [`Self::present`]
+    /// does. None if nothing was put.
+    fn draw(&mut self, host: &Host, shown: Shown, blanks: u32) -> Option<(IDXGISwapChain3, u32)> {
+        let Some(pictures) = self.pictures.clone() else { return None };
         let source = match shown {
             Shown::Kept => &pictures.kept,
             Shown::Generated(i) => &pictures.generated[i],
@@ -926,7 +937,7 @@ impl Presenting {
             let index = self.swap_chain.GetCurrentBackBufferIndex();
             self.swap_chain.GetBuffer::<ID3D12Resource>(index)
         };
-        let Ok(back) = back else { return };
+        let Ok(back) = back else { return None };
         let (size, format) = self.window;
         // Copied where it has the window's size, drawn stretched where not.
         let whole = [pictures.made_for.0, pictures.made_for.1] == size;
@@ -969,15 +980,29 @@ impl Presenting {
             // Until that list has run (or at once, if it did not).
             self.retire(Box::new(panel));
         }
-        if ran {
-            self.present();
-        }
+        ran.then(|| (self.swap_chain.clone(), blanks))
     }
 
-    fn present(&self) {
+    /// Shows one of our pictures at once: [`Self::draw`], then presented.
+    fn show(&mut self, host: &Host, shown: Shown) {
+        Self::present(self.draw(host, shown, 0));
+    }
+
+    /// Presents a picture [`Self::draw`] put into the swap chain's buffer: at
+    /// once, or to stay on the screen for `blanks` vertical blanks, which a
+    /// present that may tear cannot be asked for. One that holds the screen
+    /// may wait for a blank, so [`pacer`] calls this without the lock.
+    fn present(put: Option<(IDXGISwapChain3, u32)>) {
+        let Some((swap_chain, blanks)) = put else { return };
         let _zone = yotikz_tracy::zone!("frame generation: swap chain Present");
         // SAFETY: our swap chain, whose current buffer a list on the queue writes.
-        crate::host::presented(unsafe { self.swap_chain.Present(0, crate::host::present_flags()) });
+        unsafe {
+            crate::host::presented(if blanks == 0 {
+                swap_chain.Present(0, crate::host::present_flags())
+            } else {
+                swap_chain.Present(blanks, DXGI_PRESENT(0))
+            });
+        }
         PRESENTED.fetch_add(1, Relaxed);
     }
 
@@ -985,7 +1010,7 @@ impl Presenting {
     /// pictures are let go and the title's own picture is shown now.
     fn catch_up(&mut self, host: &Host) {
         let waiting = std::mem::take(&mut self.waiting);
-        for (_, shown) in waiting {
+        for (shown, _) in waiting {
             match shown {
                 Shown::Generated(_) => {
                     DROPPED.fetch_add(1, Relaxed);
@@ -1405,14 +1430,17 @@ pub(crate) fn present(
     p.earlier = Some(view);
     RESETS.fetch_add(u64::from(reset), Relaxed);
     GENERATED[generator.index()].fetch_add(u64::from(each), Relaxed);
-    // The first generated frame now; the others and the title's own at
-    // even steps of its frame time.
-    p.show(host, Shown::Generated(0));
-    let step = p.interval / (each + 1);
-    for k in 1..each {
-        p.waiting.push_back((now + step * k, Shown::Generated(k as usize)));
+    // The first generated frame and the title's own are put into the swap chain
+    // one behind the other, now: after this the card is at the title's next
+    // frame, behind which they would wait to the end of it, and come out
+    // together. Each stays on the screen for its part of the frame's time, in
+    // vertical blanks ([`steps`]).
+    let parts = steps(p.interval, p.blank);
+    said(parts, p.interval, p.blank);
+    for k in 0..each {
+        p.waiting.push_back((Shown::Generated(k as usize), parts.0));
     }
-    p.waiting.push_back((now + step * each, Shown::Kept));
+    p.waiting.push_back((Shown::Kept, parts.1));
     drop(presenting);
     WAITING.notify_one();
     true
@@ -1709,30 +1737,76 @@ pub(crate) fn before_resize() {
     p.wait();
 }
 
-/// The thread that shows the pictures that wait, each at its time.
+/// How long a vertical blank of the screen the swap chain's window is on
+/// lasts: a sixtieth of a second if the screen does not say.
+fn blank_of(swap_chain: &IDXGISwapChain3) -> Duration {
+    // SAFETY: our swap chain, a plain query of it; a display mode record of
+    // the size it is asked for.
+    unsafe {
+        (|| -> Option<Duration> {
+            let output = swap_chain.GetContainingOutput().ok()?;
+            let device_name = output.GetDesc().ok()?.DeviceName;
+            let mut mode = DEVMODEW { dmSize: std::mem::size_of::<DEVMODEW>() as u16, ..Default::default() };
+            if !EnumDisplaySettingsW(PCWSTR(device_name.as_ptr()), ENUM_CURRENT_SETTINGS, &mut mode).as_bool() {
+                return None;
+            }
+            (mode.dmDisplayFrequency != 0).then(|| Duration::from_secs(1) / mode.dmDisplayFrequency)
+        })()
+    }
+    .unwrap_or(Duration::from_micros(16_667))
+}
+
+/// The vertical blanks each picture of a frame stays on the screen: the
+/// generated one's, then the title's own. The frame's time in blanks is split
+/// in two (at most four each, the most a present can ask for). A frame under
+/// two blanks has none to spare: its pictures are shown at once, and the
+/// swap chain keeps the one that is in front.
+fn steps(frame: Duration, blank: Duration) -> (u32, u32) {
+    let blanks = frame.as_secs_f64() / blank.as_secs_f64();
+    if blanks < 2.0 {
+        return (0, 0);
+    }
+    let first = ((blanks / 2.0).round() as u32).clamp(1, 4);
+    (first, (blanks as u32).saturating_sub(first).clamp(1, 4))
+}
+
+/// Says, when they change, how long each picture is held, for the log.
+fn said(steps: (u32, u32), frame: Duration, blank: Duration) {
+    static LAST: Mutex<Option<(Instant, (u32, u32))>> = Mutex::new(None);
+    let mut last = held(&LAST);
+    let again = last.is_none_or(|(at, said)| said != steps && at.elapsed() >= Duration::from_secs(1));
+    if !again {
+        return;
+    }
+    *last = Some((Instant::now(), steps));
+    tracing::info!(
+        "frame generation: a generated picture stays on the screen for {} vertical blanks and the title's own for {} \
+         (a blank {:.2} ms, the frame {:.1} ms)",
+        steps.0,
+        steps.1,
+        blank.as_secs_f64() * 1000.0,
+        frame.as_secs_f64() * 1000.0
+    );
+}
+
+/// The thread that puts the pictures that wait into the swap chain and
+/// presents them, each for its vertical blanks.
 fn pacer() {
     crate::host::frame_thread();
     let Some(host) = crate::host::host() else { return };
     let mut presenting = held(&PRESENTING);
     loop {
-        let due = presenting.as_ref().and_then(|p| p.waiting.front().map(|(at, _)| *at));
-        presenting = match due {
-            None => WAITING.wait(presenting).unwrap_or_else(|e| e.into_inner()),
-            Some(at) => {
-                let now = Instant::now();
-                if at > now {
-                    WAITING.wait_timeout(presenting, at - now).unwrap_or_else(|e| e.into_inner()).0
-                } else {
-                    if let Some(p) = presenting.as_mut()
-                        && let Some((_, shown)) = p.waiting.pop_front()
-                    {
-                        let _zone = yotikz_tracy::zone!("frame generation: show a waiting picture");
-                        p.show(host, shown);
-                    }
-                    presenting
-                }
-            }
+        let next = presenting.as_mut().and_then(|p| p.waiting.pop_front());
+        let Some((shown, blanks)) = next else {
+            presenting = WAITING.wait(presenting).unwrap_or_else(|e| e.into_inner());
+            continue;
         };
+        let put = presenting.as_mut().and_then(|p| p.draw(host, shown, blanks));
+        // Without the lock: the present may wait for a blank, and the title's
+        // next present takes the lock.
+        drop(presenting);
+        Presenting::present(put);
+        presenting = held(&PRESENTING);
     }
 }
 
