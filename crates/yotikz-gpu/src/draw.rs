@@ -2931,6 +2931,7 @@ impl State {
     /// could not be given a view.
     pub(crate) fn bind(&mut self, list: &HostList, p: &HostPipeline, compute: bool) -> bool {
         let _zone = yotikz_tracy::zone_fine!("draw: bind (pipeline, roots, tables)");
+        let _z_head = yotikz_tracy::zone_fine!("bind: marks, heaps, root signature, pipeline");
         // The pass that gave a depth plane what shaders wrote to its twin
         // (`HostList::twin_out`) left the list with state of its own.
         if list.pass_state_left() {
@@ -2985,6 +2986,7 @@ impl State {
             list.keep(&p.pso);
             list.keep(&p.root);
         }
+        drop(_z_head);
         for stage in &p.stages {
             let t = stage.translated();
             let plan = &stage.plan;
@@ -3016,6 +3018,7 @@ impl State {
             // its view tables through lists (`t<SLOT_TABLES>`).
             let mut made = std::mem::take(&mut self.scratch.made);
             made.clear();
+            let _z_lists = yotikz_tracy::zone_fine!("bind: table lists");
             let list_view = if plan.lists {
                 match self.table_lists(list, t, plan, compute, &mut made) {
                     Some(view) => Some(view),
@@ -3033,6 +3036,7 @@ impl State {
                 self.sampler_tables(list, &plan.table_used, compute);
                 None
             };
+            drop(_z_lists);
             #[cfg(feature = "diagnostics")]
             crate::nullviews::end(stage.shader.stage, &stage.shader.hash);
             STORES.set(true);
@@ -3060,6 +3064,7 @@ impl State {
             } else {
                 None
             };
+            let _z_user = yotikz_tracy::zone_fine!("bind: user data");
             if let Some((param, dwords)) = stage.user_data {
                 let mut values = std::mem::take(&mut self.scratch.values);
                 values.clear();
@@ -3090,6 +3095,8 @@ impl State {
                 self.scratch.values = values;
             }
             self.scratch.made = made;
+            drop(_z_user);
+            let _z_roots = yotikz_tracy::zone_fine!("bind: root views");
             // The instance arrays of the top levels bound to the structure views (`crate::rt`).
             let mut arrays = [None; yotikz_shader::emit::sites::RTAS_VIEWS as usize];
             for (views, srv) in [(&stage.root_cbvs, false), (&stage.root_srvs, true)] {
@@ -3184,6 +3191,8 @@ impl State {
                     unsafe { self.sent.set(list, compute, param, Arg::Cbv, gpu) };
                 }
             }
+            drop(_z_roots);
+            let _z_uavs = yotikz_tracy::zone_fine!("bind: root UAVs");
             for &(slot, param) in &stage.root_uavs {
                 if crate::rt::is_positions_slot(slot) {
                     // Ours: the positions' pool, or the instance array of the top level bound
@@ -5004,7 +5013,9 @@ impl State {
             let reads = Reads { named: &table_plan.named, bits: &table_plan.named_bits, picks };
             let lent = self.lent.take().unwrap_or_default();
             let mut built = std::mem::replace(self.built_mut(compute, at), lent);
+            let _z_stand = yotikz_tracy::zone_fine!("lists: stand (built or found)");
             let stood = self.stand(list, host, heap, heap_key, staged_here, (table, first, described), now, reads, &mut built);
+            drop(_z_stand);
             self.lent = Some(std::mem::replace(self.built_mut(compute, at), built));
             stood?;
             let reach = (table_plan.named.len() as u32).max(picks.last().map_or(0, |&k| k + 1));

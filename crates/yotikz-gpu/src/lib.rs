@@ -120,6 +120,7 @@ mod stall;
 pub mod streamed;
 pub mod tablefill;
 mod heaproom;
+mod vidmem;
 mod vmcalls;
 mod watch;
 pub mod wcheap;

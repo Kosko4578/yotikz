@@ -67,6 +67,9 @@ pub(crate) struct Staging {
     name: &'static str,
     /// Told of every upload buffer made: whether an arena, and its bytes.
     made: fn(bool, u64),
+    /// Its arenas are asked for in the card's memory the CPU writes first
+    /// (`crate::vidmem`).
+    in_card: bool,
 }
 
 // SAFETY: the arenas' mappings are written only by the holder of the
@@ -78,7 +81,14 @@ impl Staging {
     /// No arenas yet. `name`: what its arenas are called on the host;
     /// `made`: told of each upload buffer made (whether an arena, bytes).
     pub(crate) const fn new(name: &'static str, made: fn(bool, u64)) -> Staging {
-        Staging { arenas: Vec::new(), current: None, name, made }
+        Staging { arenas: Vec::new(), current: None, name, made, in_card: false }
+    }
+
+    /// [`Staging::new`] whose arenas are asked for in the card's memory the
+    /// CPU writes first, where the host has that window
+    /// (`crate::vidmem`), and in the PC's memory otherwise.
+    pub(crate) const fn in_card(name: &'static str, made: fn(bool, u64)) -> Staging {
+        Staging { arenas: Vec::new(), current: None, name, made, in_card: true }
     }
 
     /// Upload memory for `len` bytes: from an arena, or a buffer of its own
@@ -86,8 +96,8 @@ impl Staging {
     /// memory not yet made, what is wanted, which the caller makes with its
     /// lock let go and cuts from with [`Staging::cut_with`].
     pub(crate) fn cut(&mut self, len: u64) -> Result<Piece, Want> {
-        let (name, made) = (self.name, self.made);
-        let want = |own| Want { len, own, name, made };
+        let (name, made, in_card) = (self.name, self.made, self.in_card);
+        let want = |own| Want { len, own, name, made, in_card };
         if len > ARENA_PIECE_MOST {
             return Err(want(true));
         }
@@ -180,6 +190,7 @@ pub(crate) struct Want {
     own: bool,
     name: &'static str,
     made: fn(bool, u64),
+    in_card: bool,
 }
 
 impl Want {
@@ -188,7 +199,11 @@ impl Want {
     pub(crate) fn make(self) -> Option<Made> {
         let host = host()?;
         let bytes = if self.own { self.len } else { ARENA };
-        let (buffer, data) = host.upload_buffer(crate::hostmem::Pool::Upload, bytes)?;
+        let in_card = (self.in_card && !self.own).then(|| crate::vidmem::upload_arena(bytes)).flatten();
+        let (buffer, data) = match in_card {
+            Some(made) => made,
+            None => host.upload_buffer(crate::hostmem::Pool::Upload, bytes)?,
+        };
         if !self.own {
             let name = self.name;
             crate::host::name(&buffer, || name.into());
