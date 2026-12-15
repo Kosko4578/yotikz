@@ -1077,18 +1077,10 @@ pub(crate) fn title_groups(list: &HostList, count: u32, groups: *const u8) -> bo
 fn reads_after_discard(layout: u32) -> bool {
     use windows::Win32::Graphics::Direct3D12::*;
     [
-        D3D12_BARRIER_LAYOUT_COMMON,
-        D3D12_BARRIER_LAYOUT_GENERIC_READ,
         D3D12_BARRIER_LAYOUT_SHADER_RESOURCE,
         D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS,
-        D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_COMMON,
-        D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_GENERIC_READ,
         D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_SHADER_RESOURCE,
         D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_UNORDERED_ACCESS,
-        D3D12_BARRIER_LAYOUT_COMPUTE_QUEUE_COMMON,
-        D3D12_BARRIER_LAYOUT_COMPUTE_QUEUE_GENERIC_READ,
-        D3D12_BARRIER_LAYOUT_COMPUTE_QUEUE_SHADER_RESOURCE,
-        D3D12_BARRIER_LAYOUT_COMPUTE_QUEUE_UNORDERED_ACCESS,
     ]
     .iter()
     .any(|l| l.0 as u32 == layout)
@@ -1141,7 +1133,17 @@ fn zeros(bytes: u64) -> Option<ID3D12Resource> {
 /// discard, or a copy cannot fill them.
 fn zero_discarded(list: &HostList, t: &Texture, texture: &ID3D12Resource) {
     use windows::Win32::Graphics::Direct3D12::*;
+    // `YOTIKZ_ZERO_DISCARDS=0`: discarded textures left as they are.
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| !std::env::var("YOTIKZ_ZERO_DISCARDS").is_ok_and(|v| v.trim() == "0")) {
+        return;
+    }
     let layout = t.layout[1];
+    // A split barrier's begin (its sync after is SPLIT) or one that syncs with nothing after: the
+    // texture is not the title's yet here, and a barrier of ours cannot follow from it.
+    if t.sync[1] == D3D12_BARRIER_SYNC_NONE.0 as u32 || t.sync[1] & D3D12_BARRIER_SYNC_SPLIT.0 as u32 != 0 {
+        return;
+    }
     if !reads_after_discard(layout) || !crate::poolheap::pooled(texture) {
         return;
     }
@@ -1204,7 +1206,7 @@ fn zero_discarded(list: &HostList, t: &Texture, texture: &ID3D12Resource) {
         Flags: D3D12_TEXTURE_BARRIER_FLAGS(0),
     };
     let copy = (D3D12_BARRIER_SYNC_COPY.0 as u32, D3D12_BARRIER_ACCESS_COPY_DEST.0 as u32, D3D12_BARRIER_LAYOUT_COPY_DEST.0 as u32);
-    let to_copy = [barrier((t.sync[1], D3D12_BARRIER_ACCESS_NO_ACCESS.0 as u32, layout), copy)];
+    let to_copy = [barrier((t.sync[1], t.access[1], layout), copy)];
     let back = [barrier(copy, (t.sync[1], t.access[1], layout))];
     let group = |b: &[D3D12_TEXTURE_BARRIER; 1]| D3D12_BARRIER_GROUP {
         Type: D3D12_BARRIER_TYPE_TEXTURE,
