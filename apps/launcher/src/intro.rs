@@ -12,7 +12,7 @@ use std::path::Path;
 use std::time::Duration;
 
 /// The version whose news [`NEWS`] tells. Changed with the news, at each release.
-pub const RELEASE: &str = "2.8";
+pub const RELEASE: &str = "2.9";
 
 /// How long the card takes to go once closed.
 pub const OUT: Duration = Duration::from_millis(400);
@@ -42,12 +42,12 @@ const WELCOME: [Item; 6] = [
 ];
 
 const NEWS: [Item; 6] = [
-    Item { title: "AMD graphics cards", line: "no more crash as the world first draws" },
-    Item { title: "Still stopping on AMD?", line: "ray_tracing = off in options.ini, and send logs\\play.log" },
-    Item { title: "More fps in town", line: "the game's threads wait less, loading stays out of their way" },
-    Item { title: "No more blocky shadows", line: "the sun's, and shadows and textures on later starts" },
-    Item { title: "fast_math = max", line: "in options.ini: about 2.5% less work for the graphics card" },
-    Item { title: "Low fps with frame generation?", line: "on a busy processor, try it off: F10, Picture" },
+    Item { title: "More fps in town", line: "about 10% more: the game's data goes straight to the card" },
+    Item { title: "No coloured outlines at night", line: "on plants and docks, with 8 GB graphics cards" },
+    Item { title: "AMD graphics cards", line: "a safety net against the card stopping in town" },
+    Item { title: "Still stopping on AMD?", line: "frame generation off; else ray_tracing = off in options.ini" },
+    Item { title: "Busy processor?", line: "frame generation off, and the memory profile on (DOCP/XMP)" },
+    Item { title: "Resizable BAR", line: "on in the BIOS: Yotikz feeds the card without copies" },
 ];
 
 /// The card's small line on top, its title and the line under it, and its lines.

@@ -19,14 +19,19 @@ comes with its own launcher: unpack it, start it, press PLAY.
 **This repository contains no game files, code or assets.** You need your own copy of the
 game. Yotikz is not affiliated with or endorsed by the game's developer or publisher.
 
-## What's new in v2.8
+## What's new in v2.9
 
-- **AMD graphics cards: no more crash as the world first draws.** Off NVIDIA, the first frames
-  that ask for ray tracing are not traced, nothing traces structures not built yet, and the
-  ray-tracing inputs and streamed geometry get the barriers AMD cards need.
-- From v2.7: `ray_tracing = off` in `options.ini` if an AMD card still stops; from v2.6: AMD
-  textures no longer black; from v2.5: more fps in town, fewer drops, no blocky shadows,
-  `fast_math = max`.
+- **More fps in town (about +11%).** The game's heap of shader data is written in place in
+  graphics memory the processor can reach (Resizable BAR), instead of being copied piece by piece:
+  the card no longer waits for those copies.
+- **No more coloured outlines at night** on plants and docks with 8 GB graphics cards.
+- **AMD graphics cards: a safety net in town.** Textures the game lets go stay a few seconds
+  longer, and the log names the large ones, against the card stopping in the ray-traced lighting.
+- **Busy processors (Ryzen 7 5800X class):** frame generation off, the memory profile on
+  (DOCP/EXPO/XMP) and Resizable BAR on help most against crackling sound and drops.
+- From v2.8: AMD no longer stops as the world first draws; from v2.7: `ray_tracing = off` in
+  `options.ini` if an AMD card still stops; from v2.6: AMD textures no longer black; from v2.5:
+  more fps in town, fewer drops, no blocky shadows, `fast_math = max`.
 
 Releases are numbered since v2.5: [all releases](https://github.com/Kosko4578/yotikz/releases).
 
