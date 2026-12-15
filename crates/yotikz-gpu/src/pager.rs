@@ -224,6 +224,83 @@ fn lower_budget() {
         mb(0),
         mb(1)
     );
+    let mut full = FULL.lock().unwrap_or_else(|e| e.into_inner());
+    *full = Some((asked, categories.map(|c| c[1])));
+    NOW.store(asked, Relaxed);
+}
+
+/// The budgets [`lower_budget`] set: the pool's and each category's, the
+/// most [`follow_card`] gives back.
+static FULL: std::sync::Mutex<Option<(u64, [u64; CATEGORIES])>> = std::sync::Mutex::new(None);
+/// The pool budget in force ([`follow_card`]).
+static NOW: AtomicU64 = AtomicU64::new(0);
+/// When [`follow_card`] last changed the budgets.
+static FOLLOWED: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+/// The card's memory as the system gives it to the process now: its
+/// budget `system`, the use `used`, and the use the layer aims under,
+/// `target` (`crate::cardmem` `Figures::target`). The title's pool and
+/// category budgets follow it (`YOTIKZ_STREAM_FOLLOW=0` leaves them as
+/// [`lower_budget`] set them): lowered while the use is past the system's
+/// budget (where the system moves the card's memory into the PC's, which the
+/// card reads across the bus), 256 MB at most at a time and never under half
+/// the launch's budget (nor 1 GB), and given back 128 MB at a time while the
+/// use stays 768 MB under it, up to the launch's; at most one change in two
+/// seconds. (One of our own runs on an 8 GB card used 6.69 GB on average in
+/// town against a budget of 6.21 GB.)
+///
+/// The system lowers the budget as other programs take the card's memory:
+/// a player's run kept 7.47 GB at the menu and 5.9 GB from the world's
+/// first frame on (an 8 GB card; 7.1 GB in that player's run a week
+/// before), and the title went on streaming for the larger figure. Its fit
+/// thins a category over its budget, as at its own init.
+///
+/// No lock is taken: the figures are read where the title's pager lock may
+/// be held. Each budget is eight aligned bytes the title reads whole.
+pub(crate) fn follow_card(system: u64, used: u64, target: u64) {
+    static ON: OnceLock<bool> = OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var("YOTIKZ_STREAM_FOLLOW").map_or(true, |v| v.trim() != "0")) {
+        return;
+    }
+    let Some((full, categories)) = *FULL.lock().unwrap_or_else(|e| e.into_inner()) else {
+        return;
+    };
+    let mut followed = FOLLOWED.lock().unwrap_or_else(|e| e.into_inner());
+    if followed.is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(2)) {
+        return;
+    }
+    let now = NOW.load(Relaxed);
+    let least = (full / 2).max(1 << 30).min(full);
+    let want = if used > system {
+        now.saturating_sub((used - system).min(256 << 20)).max(least)
+    } else if used + (768 << 20) < system && now < full {
+        (now + (128 << 20)).min(full)
+    } else {
+        now
+    } & !0xFFFF;
+    if want == now || want == 0 {
+        return;
+    }
+    let t = title();
+    for (i, &c) in categories.iter().enumerate() {
+        let budget = ((u128::from(c) * u128::from(want) / u128::from(full)) as u64) & !0xFFFF;
+        // SAFETY: the title's ten budgets, eight aligned bytes each, in its
+        // mapped image; the title reads each whole.
+        unsafe { ((t.categories + i * 8) as *mut u64).write_volatile(budget) };
+    }
+    // SAFETY: the title's pool budget, as above.
+    unsafe { (t.budget as *mut u64).write_volatile(want) };
+    NOW.store(want, Relaxed);
+    *followed = Some(std::time::Instant::now());
+    tracing::info!(
+        "streamed memory: the card's budget {} MB, {} MB in use (aimed under {} MB): the title's pool budget {} MB → {} MB \
+         (YOTIKZ_STREAM_FOLLOW)",
+        system >> 20,
+        used >> 20,
+        target >> 20,
+        now >> 20,
+        want >> 20
+    );
 }
 
 /// The arena `[base, base + len)` was reserved (in place of
