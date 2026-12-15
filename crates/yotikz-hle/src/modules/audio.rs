@@ -858,7 +858,7 @@ fn late_rest(rest: std::time::Duration, active: u32) {
 /// taken and made as zero (MXCSR's FTZ and DAZ bits): far below anything
 /// audible, and an x86 processor slows down on them many times over, which a
 /// voice fading out produces.
-fn tune_for_audio() -> bool {
+pub(crate) fn tune_for_audio() -> bool {
     use windows_sys::Win32::System::Threading::AvSetMmThreadCharacteristicsW;
     let task: Vec<u16> = "Pro Audio".encode_utf16().chain([0]).collect();
     let mut index = 0u32;

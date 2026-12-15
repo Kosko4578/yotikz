@@ -18,15 +18,23 @@
 //! starting with the word 0xFFFFACE1 is a marker, not response), convolved
 //! with a ring of the input blocks' spectra. The title's code computes no
 //! transform, so the layout is read off the assets, not off the code.
+//
+// A convolution's command is computed on a thread of ours
+// (`super::audiowork`), in the order commands come, from a copy of its input
+// taken at the submission; its status says it completed once its output is
+// written, well inside the block the title gives it. Computed where it was
+// submitted, it took the title's mixer thread for a millisecond and more a
+// block, and a busy processor then made the mixer late and the sound crackle.
+// `YOTIKZ_AUDIO_ASYNC=0`: computed where it is submitted.
 // shortcut: stereo and 512-frame convolutions, and the other block
 // transforms, are not computed (the title activates none); their outputs
-// are zeros. A command is computed where it is submitted, on the title's
-// mixer thread.
+// are zeros.
 #![allow(non_snake_case)]
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
 use std::ffi::c_void;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use super::xasync::E_INVALIDARG;
 use super::xgameruntime::{HRESULT, S_OK};
@@ -71,8 +79,61 @@ pub struct Stream {
     channels: u32,
     status: Box<Status>,
     /// A mono convolution of 1024-frame blocks, computed here ([`conv`]);
-    /// `None` for every other stream, whose output is silence.
-    conv: Option<conv::Convolver>,
+    /// `None` for every other stream, whose output is silence. Taken by the
+    /// thread that computes its commands ([`worker`]).
+    conv: Option<Mutex<conv::Convolver>>,
+    /// Commands handed to [`worker`] and not yet completed: the stream is
+    /// not let go while any is.
+    pending: AtomicU32,
+}
+
+/// One convolution's command for [`worker`]: the stream, a copy of its
+/// input, its gains, the title's output buffer and its ticket.
+struct Job {
+    stream: usize,
+    input: Box<[f32; conv::BLOCK]>,
+    gains: [f32; 2],
+    output: usize,
+    ticket: u32,
+}
+
+/// The thread that computes the convolutions' commands, in the order they
+/// come ([`super::audiowork`]); `None` if it could not be started.
+fn worker() -> Option<&'static std::sync::mpsc::Sender<Job>> {
+    static SEND: std::sync::OnceLock<Option<std::sync::mpsc::Sender<Job>>> = std::sync::OnceLock::new();
+    SEND.get_or_init(|| {
+        let (send, receive) = std::sync::mpsc::channel::<Job>();
+        super::audiowork::spawn("yotikz audio DSP", move || {
+            for job in receive {
+                // SAFETY: a stream from `XDspActivate`, not let go while it
+                // has commands pending (`XDspDeactivate`).
+                let stream = unsafe { &*(job.stream as *const Stream) };
+                if let Some(c) = &stream.conv {
+                    // SAFETY: the title's output buffer holds one block of
+                    // the stream, and the title reads it once the status
+                    // says the command completed.
+                    let output = unsafe { std::slice::from_raw_parts_mut(job.output as *mut f32, conv::BLOCK) };
+                    c.lock().unwrap_or_else(|e| e.into_inner()).process(&job.input, job.gains, output);
+                }
+                complete(stream, job.ticket);
+                stream.pending.fetch_sub(1, Ordering::Release);
+            }
+        })?;
+        Some(send)
+    })
+    .as_ref()
+}
+
+/// Says command `ticket` of `stream` completed: its output is written.
+fn complete(stream: &Stream, ticket: u32) {
+    std::sync::atomic::fence(Ordering::Release);
+    let status = std::ptr::from_ref::<Status>(&stream.status).cast_mut();
+    // SAFETY: the status block is ours, read by title code on other
+    // threads; written with whole words.
+    unsafe {
+        std::ptr::write_volatile(&raw mut (*status).result, S_OK);
+        std::ptr::write_volatile(&raw mut (*status).completed, ticket);
+    }
 }
 
 /// CPU convolution of mono 1024-frame blocks with a partitioned
@@ -142,16 +203,27 @@ pub mod conv {
         }
     }
 
+    /// [`Fft::run`], for the tests' reference.
+    #[cfg(test)]
+    pub(super) fn fft_for_tests(buf: &mut [C], inverse: bool) {
+        fft().run(buf, inverse);
+    }
+
     pub struct Convolver {
-        /// The response's partitions, `N` floats each.
-        ir: Vec<f32>,
-        /// The last `partitions` input spectra (bins 0..1024, interleaved),
-        /// the newest at `pos`.
-        ring: Vec<f32>,
+        /// The response's partitions, [`BLOCK`] bins each, their real and
+        /// their imaginary parts apart (the products of every bin then go
+        /// through the processor's vector units).
+        ir_re: Vec<f32>,
+        ir_im: Vec<f32>,
+        /// The last `partitions` input spectra (bins 0..1024), the newest at
+        /// `pos`, the parts apart as the response's.
+        ring_re: Vec<f32>,
+        ring_im: Vec<f32>,
         pos: usize,
         partitions: usize,
         work: Vec<C>,
-        acc: Vec<C>,
+        acc_re: Vec<f32>,
+        acc_im: Vec<f32>,
     }
 
     impl Convolver {
@@ -163,12 +235,15 @@ pub mod conv {
                 partitions -= 1;
             }
             (partitions > 0).then(|| Self {
-                ir: ir[..partitions * N].to_vec(),
-                ring: vec![0.0; partitions * N],
+                ir_re: ir[..partitions * N].iter().step_by(2).copied().collect(),
+                ir_im: ir[1..partitions * N].iter().step_by(2).copied().collect(),
+                ring_re: vec![0.0; partitions * BLOCK],
+                ring_im: vec![0.0; partitions * BLOCK],
                 pos: 0,
                 partitions,
                 work: vec![(0.0, 0.0); N],
-                acc: vec![(0.0, 0.0); BLOCK],
+                acc_re: vec![0.0; BLOCK],
+                acc_im: vec![0.0; BLOCK],
             })
         }
 
@@ -182,30 +257,34 @@ pub mod conv {
             }
             work[BLOCK..].fill((0.0, 0.0));
             fft.run(work, false);
-            let slot = &mut self.ring[self.pos * N..][..N];
+            let at = self.pos * BLOCK;
             for (b, &(re, im)) in work[..BLOCK].iter().enumerate() {
-                slot[2 * b] = re;
-                slot[2 * b + 1] = im;
+                self.ring_re[at + b] = re;
+                self.ring_im[at + b] = im;
             }
 
-            self.acc.fill((0.0, 0.0));
+            // Each bin's sum in the same order as ever (by partition), the
+            // bins side by side.
+            self.acc_re.fill(0.0);
+            self.acc_im.fill(0.0);
             for k in 0..self.partitions {
                 let t = (self.pos + self.partitions - k) % self.partitions;
-                let x = &self.ring[t * N..][..N];
-                let h = &self.ir[k * N..][..N];
-                for (b, acc) in self.acc.iter_mut().enumerate() {
-                    let (xr, xi) = (x[2 * b], x[2 * b + 1]);
-                    let (hr, hi) = (h[2 * b], h[2 * b + 1]);
-                    acc.0 += xr * hr - xi * hi;
-                    acc.1 += xr * hi + xi * hr;
+                let (xr, xi) = (&self.ring_re[t * BLOCK..][..BLOCK], &self.ring_im[t * BLOCK..][..BLOCK]);
+                let (hr, hi) = (&self.ir_re[k * BLOCK..][..BLOCK], &self.ir_im[k * BLOCK..][..BLOCK]);
+                for (((((are, aim), &xr), &xi), &hr), &hi) in
+                    self.acc_re.iter_mut().zip(self.acc_im.iter_mut()).zip(xr).zip(xi).zip(hr).zip(hi)
+                {
+                    *are += xr * hr - xi * hi;
+                    *aim += xr * hi + xi * hr;
                 }
             }
 
-            work[..BLOCK].copy_from_slice(&self.acc);
+            for b in 0..BLOCK {
+                work[b] = (self.acc_re[b], self.acc_im[b]);
+            }
             work[BLOCK] = (0.0, 0.0);
             for b in 1..BLOCK {
-                let (re, im) = self.acc[b];
-                work[N - b] = (re, -im);
+                work[N - b] = (self.acc_re[b], -self.acc_im[b]);
             }
             fft.run(work, true);
 
@@ -332,7 +411,8 @@ pub extern "system" fn XDspActivate(
     };
     let new = Box::new(Stream {
         dsp,
-        conv,
+        conv: conv.map(Mutex::new),
+        pending: AtomicU32::new(0),
         frames: desc.frames,
         channels: desc.channels,
         status: Box::new(Status {
@@ -354,6 +434,20 @@ pub extern "system" fn XDspDeactivate(stream: *mut Stream) -> HRESULT {
     if stream.is_null() {
         return E_INVALIDARG;
     }
+    // Not while a command of it is being computed ([`worker`]).
+    {
+        // SAFETY: made by `XDspActivate`, alive until let go below.
+        let pending = unsafe { &(*stream).pending };
+        let began = std::time::Instant::now();
+        while pending.load(Ordering::Acquire) != 0 && began.elapsed() < std::time::Duration::from_secs(1) {
+            std::thread::yield_now();
+        }
+        if pending.load(Ordering::Acquire) != 0 {
+            // Its worker is gone or stuck: the stream stays, unfreed.
+            tracing::warn!("audio DSP stream: deactivated with commands still being computed; kept");
+            return S_OK;
+        }
+    }
     // SAFETY: made by `XDspActivate`; deactivated once.
     let stream = unsafe { Box::from_raw(stream) };
     // SAFETY: the connection outlives its streams.
@@ -362,8 +456,11 @@ pub extern "system" fn XDspDeactivate(stream: *mut Stream) -> HRESULT {
     S_OK
 }
 
-/// Completes the command at once: a mono 1024-frame convolution's output is
-/// computed ([`conv`]); any other stream's is silence.
+/// A mono 1024-frame convolution's command is computed on a thread of ours
+/// ([`worker`]), from a copy of its input, and its status says it completed
+/// once it is; any other stream's (and every command with
+/// `YOTIKZ_AUDIO_ASYNC=0`) completes at once, a convolution computed here
+/// ([`conv`]), any other stream's output silence.
 pub extern "system" fn XDspSubmitCommand(
     stream: *mut Stream,
     command: *const Command,
@@ -374,8 +471,41 @@ pub extern "system" fn XDspSubmitCommand(
     }
     // SAFETY: a stream from `XDspActivate`, the title's command.
     let (stream, command) = unsafe { (&mut *stream, &*command) };
+    if stream.conv.is_some()
+        && !command.output.is_null()
+        && !command.input.is_null()
+        && super::audiowork::asynchronous()
+        && let Some(send) = worker()
+    {
+        // SAFETY: the title's input buffer holds one block of the stream.
+        let input = Box::new(unsafe { *command.input.cast::<[f32; conv::BLOCK]>() });
+        let status = &mut *stream.status;
+        let next = status.submitted.wrapping_add(1);
+        // SAFETY: the status block is read by title code on other threads.
+        unsafe { std::ptr::write_volatile(&raw mut status.submitted, next) };
+        stream.pending.fetch_add(1, Ordering::AcqRel);
+        let job = Job {
+            stream: std::ptr::from_ref::<Stream>(stream) as usize,
+            input,
+            gains: command.gains,
+            output: command.output as usize,
+            ticket: next,
+        };
+        if send.send(job).is_ok() {
+            if !ticket.is_null() {
+                // SAFETY: optional out parameter.
+                unsafe { ticket.write(next) };
+            }
+            return S_OK;
+        }
+        // The worker is gone: computed here after all.
+        stream.pending.fetch_sub(1, Ordering::AcqRel);
+        // SAFETY: as above.
+        unsafe { std::ptr::write_volatile(&raw mut (*stream.status).submitted, next.wrapping_sub(1)) };
+    }
     if !command.output.is_null() {
         if let (Some(c), false) = (stream.conv.as_mut(), command.input.is_null()) {
+            let c = c.get_mut().unwrap_or_else(|e| e.into_inner());
             // SAFETY: the title's input and output buffers each hold one
             // block of the stream (1024 mono frames) and are apart.
             let (input, output) = unsafe {
@@ -419,5 +549,78 @@ pub(crate) fn module() -> HleModule {
             hle_export!(XDspDeactivate),
             hle_export!(XDspSubmitCommand),
         ],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::conv::{BLOCK, Convolver};
+
+    /// The convolution as it was computed before the parts were apart: the
+    /// same sums in the same order, on interleaved spectra.
+    fn reference(ir: &[f32], blocks: &[[f32; BLOCK]], gains: [f32; 2]) -> Vec<Vec<f32>> {
+        const N: usize = 2 * BLOCK;
+        let partitions = ir.len() / N;
+        let mut ring = vec![0.0f32; partitions * N];
+        let mut pos = 0;
+        let mut out = Vec::new();
+        for input in blocks {
+            let mut work: Vec<(f32, f32)> = input.iter().map(|&x| (x, 0.0)).chain(std::iter::repeat_n((0.0, 0.0), BLOCK)).collect();
+            super::conv::fft_for_tests(&mut work, false);
+            for (b, &(re, im)) in work[..BLOCK].iter().enumerate() {
+                ring[pos * N + 2 * b] = re;
+                ring[pos * N + 2 * b + 1] = im;
+            }
+            let mut acc = vec![(0.0f32, 0.0f32); BLOCK];
+            for k in 0..partitions {
+                let t = (pos + partitions - k) % partitions;
+                let (x, h) = (&ring[t * N..][..N], &ir[k * N..][..N]);
+                for (b, a) in acc.iter_mut().enumerate() {
+                    let (xr, xi, hr, hi) = (x[2 * b], x[2 * b + 1], h[2 * b], h[2 * b + 1]);
+                    a.0 += xr * hr - xi * hi;
+                    a.1 += xr * hi + xi * hr;
+                }
+            }
+            work[..BLOCK].copy_from_slice(&acc);
+            work[BLOCK] = (0.0, 0.0);
+            for b in 1..BLOCK {
+                work[N - b] = (acc[b].0, -acc[b].1);
+            }
+            super::conv::fft_for_tests(&mut work, true);
+            let scale = 2.0 / N as f32;
+            out.push(
+                (0..BLOCK)
+                    .map(|i| work[BLOCK + i].0 * scale * (gains[0] + (gains[1] - gains[0]) * i as f32 / BLOCK as f32))
+                    .collect(),
+            );
+            pos = (pos + 1) % partitions;
+        }
+        out
+    }
+
+    #[test]
+    fn convolution_unchanged_with_the_parts_apart() {
+        let mut seed = 0x1234_5678u32;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            (seed as f32 / u32::MAX as f32) * 2.0 - 1.0
+        };
+        let partitions = 40;
+        // The response, with the trailing marker partition the title's assets have.
+        let mut ir: Vec<f32> = (0..partitions * 2 * BLOCK).map(|_| next() * 0.01).collect();
+        let mut marker = vec![0.0f32; 2 * BLOCK];
+        marker[0] = f32::from_bits(0xFFFF_ACE1);
+        ir.extend(marker);
+        let blocks: Vec<[f32; BLOCK]> = (0..50).map(|_| std::array::from_fn(|_| next())).collect();
+        let gains = [0.75, 1.0];
+        let want = reference(&ir[..partitions * 2 * BLOCK], &blocks, gains);
+        let mut c = Convolver::new(&ir).expect("a response");
+        for (input, want) in blocks.iter().zip(&want) {
+            let mut got = vec![0.0f32; BLOCK];
+            c.process(input, gains, &mut got);
+            assert!(got.iter().zip(want).all(|(a, b)| a.to_bits() == b.to_bits()), "a block differs");
+        }
     }
 }
