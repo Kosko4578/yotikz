@@ -1054,6 +1054,13 @@ pub(crate) fn title_groups(list: &HostList, count: u32, groups: *const u8) -> bo
             #[cfg(feature = "diagnostics")]
             recorded(list, stats::SITE_TITLE);
         }
+        // Textures of the shared alias pool the title discards into a state it reads: zeros, not
+        // what another member left there (`zero_discarded`).
+        for (texture, &(at, _)) in read.textures.iter().zip(&read.says) {
+            if texture.flags & windows::Win32::Graphics::Direct3D12::D3D12_TEXTURE_BARRIER_FLAG_DISCARD.0 as u32 != 0 {
+                zero_discarded(list, texture, &read.copies[at].texture);
+            }
+        }
         for (_, at, twin, sub) in read.twins.iter().filter(|t| t.0) {
             list.twin_in(&read.copies[*at], twin, *sub);
         }
@@ -1064,6 +1071,184 @@ pub(crate) fn title_groups(list: &HostList, count: u32, groups: *const u8) -> bo
         read.orders_indirect
     })
 }
+
+/// The layouts after a discard where the title reads the texture (or writes part of it, unordered
+/// access) instead of writing every texel first, as a target, a depth or a copy destination does.
+fn reads_after_discard(layout: u32) -> bool {
+    use windows::Win32::Graphics::Direct3D12::*;
+    [
+        D3D12_BARRIER_LAYOUT_COMMON,
+        D3D12_BARRIER_LAYOUT_GENERIC_READ,
+        D3D12_BARRIER_LAYOUT_SHADER_RESOURCE,
+        D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS,
+        D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_COMMON,
+        D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_GENERIC_READ,
+        D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_SHADER_RESOURCE,
+        D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_UNORDERED_ACCESS,
+        D3D12_BARRIER_LAYOUT_COMPUTE_QUEUE_COMMON,
+        D3D12_BARRIER_LAYOUT_COMPUTE_QUEUE_GENERIC_READ,
+        D3D12_BARRIER_LAYOUT_COMPUTE_QUEUE_SHADER_RESOURCE,
+        D3D12_BARRIER_LAYOUT_COMPUTE_QUEUE_UNORDERED_ACCESS,
+    ]
+    .iter()
+    .any(|l| l.0 as u32 == layout)
+}
+
+/// A buffer of zeros (a committed buffer is made zeroed) of at least `bytes`, the copy source of
+/// [`zero_discarded`]; made larger as asked, the lists holding the one they copied from.
+fn zeros(bytes: u64) -> Option<ID3D12Resource> {
+    use windows::Win32::Graphics::Direct3D12::*;
+    static ZEROS: std::sync::Mutex<Option<(ID3D12Resource, u64)>> = std::sync::Mutex::new(None);
+    let mut z = ZEROS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((b, size)) = z.as_ref()
+        && *size >= bytes
+    {
+        return Some(b.clone());
+    }
+    let host = crate::host::host()?;
+    let size = bytes.next_power_of_two().max(1 << 20);
+    let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
+    let desc = D3D12_RESOURCE_DESC {
+        Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
+        Width: size,
+        Height: 1,
+        DepthOrArraySize: 1,
+        MipLevels: 1,
+        SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+        ..Default::default()
+    };
+    let mut made: Option<ID3D12Resource> = None;
+    // SAFETY: plain creation of a buffer (committed: its memory comes zeroed).
+    unsafe {
+        host.device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, None, &mut made)
+    }
+    .ok()?;
+    let made = made?;
+    crate::host::name(&made, || "alias pool: zeros for discarded textures".into());
+    *z = Some((made.clone(), size));
+    Some(made)
+}
+
+/// After the title's barrier `t` that discarded `texture` (a host texture) into a layout it reads
+/// ([`reads_after_discard`]): where the texture is a member of the shared alias pool
+/// (`crate::poolheap::pooled`), its discarded subresources are filled with zeros, between a move
+/// to the copy destination and back. A discard leaves a texture's contents undefined, and in the
+/// shared pool they are what another member wrote there: at night, bright fringes of several
+/// colours along the silhouettes beside water, which changed with the pool's layout (the
+/// reflection's size, the upscaler's mode) and went with the pool shared no more. Targets,
+/// depths and multisampled textures are left as they are: the title writes them whole after a
+/// discard, or a copy cannot fill them.
+fn zero_discarded(list: &HostList, t: &Texture, texture: &ID3D12Resource) {
+    use windows::Win32::Graphics::Direct3D12::*;
+    let layout = t.layout[1];
+    if !reads_after_discard(layout) || !crate::poolheap::pooled(texture) {
+        return;
+    }
+    // SAFETY: a plain query on a live resource.
+    let desc = unsafe { texture.GetDesc() };
+    if desc.SampleDesc.Count > 1 || desc.Flags.0 & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL.0 != 0 {
+        return;
+    }
+    let Some(host) = crate::host::host() else { return };
+    let mips = u32::from(desc.MipLevels.max(1));
+    let slices = if desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D { 1 } else { u32::from(desc.DepthOrArraySize.max(1)) };
+    let planes = plane_count(&host.device, desc.Format);
+    // The subresources the barrier named: one index, every one, or a range.
+    let [first, mips_n, first_slice, slices_n, first_plane, planes_n] = t.sub;
+    let subs: Vec<u32> = if mips_n == 0 {
+        if first == u32::MAX { (0..mips * slices * planes).collect() } else { vec![first] }
+    } else {
+        let mut v = Vec::new();
+        for plane in first_plane..(first_plane + planes_n.max(1)).min(planes) {
+            for slice in first_slice..(first_slice + slices_n.max(1)).min(slices) {
+                for mip in first..(first + mips_n).min(mips) {
+                    v.push(mip + slice * mips + plane * mips * slices);
+                }
+            }
+        }
+        v
+    };
+    if subs.is_empty() {
+        return;
+    }
+    let mut footprints = Vec::with_capacity(subs.len());
+    let mut most = 0u64;
+    for &sub in &subs {
+        let mut f = D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default();
+        let mut total = 0u64;
+        // SAFETY: a plain query into locals of their sizes.
+        unsafe { host.device.GetCopyableFootprints(&desc, sub, 1, 0, Some(&mut f), None, None, Some(&mut total)) };
+        most = most.max(total);
+        footprints.push(f);
+    }
+    let Some(zeros) = zeros(most) else { return };
+    list.keep(&zeros);
+    let range = D3D12_BARRIER_SUBRESOURCE_RANGE {
+        IndexOrFirstMipLevel: t.sub[0],
+        NumMipLevels: t.sub[1],
+        FirstArraySlice: t.sub[2],
+        NumArraySlices: t.sub[3],
+        FirstPlane: t.sub[4],
+        NumPlanes: t.sub[5],
+    };
+    let barrier = |before: (u32, u32, u32), after: (u32, u32, u32)| D3D12_TEXTURE_BARRIER {
+        SyncBefore: D3D12_BARRIER_SYNC(before.0 as i32),
+        SyncAfter: D3D12_BARRIER_SYNC(after.0 as i32),
+        AccessBefore: D3D12_BARRIER_ACCESS(before.1 as i32),
+        AccessAfter: D3D12_BARRIER_ACCESS(after.1 as i32),
+        LayoutBefore: D3D12_BARRIER_LAYOUT(before.2 as i32),
+        LayoutAfter: D3D12_BARRIER_LAYOUT(after.2 as i32),
+        pResource: std::mem::ManuallyDrop::new(Some(texture.clone())),
+        Subresources: range,
+        Flags: D3D12_TEXTURE_BARRIER_FLAGS(0),
+    };
+    let copy = (D3D12_BARRIER_SYNC_COPY.0 as u32, D3D12_BARRIER_ACCESS_COPY_DEST.0 as u32, D3D12_BARRIER_LAYOUT_COPY_DEST.0 as u32);
+    let to_copy = [barrier((t.sync[1], D3D12_BARRIER_ACCESS_NO_ACCESS.0 as u32, layout), copy)];
+    let back = [barrier(copy, (t.sync[1], t.access[1], layout))];
+    let group = |b: &[D3D12_TEXTURE_BARRIER; 1]| D3D12_BARRIER_GROUP {
+        Type: D3D12_BARRIER_TYPE_TEXTURE,
+        NumBarriers: 1,
+        Anonymous: D3D12_BARRIER_GROUP_0 { pTextureBarriers: b.as_ptr() },
+    };
+    // SAFETY: an open list; the texture and the zeros are held by the list, the footprints lie
+    // inside the zeros' buffer, the barriers outlive the calls.
+    unsafe {
+        list.list7.Barrier(&[group(&to_copy)]);
+        for (&sub, f) in subs.iter().zip(&footprints) {
+            let to = D3D12_TEXTURE_COPY_LOCATION {
+                pResource: std::mem::transmute_copy(texture),
+                Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: sub },
+            };
+            let from = D3D12_TEXTURE_COPY_LOCATION {
+                pResource: std::mem::transmute_copy(&zeros),
+                Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: *f },
+            };
+            list.list.CopyTextureRegion(&to, 0, 0, 0, &from, None);
+        }
+        list.list7.Barrier(&[group(&back)]);
+    }
+    for b in to_copy.into_iter().chain(back) {
+        drop(std::mem::ManuallyDrop::into_inner(b.pResource));
+    }
+    ZEROED.fetch_add(subs.len() as u64, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The planes of `format` on the host (1 where the device does not say).
+fn plane_count(device: &windows::Win32::Graphics::Direct3D12::ID3D12Device, format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT) -> u32 {
+    use windows::Win32::Graphics::Direct3D12::*;
+    let mut info = D3D12_FEATURE_DATA_FORMAT_INFO { Format: format, PlaneCount: 0 };
+    // SAFETY: a plain query into a struct of its size.
+    let asked = unsafe {
+        device.CheckFeatureSupport(D3D12_FEATURE_FORMAT_INFO, (&raw mut info).cast(), size_of_val(&info) as u32)
+    };
+    if asked.is_ok() { u32::from(info.PlaneCount).max(1) } else { 1 }
+}
+
+/// Subresources of the shared alias pool filled with zeros after a discard ([`zero_discarded`]).
+pub(crate) static ZEROED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// A legacy transition of the title's (`ResourceBarrier`) of title texture
 /// `resource` from state `before` to `after`, of one subresource or all
