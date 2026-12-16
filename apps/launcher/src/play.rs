@@ -153,9 +153,10 @@ pub fn driver_crashed(l: &Layout) -> bool {
 
 /// The layer's switches for measuring and trying, taken over from the launcher's own environment:
 /// where the card's time goes (`YOTIKZ_CARD_TIMES`), the log's filter, the performance panel from
-/// the start, and the title's recording threads (`YOTIKZ_SUBRENDER_WORKERS`; at the title's own 5
-/// its asynchronous compute stays on).
-const MEASURES: [&str; 4] = ["YOTIKZ_CARD_TIMES", "YOTIKZ_LOG", "YOTIKZ_PERF_OVERLAY", "YOTIKZ_SUBRENDER_WORKERS"];
+/// the start, the title's recording threads (`YOTIKZ_SUBRENDER_WORKERS`; at the title's own 5
+/// its asynchronous compute stays on), and the fed heap by copies (`YOTIKZ_HEAP_DIRECT=0`).
+const MEASURES: [&str; 5] =
+    ["YOTIKZ_CARD_TIMES", "YOTIKZ_LOG", "YOTIKZ_PERF_OVERLAY", "YOTIKZ_SUBRENDER_WORKERS", "YOTIKZ_HEAP_DIRECT"];
 
 /// Starts the game, its output in `logs\play.log` (written anew each start, after a heading that
 /// says what it was started with).
