@@ -2619,6 +2619,10 @@ impl State {
         self.host_heaps = [0; 2];
         self.input_vertex = None;
         self.input_index = None;
+        // A compute list has none of the graphics stages' state.
+        if list.compute() {
+            return;
+        }
         if self.topology_set {
             self.set_topology(list, self.topology);
         }

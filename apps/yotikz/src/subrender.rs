@@ -623,6 +623,13 @@ fn tag_stub(s: &Subrender) -> Vec<u8> {
 /// `YOTIKZ_SUBRENDER_WORKERS` asks for, else by the PC's logical
 /// processors ([`by_processors`]), `most` at most.
 fn asked(most: usize) -> Option<usize> {
+    // Its async compute needs the build's count (`YOTIKZ_ASYNC_COMPUTE`,
+    // `yotikz-gpu` `queues.rs`): the switch is left on, and its compute
+    // queues' work runs beside the graphics work.
+    if std::env::var_os("YOTIKZ_ASYNC_COMPUTE").is_some_and(|v| v == "1") {
+        tracing::info!("recording threads: the title's {BUILT}, its async compute left on (YOTIKZ_ASYNC_COMPUTE=1)");
+        return None;
+    }
     let Ok(text) = std::env::var("YOTIKZ_SUBRENDER_WORKERS") else {
         let n = by_processors().min(most);
         return (n > BUILT).then_some(n);
