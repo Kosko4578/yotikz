@@ -62,14 +62,16 @@ pub fn run(l: &Layout, pc: Option<&Pc>) -> Vec<Problem> {
         ));
     }
     if let Some(pc) = pc {
-        // A card sold as 8 GB shows about 8,000 MB of its own, a PC sold with 16 GB about 15,500 MB.
+        // A card sold as 8 GB shows about 8,000 MB of its own. A PC's memory is what is installed
+        // (`crate::system`), 16,384 MB for 16 GB; where only the part Windows uses is known, that
+        // is 14,500 to 15,900 MB of 16 GB, so the line is at 14 GB: 12 GB and less are told.
         if pc.vram_mb > 0 && pc.vram_mb < 7 * 1024 {
             found.push(problem(
                 false,
                 tf("The graphics card has {0} GB of its own: the game needs 8 GB.", &[&format!("{:.0}", pc.vram_mb as f64 / 1024.0)]),
             ));
         }
-        if pc.ram_mb > 0 && pc.ram_mb < 15 * 1024 {
+        if pc.ram_mb > 0 && pc.ram_mb < 14 * 1024 {
             found.push(problem(
                 false,
                 tf("This PC has {0} GB of RAM: the game needs 16 GB. Close other programs.", &[&format!("{:.0}", pc.ram_mb as f64 / 1024.0)]),
@@ -144,6 +146,20 @@ mod tests {
         let found: Vec<Problem> = run(&l, Some(&good)).into_iter().filter(|p| !p.text.contains("free on this drive")).collect();
         assert_eq!(found, []);
         assert!(!here.join("logs").join(".write-check").exists());
+        let _ = std::fs::remove_dir_all(&here);
+    }
+
+    /// A PC of 16 GB whose usable part is some 15 GB is not told it has too little; one of 12 GB is.
+    #[test]
+    fn sixteen_gigabytes_are_enough_whatever_windows_keeps() {
+        let here = scratch("memory");
+        let l = Layout::find(&here).unwrap();
+        let told = |ram_mb: u64| {
+            let pc = Pc { card: "card".to_owned(), vram_mb: 8188, ram_mb, nvidia: true, amd: false };
+            run(&l, Some(&pc)).iter().any(|p| p.text.contains("GB of RAM"))
+        };
+        assert!(!told(16 * 1024) && !told(15_250) && !told(14_600));
+        assert!(told(12 * 1024) && told(8 * 1024));
         let _ = std::fs::remove_dir_all(&here);
     }
 }

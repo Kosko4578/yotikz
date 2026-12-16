@@ -57,8 +57,18 @@ fn card() -> Option<(String, u64, u32)> {
     best
 }
 
+/// The memory installed in this PC, in MB: what its modules hold (16 GB of modules: 16,384), not
+/// the part Windows can use (some 15 GB of those, the rest kept for the hardware), which a check
+/// against the game's 16 GB took for too little. Where Windows does not say, the part it uses.
 fn ram_mb() -> u64 {
-    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    use windows_sys::Win32::System::SystemInformation::{
+        GetPhysicallyInstalledSystemMemory, GlobalMemoryStatusEx, MEMORYSTATUSEX,
+    };
+    let mut kb = 0u64;
+    // SAFETY: a plain out parameter.
+    if unsafe { GetPhysicallyInstalledSystemMemory(&mut kb) } != 0 && kb > 0 {
+        return kb >> 10;
+    }
     // SAFETY: a plain structure whose size is set before the call.
     unsafe {
         let mut m: MEMORYSTATUSEX = std::mem::zeroed();

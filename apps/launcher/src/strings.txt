@@ -2,6 +2,38 @@
 # code writes it (`= text`), then `code text` for each language. \n is a new line; {0}, {1} are
 # the values put in. A text the code shows must have its block (the tests say which are missing).
 
+# --- What is new (intro.rs) -----------------------------------------------------------------------
+
+= A mods folder
+fr Un dossier mods
+de Ein Mod-Ordner
+es Una carpeta de mods
+it Una cartella mods
+pt Uma pasta de mods
+pl Folder na mody
+ru Папка для модов
+uk Папка для модів
+tr Bir mods klasörü
+nl Een map voor mods
+ja mods フォルダー
+ko mods 폴더
+zh mods 文件夹
+
+= for larp's mods, as ReVIved-MP's multiplayer
+fr pour les mods de larp, comme le multijoueur de ReVIved-MP
+de für die Mods von larp, etwa den Mehrspielermodus von ReVIved-MP
+es para los mods de larp, como el multijugador de ReVIved-MP
+it per le mod di larp, come il multigiocatore di ReVIved-MP
+pt para os mods do larp, como o multijogador do ReVIved-MP
+pl na mody larp, np. tryb wieloosobowy ReVIved-MP
+ru для модов larp, например мультиплеера ReVIved-MP
+uk для модів larp, наприклад мультиплеєра ReVIved-MP
+tr larp modları için, ReVIved-MP'nin çok oyunculu modu gibi
+nl voor de mods van larp, zoals de multiplayer van ReVIved-MP
+ja larp の Mod 用。ReVIved-MP のマルチプレイなど
+ko larp 모드용, ReVIved-MP 멀티플레이 등
+zh 用于 larp 的模组，例如 ReVIved-MP 的多人游戏
+
 # --- Tabs and sidebar ---------------------------------------------------------------------------
 
 = Play
@@ -1784,21 +1816,6 @@ ja ページを開く
 ko 페이지 열기
 zh 打开其页面
 
-= A community multiplayer project, free software (GPL-3.0), made by its own team. It is a mod for the game's PC launcher, with its own servers and accounts.\n\nYotikz cannot load mods yet, so installing it now would not do anything. This tab will install and set it up once Yotikz's engine can run it without risk to the rest.
-fr Un projet multijoueur communautaire, logiciel libre (GPL-3.0), fait par sa propre équipe. C'est un mod pour le launcher PC du jeu, avec ses propres serveurs et comptes.\n\nYotikz ne peut pas encore charger de mods : l'installer maintenant ne servirait à rien. Cet onglet l'installera et le configurera dès que le moteur de Yotikz pourra le faire tourner sans risque pour le reste.
-de Ein Mehrspielerprojekt der Community, freie Software (GPL-3.0), von einem eigenen Team. Es ist eine Mod für den PC-Launcher des Spiels, mit eigenen Servern und Konten.\n\nYotikz kann noch keine Mods laden, eine Installation würde jetzt also nichts bewirken. Dieser Tab installiert und richtet es ein, sobald die Engine von Yotikz es ohne Risiko für den Rest ausführen kann.
-es Un proyecto multijugador de la comunidad, software libre (GPL-3.0), hecho por su propio equipo. Es un mod para el launcher de PC del juego, con sus propios servidores y cuentas.\n\nYotikz aún no puede cargar mods, así que instalarlo ahora no serviría de nada. Esta pestaña lo instalará y configurará cuando el motor de Yotikz pueda ejecutarlo sin riesgo para lo demás.
-it Un progetto multigiocatore della community, software libero (GPL-3.0), creato dal suo team. È una mod per il launcher PC del gioco, con server e account propri.\n\nYotikz non può ancora caricare mod, quindi installarla ora non servirebbe a nulla. Questa scheda la installerà e configurerà quando il motore di Yotikz potrà eseguirla senza rischi per il resto.
-pt Um projeto multijogador da comunidade, software livre (GPL-3.0), feito pela própria equipe. É um mod para o launcher de PC do jogo, com servidores e contas próprios.\n\nO Yotikz ainda não carrega mods, então instalar agora não faria nada. Esta aba vai instalar e configurar assim que o motor do Yotikz puder rodá-lo sem risco para o resto.
-pl Społecznościowy projekt wieloosobowy, wolne oprogramowanie (GPL-3.0), tworzony przez własny zespół. To mod do launchera PC gry, z własnymi serwerami i kontami.\n\nYotikz nie potrafi jeszcze wczytywać modów, więc instalacja teraz nic by nie dała. Ta karta zainstaluje go i skonfiguruje, gdy silnik Yotikz będzie mógł go uruchomić bez ryzyka dla reszty.
-ru Многопользовательский проект сообщества, свободное ПО (GPL-3.0), его делает своя команда. Это мод для PC-лаунчера игры, со своими серверами и аккаунтами.\n\nYotikz пока не умеет загружать моды, поэтому устанавливать его сейчас бесполезно. Эта вкладка установит и настроит его, как только движок Yotikz сможет запускать его без риска для остального.
-uk Багатокористувацький проєкт спільноти, вільне ПЗ (GPL-3.0), його робить власна команда. Це мод для PC-лаунчера гри, зі своїми серверами й акаунтами.\n\nYotikz поки не вміє завантажувати моди, тож встановлювати його зараз марно. Ця вкладка встановить і налаштує його, щойно рушій Yotikz зможе запускати його без ризику для решти.
-tr Topluluğun çok oyunculu projesi, özgür yazılım (GPL-3.0), kendi ekibi tarafından yapılıyor. Oyunun PC başlatıcısı için bir mod; kendi sunucuları ve hesapları var.\n\nYotikz henüz mod yükleyemiyor, bu yüzden şimdi kurmak bir işe yaramaz. Bu sekme, Yotikz motoru onu geri kalanı riske atmadan çalıştırabildiğinde kurup ayarlayacak.
-nl Een multiplayerproject van de community, vrije software (GPL-3.0), gemaakt door een eigen team. Het is een mod voor de pc-launcher van het spel, met eigen servers en accounts.\n\nYotikz kan nog geen mods laden, dus het nu installeren doet niets. Dit tabblad installeert en stelt het in zodra de engine van Yotikz het zonder risico voor de rest kan draaien.
-ja コミュニティのマルチプレイ プロジェクトで、独自のチームが作る自由ソフトウェア (GPL-3.0) です。ゲームの PC ランチャー用の Mod で、独自のサーバーとアカウントがあります。\n\nYotikz はまだ Mod を読み込めないため、今インストールしても何も起きません。Yotikz のエンジンが他に影響なく動かせるようになったら、このタブでインストールと設定を行います。
-ko 커뮤니티 멀티플레이 프로젝트로, 자체 팀이 만드는 자유 소프트웨어(GPL-3.0)입니다. 게임의 PC 런처용 모드이며 자체 서버와 계정이 있습니다.\n\nYotikz는 아직 모드를 불러올 수 없어서 지금 설치해도 아무 효과가 없습니다. Yotikz 엔진이 다른 부분에 위험 없이 실행할 수 있게 되면 이 탭에서 설치하고 설정합니다.
-zh 一个社区多人游戏项目，自由软件（GPL-3.0），由其独立团队制作。它是游戏 PC 启动器的模组，拥有自己的服务器和账户。\n\nYotikz 目前还不能加载模组，所以现在安装不会有任何作用。等 Yotikz 的引擎能在不影响其他部分的情况下运行它时，此标签页会负责安装和设置。
-
 = Something went wrong? Tell us on GitHub, with what we need to fix it.
 fr Un souci ? Dites-le-nous sur GitHub, avec ce qu'il faut pour le corriger.
 de Etwas ist schiefgelaufen? Sag es uns auf GitHub, mit allem, was wir zum Beheben brauchen.
@@ -3092,3 +3109,65 @@ nl AMD FidelityFX 2.4.0 (FSR-upscaling en framegeneratie op elke kaart)
 ja AMD FidelityFX 2.4.0 (あらゆるカードでの FSR アップスケーリングとフレーム生成)
 ko AMD FidelityFX 2.4.0 (모든 카드에서 FSR 업스케일링과 프레임 생성)
 zh AMD FidelityFX 2.4.0（任何显卡均可用的 FSR 超分辨率与帧生成）
+
+# --- Multiplayer: mods ----------------------------------------------------------------------------
+
+= Installed
+fr Installé
+de Installiert
+es Instalado
+it Installato
+pt Instalado
+pl Zainstalowano
+ru Установлен
+uk Встановлено
+tr Kurulu
+nl Geïnstalleerd
+ja インストール済み
+ko 설치됨
+zh 已安装
+
+= Open mods folder
+fr Ouvrir le dossier mods
+de Mod-Ordner öffnen
+es Abrir carpeta mods
+it Apri la cartella mods
+pt Abrir pasta mods
+pl Otwórz folder mods
+ru Открыть папку mods
+uk Відкрити папку mods
+tr mods klasörünü aç
+nl Map mods openen
+ja mods フォルダーを開く
+ko mods 폴더 열기
+zh 打开 mods 文件夹
+
+= Edit its settings
+fr Modifier ses réglages
+de Einstellungen bearbeiten
+es Editar sus ajustes
+it Modifica le impostazioni
+pt Editar as configurações
+pl Edytuj ustawienia
+ru Изменить настройки
+uk Змінити налаштування
+tr Ayarlarını düzenle
+nl Instellingen bewerken
+ja 設定を編集
+ko 설정 편집
+zh 编辑其设置
+
+= A community multiplayer project, free software (GPL-3.0), made by its own team, with its own servers. Yotikz loads the mods of its mods folder, as larp did: put ReVIved-MP's revived.dll there (from its page), then set the server to join and your name in its settings. Its problems are its team's: report them on its page.
+fr Un projet multijoueur communautaire, logiciel libre (GPL-3.0), fait par sa propre équipe, avec ses propres serveurs. Yotikz charge les mods de son dossier mods, comme le faisait larp : mettez-y le revived.dll de ReVIved-MP (depuis sa page), puis réglez le serveur à rejoindre et votre nom dans ses réglages. Ses problèmes relèvent de son équipe : signalez-les sur sa page.
+de Ein Mehrspielerprojekt der Community, freie Software (GPL-3.0), von einem eigenen Team, mit eigenen Servern. Yotikz lädt die Mods aus seinem mods-Ordner, wie larp es tat: Leg die revived.dll von ReVIved-MP dort ab (von seiner Seite) und trag dann in seinen Einstellungen den Server und deinen Namen ein. Seine Probleme betreffen sein Team: Melde sie auf seiner Seite.
+es Un proyecto multijugador de la comunidad, software libre (GPL-3.0), hecho por su propio equipo, con sus propios servidores. Yotikz carga los mods de su carpeta mods, como hacía larp: pon allí el revived.dll de ReVIved-MP (desde su página) y luego indica en sus ajustes el servidor al que unirte y tu nombre. Sus problemas son de su equipo: infórmalos en su página.
+it Un progetto multigiocatore della community, software libero (GPL-3.0), creato dal suo team, con server propri. Yotikz carica le mod della sua cartella mods, come faceva larp: mettici il revived.dll di ReVIved-MP (dalla sua pagina), poi imposta nelle sue impostazioni il server a cui unirti e il tuo nome. I suoi problemi spettano al suo team: segnalali sulla sua pagina.
+pt Um projeto multijogador da comunidade, software livre (GPL-3.0), feito pela própria equipe, com servidores próprios. O Yotikz carrega os mods da pasta mods, como o larp fazia: coloque lá o revived.dll do ReVIved-MP (pela página dele) e depois defina nas configurações o servidor para entrar e o seu nome. Os problemas dele são da equipe dele: relate-os na página dele.
+pl Społecznościowy projekt wieloosobowy, wolne oprogramowanie (GPL-3.0), tworzony przez własny zespół, z własnymi serwerami. Yotikz wczytuje mody ze swojego folderu mods, tak jak larp: umieść tam revived.dll z ReVIved-MP (z jego strony), a potem ustaw w jego ustawieniach serwer i swoją nazwę. Jego problemy należą do jego zespołu: zgłaszaj je na jego stronie.
+ru Многопользовательский проект сообщества, свободное ПО (GPL-3.0), его делает своя команда, со своими серверами. Yotikz загружает моды из своей папки mods, как это делал larp: положите туда revived.dll из ReVIved-MP (с его страницы), затем укажите в его настройках сервер и своё имя. Его проблемы — забота его команды: сообщайте о них на его странице.
+uk Багатокористувацький проєкт спільноти, вільне ПЗ (GPL-3.0), його робить власна команда, зі своїми серверами. Yotikz завантажує моди зі своєї папки mods, як це робив larp: покладіть туди revived.dll з ReVIved-MP (з його сторінки), потім вкажіть у його налаштуваннях сервер і своє ім'я. Його проблеми — справа його команди: повідомляйте про них на його сторінці.
+tr Topluluğun çok oyunculu projesi, özgür yazılım (GPL-3.0), kendi ekibi tarafından yapılıyor ve kendi sunucuları var. Yotikz, larp gibi mods klasöründeki modları yükler: ReVIved-MP'nin revived.dll dosyasını (sayfasından) oraya koyun, sonra ayarlarında katılacağınız sunucuyu ve adınızı girin. Sorunları kendi ekibine aittir: onları sayfasında bildirin.
+nl Een multiplayerproject van de community, vrije software (GPL-3.0), gemaakt door een eigen team, met eigen servers. Yotikz laadt de mods uit zijn map mods, zoals larp deed: zet de revived.dll van ReVIved-MP daar (van de pagina) en stel daarna in de instellingen de server en je naam in. Problemen ermee zijn voor dat team: meld ze op de pagina.
+ja 独自のチームが作り、独自のサーバーを持つ、コミュニティのマルチプレイ プロジェクトです (自由ソフトウェア、GPL-3.0)。Yotikz は larp と同じく mods フォルダーの Mod を読み込みます。ReVIved-MP の revived.dll (そのページから入手) をそこに置き、設定で参加するサーバーと名前を指定してください。不具合はそのチームの担当です。そのページで報告してください。
+ko 자체 팀이 만들고 자체 서버를 운영하는 커뮤니티 멀티플레이 프로젝트입니다(자유 소프트웨어, GPL-3.0). Yotikz는 larp처럼 mods 폴더의 모드를 불러옵니다. ReVIved-MP의 revived.dll(해당 페이지에서 받기)을 그곳에 넣고, 설정에서 접속할 서버와 이름을 지정하세요. 문제는 해당 팀의 몫이니 그 페이지에 신고하세요.
+zh 一个社区多人游戏项目，自由软件（GPL-3.0），由其独立团队制作，拥有自己的服务器。Yotikz 会像 larp 一样加载其 mods 文件夹中的模组：把 ReVIved-MP 的 revived.dll（从其页面获取）放进去，然后在其设置中填写要加入的服务器和你的名字。它的问题由其团队负责：请在其页面上报告。

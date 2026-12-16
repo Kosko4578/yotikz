@@ -37,7 +37,9 @@ pub fn run(
     yotikz_hle::modules::d3d12x::shader_replace::open().map_err(anyhow::Error::msg)?;
     // DirectStorage's decoded results, beside the translations.
     yotikz_hle::modules::dstorage::use_cache(cfg.cache_subdir("dstorage")?);
-    let image = yotikz_loader::load(&prepared, &images)?;
+    // Mods (`crate::mods`): none, and the image keeps its name and nothing is loaded.
+    let mods = crate::mods::listed();
+    let image = yotikz_loader::load_named(&prepared, &images, &crate::mods::image_name(&prepared.file_name(), &mods))?;
     // The title's watchdog is fed while a draw or dispatch waits for its
     // pipeline (`yotikz_gpu::pipeline`, "wait for every pipeline").
     if let Some(heartbeat) = yotikz_loader::watchdog_heartbeat(image.base(), &prepared.original_hash) {
@@ -163,6 +165,8 @@ pub fn run(
     crate::hooks::speech(&hash, image.base());
     crate::hooks::video_planes(&hash, image.base());
     crate::heap_events::heap_events(&hash, image.base());
+    // After every hook of ours and before the title runs (`crate::mods`).
+    crate::mods::load(&mods);
     let late = LateDlls {
         host: resolver.host.clone(),
         title_dir: title_dir.to_owned(),

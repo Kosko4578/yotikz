@@ -17,6 +17,14 @@ General Public License, version 3 or later. Thank you to them, and to everyone l
   forks of the same base whose findings (changelogs, issues, measurements) pointed at fixes for
   speed and for AMD cards; the fixes were written anew in Yotikz's own code.
 
+## Contributors to Yotikz
+
+- **Skywind** ([codysk](https://github.com/codysk)): FSR frame generation's pacing, both pictures
+  of a frame put at the present and held for their share of it (pull request #1).
+
+The `mods` folder loads the mods larp loaded, as **[ReVIved-MP](https://github.com/ReVIvedMP/ReVIved-MP)**
+by its team (GPL-3.0); none of its code is in Yotikz.
+
 What Yotikz adds: the app (`apps/launcher`); the pipelines a run draws with made and kept at the
 next start, with the lists of its test runs carried in the package; pipelines checked on disk
 without translating their shaders; an automatic texture budget and frame generation's memory let

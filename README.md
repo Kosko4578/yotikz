@@ -19,19 +19,35 @@ comes with its own launcher: unpack it, start it, press PLAY.
 **This repository contains no game files, code or assets.** You need your own copy of the
 game. Yotikz is not affiliated with or endorsed by the game's developer or publisher.
 
-## What's new in v2.9
+## What's new in v2.12 (v2.10, v2.11 and v2.12 in one)
 
-- **More fps in town (about +11%).** The game's heap of shader data is written in place in
-  graphics memory the processor can reach (Resizable BAR), instead of being copied piece by piece:
-  the card no longer waits for those copies.
-- **No more coloured outlines at night** on plants and docks with 8 GB graphics cards.
-- **AMD graphics cards: a safety net in town.** Textures the game lets go stay a few seconds
-  longer, and the log names the large ones, against the card stopping in the ray-traced lighting.
-- **Busy processors (Ryzen 7 5800X class):** frame generation off, the memory profile on
-  (DOCP/EXPO/XMP) and Resizable BAR on help most against crackling sound and drops.
-- From v2.8: AMD no longer stops as the world first draws; from v2.7: `ray_tracing = off` in
-  `options.ini` if an AMD card still stops; from v2.6: AMD textures no longer black; from v2.5:
-  more fps in town, fewer drops, no blocky shadows, `fast_math = max`.
+A big one, so it counts as three versions:
+
+- **A new launcher.** Tabs down the side (Play, Settings, Saves, Check, Multiplayer, Report an
+  issue, About), a dark and a light look that follow Windows, animations drawn at your screen's
+  refresh rate, and **14 languages** (English, French, German, Spanish, Italian, Brazilian
+  Portuguese, Polish, Russian, Ukrainian, Turkish, Dutch, Japanese, Korean, Simplified Chinese),
+  Windows' own first.
+- **Report an issue** opens a GitHub issue already written with your PC, your settings and the
+  end of the last log (your user name taken out of the paths), and copies the whole log to paste.
+- **A mods folder.** The DLLs in `mods\` beside `Yotikz.exe` are loaded into the game as larp
+  loaded its own, once Yotikz's hooks are in. Made for ReVIved-MP's multiplayer (its DLL and
+  settings, from its page; the Multiplayer tab opens both). Nothing changes without the folder;
+  `YOTIKZ_NO_MODS=1` turns it off.
+- **Steadier sound on busy processors:** the game's audio effects and voice decoding run on
+  threads of their own (`YOTIKZ_AUDIO_ASYNC=0`: as before).
+- **Lighter on the processor:** the draw lists reuse what earlier draws built, and the recording
+  threads follow the number of processor threads.
+- **Steadier on 8 GB cards:** the game's streaming budgets follow the card's free video memory.
+- **FSR frame generation paced evenly**, thanks to Skywind (pull request #1).
+- **The check no longer says a 16 GB PC has too little RAM** (Windows keeps part of it for the
+  hardware; the installed amount is read now).
+- **A correction:** v2.9 said "about +11%" in town. That compared runs that did not draw the
+  same amount; at equal draws the direct heap gives about 4%, up to 10% depending on the scene.
+- From v2.9: no coloured outlines at night, an AMD safety net in town; from v2.8: AMD no longer
+  stops as the world first draws; from v2.5: more fps in town, fewer drops.
+
+**Updating keeps your shaders:** nothing in the shader translation changed since v2.6.
 
 Releases are numbered since v2.5: [all releases](https://github.com/Kosko4578/yotikz/releases).
 
@@ -52,13 +68,18 @@ Releases are numbered since v2.5: [all releases](https://github.com/Kosko4578/yo
 - When you agree, it downloads DLSS, Streamline and FSR from NVIDIA's and AMD's own GitHub
   repositories, and checks each file.
 - It writes the NVIDIA driver setting the game needs, with one administrator prompt.
-- A green PLAY starts the game, full screen (or in a window: Settings, Display; Alt+Enter
-  switches in the game).
+- PLAY starts the game, full screen (or in a window: Settings, Display; Alt+Enter switches in
+  the game).
+- Its own look: tabs down the side, dark or light as Windows is (or as you choose), and 14
+  languages, Windows' own first (Settings, Language).
 - **Import saves** brings the saves of another launcher of the game (larp, an earlier Yotikz,
   another fork), found on the PC or in a folder you pick, so you go on where you stopped.
   Yotikz's own saves are copied aside first.
-- A light **check** on the home page: the files the game needs, a folder it can write, free
-  disk space, video memory and RAM. A missing file stops PLAY with what to do.
+- A light **check** (its own tab): the files the game needs, a folder it can write, free disk
+  space, video memory and RAM. A missing file stops PLAY with what to do.
+- **Report an issue:** a GitHub issue already written with your PC, settings and the end of the
+  log, the whole log copied to paste.
+- **Multiplayer:** the `mods` folder and ReVIved-MP's settings, a click away.
 - A settings page holds every option, saved at once.
 - The window can be resized and maximized, and takes a background picture of yours: choose
   one, or drop it on the window.

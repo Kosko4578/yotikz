@@ -74,6 +74,18 @@ const FAILED_START: Duration = Duration::from_secs(60);
 /// one of its pipelines (`play::driver_crashed`), each start without the pipelines it crashed on.
 const DRIVER_RESTARTS: u32 = 10;
 
+/// ReVIved-MP's settings as the Multiplayer tab first writes them (`mods\revived.toml`, read by
+/// its DLL): no server, so it stays off until one is set.
+const REVIVED_SETTINGS: &str = "\
+# ReVIved-MP's settings (its page: https://github.com/ReVIvedMP/ReVIved-MP).
+# The server to join, as its host gives it (host:port); with none, ReVIved-MP stays off.
+server = \"\"
+# Your name in the game, 1 to 24 characters.
+name = \"player\"
+# The server's password, if it has one.
+password = \"\"
+";
+
 /// Messages the app's threads send its window.
 const REPAINT: u32 = WM_APP;
 /// The first start's questions, once the PC and the driver are known.
@@ -153,6 +165,10 @@ enum Hit {
     Toast,
     /// The sidebar's button that makes the launcher dark or light.
     Theme,
+    /// The mods folder (made if it is not there).
+    OpenMods,
+    /// ReVIved-MP's settings, `mods\revived.toml`, in Notepad (written first if there are none).
+    EditMod,
     /// The animation of what is new in this version, again.
     WhatsNew,
     /// A settings row, and whether the click goes back a value.
@@ -1357,6 +1373,18 @@ fn click(hwnd: HWND, hit: Hit) {
         }
         Hit::CloseMenu => close_menu(hwnd),
         Hit::Toast => motion::dismiss(),
+        Hit::OpenMods => {
+            let dir = app(|a| page::mods_folder(a));
+            let _ = std::fs::create_dir_all(&dir);
+            open(hwnd, &dir, None);
+        }
+        Hit::EditMod => {
+            let file = app(|a| page::mods_folder(a).join("revived.toml"));
+            if !file.is_file() {
+                let _ = std::fs::write(&file, REVIVED_SETTINGS);
+            }
+            open(hwnd, &file, Some("notepad.exe"));
+        }
         Hit::Theme => {
             let dark = app(|a| a.dark);
             set_appearance(hwnd, if dark { prefs::Appearance::Light } else { prefs::Appearance::Dark });

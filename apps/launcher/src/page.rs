@@ -388,7 +388,14 @@ pub(crate) fn targets(a: &App) -> Vec<(Hit, [i32; 4])> {
                 t.push((Hit::Download, row(5)));
             }
         }
-        View::Multiplayer => t.push((Hit::Link(REVIVED), card_button(single_card(w, 236), 0, Some(44)))),
+        View::Multiplayer => {
+            let r = single_card(w, 236);
+            t.push((Hit::Link(REVIVED), card_button(r, 0, Some(196))));
+            t.push((Hit::OpenMods, card_button(r, 1, Some(196))));
+            if revived_installed(a) {
+                t.push((Hit::EditMod, card_button(r, 2, Some(196))));
+            }
+        }
         View::Report => {
             let card = single_card(w, 196);
             t.push((Hit::Report, card_button(card, 1, Some(150))));
@@ -1170,21 +1177,39 @@ fn paint_check(c: &mut Canvas, a: &App) {
     }
 }
 
+/// The mods folder beside the launcher, where the layer loads them from (`yotikz::mods`).
+pub(crate) fn mods_folder(a: &App) -> std::path::PathBuf {
+    a.layout.here.join("mods")
+}
+
+/// Whether ReVIved-MP's DLL is in the mods folder.
+fn revived_installed(a: &App) -> bool {
+    mods_folder(a).join("revived.dll").is_file()
+}
+
 fn paint_multiplayer(c: &mut Canvas, a: &App) {
     let th = theme(a);
+    let hover = a.hover;
     page_heading(c, a, t("Multiplayer"), t("Play with others, through ReVIved-MP."));
     let r = single_card(a.size.0, 236);
     card(c, &th, r);
     let (x, top) = (r[0] as f32, r[1] as f32);
     c.text("ReVIved-MP", [x + 24.0, top + 18.0, x + 400.0, top + 46.0], 18.0, 800, th.text, 1.0, Align::Left);
-    // Its state, in a pill.
-    let pill = [x + 150.0, top + 22.0, x + 262.0, top + 44.0];
-    c.fill(pill, th.warn, 0.14, 11.0);
-    c.text(t("Not installed"), pill, 12.0, 700, th.warn, 1.0, Align::Center);
-    button(c, &th, card_button(r, 0, Some(44)), t("Open its page"), a.hover == Some(Hit::Link(REVIVED)), false);
+    // Its state, in a pill: there or not in the mods folder.
+    let installed = revived_installed(a);
+    let (state, colour) = if installed { (t("Installed"), th.success) } else { (t("Not installed"), th.warn) };
+    let width = c.text_width(state, 12.0, 700) + 28.0;
+    let pill = [x + 150.0, top + 22.0, x + 150.0 + width, top + 44.0];
+    c.fill(pill, colour, 0.14, 11.0);
+    c.text(state, pill, 12.0, 700, colour, 1.0, Align::Center);
+    button(c, &th, card_button(r, 0, Some(196)), t("Open its page"), hover == Some(Hit::Link(REVIVED)), false);
+    button(c, &th, card_button(r, 1, Some(196)), t("Open mods folder"), hover == Some(Hit::OpenMods), !installed);
+    if installed {
+        button(c, &th, card_button(r, 2, Some(196)), t("Edit its settings"), hover == Some(Hit::EditMod), true);
+    }
     c.text_in(
-        t("A community multiplayer project, free software (GPL-3.0), made by its own team. It is a mod for the game's PC launcher, with its own servers and accounts.\n\nYotikz cannot load mods yet, so installing it now would not do anything. This tab will install and set it up once Yotikz's engine can run it without risk to the rest."),
-        [x + 24.0, top + 66.0, r[2] as f32 - 24.0, r[3] as f32 - 16.0],
+        t("A community multiplayer project, free software (GPL-3.0), made by its own team, with its own servers. Yotikz loads the mods of its mods folder, as larp did: put ReVIved-MP's revived.dll there (from its page), then set the server to join and your name in its settings. Its problems are its team's: report them on its page."),
+        [x + 24.0, top + 60.0, r[2] as f32 - 24.0, top + 170.0],
         13.0,
         400,
         th.soft,
