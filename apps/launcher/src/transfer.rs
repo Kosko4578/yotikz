@@ -157,6 +157,11 @@ pub fn transfer(from: &Path, here: &Path, stamp: &str) -> Result<Done, String> {
         std::fs::copy(from.join("bindings.ini"), here.join("bindings.ini")).map_err(|e| format!("bindings.ini could not be copied: {e}"))?;
         done.bindings = true;
     }
+    // The launcher's own preferences, with the options (an earlier launcher may have none).
+    let prefs = crate::prefs::file(from);
+    if prefs.is_file() {
+        std::fs::copy(&prefs, crate::prefs::file(here)).map_err(|e| format!("launcher.ini could not be copied: {e}"))?;
+    }
     if let Some(picture) = crate::picture::file(from)
         && let Some(name) = picture.file_name()
     {

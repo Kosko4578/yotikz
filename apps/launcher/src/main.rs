@@ -31,6 +31,7 @@ mod options;
 mod page;
 mod picture;
 mod play;
+mod prefs;
 mod saves;
 mod system;
 mod transfer;
@@ -57,7 +58,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     KillTimer, MINMAXINFO, MSG, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW, SM_CXSCREEN, SM_CYSCREEN,
     SW_MINIMIZE, SW_RESTORE, SW_SHOW, SetCursor, SetForegroundWindow, SetProcessDPIAware, SetTimer, ShowWindow,
     TranslateMessage, WM_APP, WM_CLOSE, WM_DESTROY, WM_DROPFILES, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_SIZE, WM_TIMER, WNDCLASSEXW, WS_EX_ACCEPTFILES, WS_OVERLAPPEDWINDOW,
+    WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_SETTINGCHANGE, WM_SIZE, WM_TIMER, WNDCLASSEXW, WS_EX_ACCEPTFILES, WS_OVERLAPPEDWINDOW,
 };
 
 /// The app's name, on its window and its messages.
@@ -160,6 +161,11 @@ struct App {
     tab_since: Instant,
     /// Until when the pages move, with [`MOVE_TIMER`].
     moving_until: Instant,
+    /// The launcher's appearance chosen ([`prefs`]), whether it is dark now, and since when (the
+    /// colours go from the other theme to this one).
+    appearance: prefs::Appearance,
+    dark: bool,
+    theme_since: Instant,
     hover: Option<Hit>,
     /// The window's client area, at 96 dots an inch.
     size: (i32, i32),
@@ -273,6 +279,7 @@ fn start() -> Result<(), String> {
     let options = Options::parse(&options_text).map_err(|why| {
         format!("{}: {why}\n\nCorrect that line, or delete the file to start from the defaults.", layout.options().display())
     })?;
+    let appearance = prefs::read(&layout.here).appearance;
     let mut state = App {
         layout,
         options,
@@ -291,6 +298,9 @@ fn start() -> Result<(), String> {
         tab_from: View::Home,
         tab_since: Instant::now(),
         moving_until: Instant::now(),
+        appearance,
+        dark: appearance.dark(),
+        theme_since: Instant::now().checked_sub(Duration::from_secs(5)).unwrap_or_else(Instant::now),
         hover: None,
         size: FIRST_SIZE,
         background: None,
@@ -817,6 +827,33 @@ fn show_tab(hwnd: HWND, view: View) {
     }
 }
 
+/// Takes up the appearance chosen, or Windows' where it is Windows' (which may have changed): the
+/// colours go to the other theme if it changed, and the title bar follows.
+fn follow_appearance(hwnd: HWND) {
+    let (dark, changed) = app(|a| {
+        let dark = a.appearance.dark();
+        let changed = dark != a.dark;
+        if changed {
+            a.dark = dark;
+            a.theme_since = Instant::now();
+        }
+        (dark, changed)
+    });
+    title_bar(hwnd, dark);
+    if changed {
+        moving(hwnd, Duration::from_millis(page::THEME_MS as u64 + 40));
+    }
+}
+
+/// A dark or a light title bar, as the page is (Windows 10 20H1 and later; older ones keep theirs).
+fn title_bar(hwnd: HWND, dark: bool) {
+    let dark = i32::from(dark);
+    // SAFETY: the app's own window; the value is an i32 of the size given.
+    unsafe {
+        DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE as u32, std::ptr::from_ref(&dark).cast(), size_of::<i32>() as u32)
+    };
+}
+
 /// Has the pages drawn again about 60 times a second for `long` from now.
 fn moving(hwnd: HWND, long: Duration) {
     app(|a| a.moving_until = a.moving_until.max(Instant::now() + long));
@@ -1136,6 +1173,18 @@ fn click(hwnd: HWND, hit: Hit) {
             a.background_number += 1;
             a.note = "Background removed.".to_owned();
         }),
+        Hit::Row(page::APPEARANCE_ROW, back) => {
+            let all = prefs::Appearance::ALL;
+            let (here, chosen) = app(|a| {
+                let at = all.iter().position(|&x| x == a.appearance).unwrap_or(0);
+                a.appearance = all[if back { (at + all.len() - 1) % all.len() } else { (at + 1) % all.len() }];
+                (a.layout.here.clone(), a.appearance)
+            });
+            if let Err(e) = prefs::write(&here, &prefs::Prefs { appearance: chosen }) {
+                app(|a| a.note = e);
+            }
+            follow_appearance(hwnd);
+        }
         Hit::Row(i, back) => app(|a| {
             step(&mut a.options, i, back);
             a.save();
@@ -1315,6 +1364,8 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                 }
                 return 0;
             }
+            // Windows' colours changed: the launcher follows them if it is to.
+            WM_SETTINGCHANGE => follow_appearance(hwnd),
             WM_CLOSE => {
                 DestroyWindow(hwnd);
                 return 0;
@@ -1378,9 +1429,7 @@ fn window() {
             return;
         }
         WINDOW.store(hwnd as usize, Ordering::Relaxed);
-        // A dark title bar, as the page is (Windows 10 20H1 and later; older ones keep theirs).
-        let dark: i32 = 1;
-        DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE as u32, std::ptr::from_ref(&dark).cast(), size_of::<i32>() as u32);
+        title_bar(hwnd, app(|a| a.dark));
         ShowWindow(hwnd, SW_SHOW);
         SetForegroundWindow(hwnd);
         moving(hwnd, Duration::from_millis(400));

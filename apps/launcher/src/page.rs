@@ -3,12 +3,13 @@
 //! tab's page at the right. Every place is worked out from the window's size at 96 dots an inch
 //! (`App::size`), so the window can be resized and maximized.
 //!
-//! What moves: the tab's mark slides to the tab chosen and stretches on its way, and a page comes
+//! What moves: the colours from one theme to the other, the tab's mark slides to the tab chosen and stretches on its way, and a page comes
 //! in from clear and a little below; the animation over the page ([`intro`]) is drawn last.
 
 use std::time::Instant;
 
 use crate::options::ADDONS;
+use crate::prefs::Appearance;
 use crate::system::Driver;
 use crate::ui::{Align, Canvas, Rect};
 use crate::{App, GameState, Hit, Showing, View, intro, play};
@@ -29,22 +30,117 @@ pub(crate) const REPOSITORY: &str = "https://github.com/Kosko4578/yotikz";
 pub(crate) const CREDITS: &str = "https://github.com/Kosko4578/yotikz/blob/main/CREDITS.md";
 pub(crate) const REVIVED: &str = "https://github.com/ReVIvedMP/ReVIved-MP";
 
-// Colours, `0xRRGGBB`.
-const BACK_TOP: u32 = 0x111724;
-const BACK_BOTTOM: u32 = 0x05070B;
-const BLACK: u32 = 0x000000;
-const WHITE: u32 = 0xF0F4FA;
-const SOFT: u32 = 0xBEC7D6;
-const DIM: u32 = 0x8C96A8;
-const GREEN: u32 = 0x22C55E;
-const GREEN_HOT: u32 = 0x4ADE80;
-const GREY: u32 = 0x464E5C;
-const INK: u32 = 0x05160C;
-const BLUE: u32 = 0x60AAF5;
-const WARN: u32 = 0xF0B654;
-const RED: u32 = 0xF87171;
-/// The animation's card, which its text comes in from.
-const CARD: u32 = 0x0E141F;
+/// The launcher's colours (`0xRRGGBB`) and see-through shares, as Apple's systems have theirs:
+/// greys rather than black, a blue for what is clicked, and the usual green, orange and red for
+/// what is well, to look at, or wrong.
+#[derive(Clone, Copy)]
+pub(crate) struct Theme {
+    /// The window's gradient where there is no picture.
+    back_top: u32,
+    back_bottom: u32,
+    /// The colour of the shades over the picture where text stands, and how strong they are.
+    shade: u32,
+    shade_alpha: f32,
+    side: u32,
+    side_alpha: f32,
+    card: u32,
+    card_alpha: f32,
+    /// The animation's card, and how much it dims the page under it.
+    intro: u32,
+    veil: f32,
+    text: u32,
+    soft: u32,
+    dim: u32,
+    accent: u32,
+    accent_hot: u32,
+    on_accent: u32,
+    disabled: u32,
+    warn: u32,
+    danger: u32,
+    success: u32,
+}
+
+const DARK: Theme = Theme {
+    back_top: 0x2A2A2E,
+    back_bottom: 0x18181B,
+    shade: 0x141416,
+    shade_alpha: 0.8,
+    side: 0x1C1C1E,
+    side_alpha: 0.84,
+    card: 0x2C2C2E,
+    card_alpha: 0.74,
+    intro: 0x2C2C2E,
+    veil: 0.55,
+    text: 0xF5F5F7,
+    soft: 0xC7C7CC,
+    dim: 0x8E8E93,
+    accent: 0x0A84FF,
+    accent_hot: 0x409CFF,
+    on_accent: 0xFFFFFF,
+    disabled: 0x48484A,
+    warn: 0xFF9F0A,
+    danger: 0xFF453A,
+    success: 0x30D158,
+};
+
+const LIGHT: Theme = Theme {
+    back_top: 0xF2F2F7,
+    back_bottom: 0xE3E3E8,
+    shade: 0xF2F2F7,
+    shade_alpha: 0.85,
+    side: 0xFFFFFF,
+    side_alpha: 0.72,
+    card: 0xFFFFFF,
+    card_alpha: 0.88,
+    intro: 0xFFFFFF,
+    veil: 0.28,
+    text: 0x1C1C1E,
+    soft: 0x3A3A3C,
+    dim: 0x8E8E93,
+    accent: 0x007AFF,
+    accent_hot: 0x3395FF,
+    on_accent: 0xFFFFFF,
+    disabled: 0xD1D1D6,
+    warn: 0xD36B00,
+    danger: 0xFF3B30,
+    success: 0x34C759,
+};
+
+/// How long the colours take to go from one theme to the other, in milliseconds.
+pub(crate) const THEME_MS: f32 = 360.0;
+
+/// The colours now: the theme `a` has, or on the way to it from the other after a change.
+fn theme(a: &App) -> Theme {
+    let (from, to) = if a.dark { (LIGHT, DARK) } else { (DARK, LIGHT) };
+    let k = ease_out(ms_since(a.theme_since) / THEME_MS);
+    if k >= 1.0 {
+        return to;
+    }
+    let c = |x: u32, y: u32| intro::mix(x, y, k);
+    let l = |x: f32, y: f32| lerp(x, y, k);
+    Theme {
+        back_top: c(from.back_top, to.back_top),
+        back_bottom: c(from.back_bottom, to.back_bottom),
+        shade: c(from.shade, to.shade),
+        shade_alpha: l(from.shade_alpha, to.shade_alpha),
+        side: c(from.side, to.side),
+        side_alpha: l(from.side_alpha, to.side_alpha),
+        card: c(from.card, to.card),
+        card_alpha: l(from.card_alpha, to.card_alpha),
+        intro: c(from.intro, to.intro),
+        veil: l(from.veil, to.veil),
+        text: c(from.text, to.text),
+        soft: c(from.soft, to.soft),
+        dim: c(from.dim, to.dim),
+        accent: c(from.accent, to.accent),
+        accent_hot: c(from.accent_hot, to.accent_hot),
+        on_accent: c(from.on_accent, to.on_accent),
+        disabled: c(from.disabled, to.disabled),
+        warn: c(from.warn, to.warn),
+        danger: c(from.danger, to.danger),
+        success: c(from.success, to.success),
+    }
+}
 
 /// The tabs, top to bottom, with their names.
 pub(crate) const TABS: [(View, &str); 7] = [
@@ -153,7 +249,9 @@ pub(crate) struct SettingsPage {
     pub(crate) value: (i32, i32),
 }
 
-pub(crate) const ROWS: usize = 12;
+pub(crate) const ROWS: usize = 13;
+/// The settings row of the launcher's appearance ([`crate::prefs`]), not an option of the game.
+pub(crate) const APPEARANCE_ROW: usize = 12;
 const ROW_H: i32 = 34;
 
 pub(crate) fn settings_page(w: i32) -> SettingsPage {
@@ -331,10 +429,19 @@ fn row(a: &App, i: usize) -> (&'static str, String, &'static str) {
         8 => ("Display", if o.fullscreen { "Full screen" } else { "Window" }.to_owned(), "Alt+Enter switches in the game"),
         9 => ("Key bindings", "Edit".to_owned(), "bindings.ini, in Notepad"),
         10 => ("Game folder", if o.game_dir.is_empty() { "Choose".to_owned() } else { o.game_dir.clone() }, ""),
-        _ => (
+        11 => (
             "Background picture",
             if a.background.is_some() { "Change".to_owned() } else { "Choose".to_owned() },
             "or drop a picture on the window",
+        ),
+        _ => (
+            "Appearance",
+            match a.appearance {
+                Appearance::System => format!("As Windows ({})", if a.dark { "dark" } else { "light" }),
+                Appearance::Dark => "Dark".to_owned(),
+                Appearance::Light => "Light".to_owned(),
+            },
+            "the launcher's colours",
         ),
     }
 }
@@ -342,7 +449,7 @@ fn row(a: &App, i: usize) -> (&'static str, String, &'static str) {
 // --- Drawing -------------------------------------------------------------------------------
 
 /// The window's colour under everything.
-pub(crate) const BACK: u32 = BACK_BOTTOM;
+pub(crate) const BACK: u32 = DARK.back_bottom;
 
 /// Draws the window as `a` is now.
 pub(crate) fn paint(c: &mut Canvas, a: &App) {
@@ -368,33 +475,36 @@ pub(crate) fn paint(c: &mut Canvas, a: &App) {
 
 /// The picture (or the gradient) over the whole window, with shades where text stands.
 fn backdrop(c: &mut Canvas, a: &App) {
+    let th = theme(a);
     let (w, h) = (a.size.0 as f32, a.size.1 as f32);
     let all = [0.0, 0.0, w, h];
     match &a.background {
         Some(p) => c.picture(a.background_number, p, all, 1.0),
         None => {
-            c.gradient(all, (BACK_TOP, 1.0), (BACK_BOTTOM, 1.0), true, 0.0);
-            // A faint green light from the top, PLAY's colour.
-            c.gradient([0.0, 0.0, w, h * 0.55], (GREEN, 0.05), (GREEN, 0.0), true, 0.0);
+            c.gradient(all, (th.back_top, 1.0), (th.back_bottom, 1.0), true, 0.0);
+            // A faint light from the top, in the colour of what is clicked.
+            c.gradient([0.0, 0.0, w, h * 0.55], (th.accent, 0.05), (th.accent, 0.0), true, 0.0);
         }
     }
     let side = SIDE as f32;
-    c.gradient([side, 0.0, w, 140.0], (BLACK, 0.55), (BLACK, 0.0), true, 0.0);
-    c.gradient([side, h * 0.4, w, h], (BLACK, 0.0), (BLACK, 0.9), true, 0.0);
-    c.gradient([side, 0.0, side + (w - side) * 0.6, h], (BLACK, 0.6), (BLACK, 0.0), false, 0.0);
+    let s = th.shade_alpha;
+    c.gradient([side, 0.0, w, 140.0], (th.shade, 0.55 * s), (th.shade, 0.0), true, 0.0);
+    c.gradient([side, h * 0.4, w, h], (th.shade, 0.0), (th.shade, 0.9 * s), true, 0.0);
+    c.gradient([side, 0.0, side + (w - side) * 0.6, h], (th.shade, 0.6 * s), (th.shade, 0.0), false, 0.0);
 }
 
 /// The sidebar: the name, the tabs with the chosen one's mark, and the link to the logs.
 fn sidebar(c: &mut Canvas, a: &App) {
+    let th = theme(a);
     let h = a.size.1 as f32;
     let side = SIDE as f32;
-    c.fill([0.0, 0.0, side, h], BLACK, 0.62, 0.0);
-    c.fill([side - 1.0, 0.0, side, h], WHITE, 0.06, 0.0);
-    // The mark: a green square with PLAY's triangle, and the name and version beside it.
-    c.fill([24.0, 30.0, 52.0, 58.0], GREEN, 1.0, 8.0);
-    c.polygon(&[(34.5, 37.5), (44.5, 44.0), (34.5, 50.5)], INK, 1.0, 0.0);
-    c.text("YOTIKZ", [64.0, 28.0, side - 12.0, 48.0], 18.0, 900, WHITE, 1.0, Align::Left);
-    c.text(&format!("version {}", intro::RELEASE), [64.0, 46.0, side - 12.0, 62.0], 12.0, 400, DIM, 1.0, Align::Left);
+    c.fill([0.0, 0.0, side, h], th.side, th.side_alpha, 0.0);
+    c.fill([side - 1.0, 0.0, side, h], th.text, 0.08, 0.0);
+    // The mark: a square with PLAY's triangle, and the name and version beside it.
+    c.fill([24.0, 30.0, 52.0, 58.0], th.accent, 1.0, 8.0);
+    c.polygon(&[(34.5, 37.5), (44.5, 44.0), (34.5, 50.5)], th.on_accent, 1.0, 0.0);
+    c.text("YOTIKZ", [64.0, 28.0, side - 12.0, 48.0], 18.0, 900, th.text, 1.0, Align::Left);
+    c.text(&format!("version {}", intro::RELEASE), [64.0, 46.0, side - 12.0, 62.0], 12.0, 400, th.dim, 1.0, Align::Left);
 
     // The chosen tab's mark slides from the tab before: its leading edge ahead of its trailing
     // one, so it stretches on its way and settles.
@@ -403,23 +513,23 @@ fn sidebar(c: &mut Canvas, a: &App) {
     let (lead, lag) = (ease_out(t * 1.7), ease_out(t));
     let (top_k, bottom_k) = if to[1] >= from[1] { (lag, lead) } else { (lead, lag) };
     let (top, bottom) = (lerp(from[1], to[1], top_k), lerp(from[3], to[3], bottom_k));
-    c.fill([from[0], top, from[2], bottom], WHITE, 0.09, 10.0);
-    c.fill([from[0], top + 10.0, from[0] + 3.0, bottom - 10.0], GREEN, 1.0, 1.5);
+    c.fill([from[0], top, from[2], bottom], th.text, 0.08, 10.0);
+    c.fill([from[0], top + 10.0, from[0] + 3.0, bottom - 10.0], th.accent, 1.0, 1.5);
 
     for (i, (v, name)) in TABS.iter().enumerate() {
         let r = f(tab(i));
         let chosen = a.view == *v;
         if !chosen && a.hover == Some(Hit::Tab(*v)) {
-            c.fill(r, WHITE, 0.04, 10.0);
+            c.fill(r, th.text, 0.04, 10.0);
         }
         let mid = (r[1] + r[3]) / 2.0;
-        icon(c, *v, r[0] + 24.0, mid, if chosen { GREEN } else { SOFT }, if chosen { 1.0 } else { 0.85 });
-        let colour = if chosen { WHITE } else { SOFT };
+        icon(c, *v, r[0] + 24.0, mid, if chosen { th.accent } else { th.soft }, if chosen { 1.0 } else { 0.85 });
+        let colour = if chosen { th.text } else { th.soft };
         c.text(name, [r[0] + 46.0, r[1], r[2] - 8.0, r[3]], 14.0, if chosen { 700 } else { 500 }, colour, 1.0, Align::Left);
     }
 
     let logs = f(logs_link(a.size.1));
-    let colour = if a.hover == Some(Hit::OpenLogs) { BLUE } else { DIM };
+    let colour = if a.hover == Some(Hit::OpenLogs) { th.accent } else { th.dim };
     // A page with its lines.
     let (x, y) = (logs[0] + 6.0, (logs[1] + logs[3]) / 2.0);
     c.outline([x - 5.0, y - 7.0, x + 5.0, y + 7.0], colour, 1.0, 2.0, 1.4);
@@ -470,45 +580,47 @@ fn icon(c: &mut Canvas, v: View, x: f32, y: f32, rgb: u32, alpha: f32) {
 }
 
 /// A button: PLAY's green (`primary`), or see-through.
-fn button(c: &mut Canvas, r: [i32; 4], label: &str, hot: bool, primary: bool) {
+fn button(c: &mut Canvas, th: &Theme, r: [i32; 4], label: &str, hot: bool, primary: bool) {
     let r = f(r);
     if primary {
-        c.fill(r, if hot { GREEN_HOT } else { GREEN }, 1.0, 10.0);
-        c.text(label, r, 14.0, 700, INK, 1.0, Align::Center);
+        c.fill(r, if hot { th.accent_hot } else { th.accent }, 1.0, 10.0);
+        c.text(label, r, 14.0, 700, th.on_accent, 1.0, Align::Center);
     } else {
-        c.fill(r, WHITE, if hot { 0.16 } else { 0.08 }, 10.0);
-        c.outline(r, WHITE, 0.1, 10.0, 1.0);
-        c.text(label, r, 14.0, 600, WHITE, 1.0, Align::Center);
+        c.fill(r, th.text, if hot { 0.16 } else { 0.08 }, 10.0);
+        c.outline(r, th.text, 0.1, 10.0, 1.0);
+        c.text(label, r, 14.0, 600, th.text, 1.0, Align::Center);
     }
 }
 
 /// A see-through card.
-fn card(c: &mut Canvas, r: [i32; 4]) {
+fn card(c: &mut Canvas, th: &Theme, r: [i32; 4]) {
     let r = f(r);
-    c.fill(r, BLACK, 0.52, 14.0);
-    c.outline(r, WHITE, 0.07, 14.0, 1.0);
+    c.fill(r, th.card, th.card_alpha, 14.0);
+    c.outline(r, th.text, 0.07, 14.0, 1.0);
 }
 
 /// A card's title and its text under it, which wraps; `room` is kept free at its right.
-fn card_text(c: &mut Canvas, r: [i32; 4], title: &str, text: &str, room: i32) {
+fn card_text(c: &mut Canvas, th: &Theme, r: [i32; 4], title: &str, text: &str, room: i32) {
     let (x0, x1) = ((r[0] + 24) as f32, (r[2] - room) as f32);
     let top = r[1] as f32;
-    c.text(title, [x0, top + 16.0, x1, top + 42.0], 16.0, 700, WHITE, 1.0, Align::Left);
-    c.text_in(text, [x0, top + 48.0, x1, r[3] as f32 - 12.0], 13.0, 400, SOFT, 1.0, Align::Left, true);
+    c.text(title, [x0, top + 16.0, x1, top + 42.0], 16.0, 700, th.text, 1.0, Align::Left);
+    c.text_in(text, [x0, top + 48.0, x1, r[3] as f32 - 12.0], 13.0, 400, th.soft, 1.0, Align::Left, true);
 }
 
 /// A page's heading and the line under it.
 fn page_heading(c: &mut Canvas, a: &App, title: &str, line: &str) {
+    let th = theme(a);
     let (t, l) = heading(a.size.0);
-    c.text(title, f(t), 28.0, 800, WHITE, 1.0, Align::Left);
-    c.text(line, f(l), 14.0, 400, SOFT, 1.0, Align::Left);
+    c.text(title, f(t), 28.0, 800, th.text, 1.0, Align::Left);
+    c.text(line, f(l), 14.0, 400, th.soft, 1.0, Align::Left);
 }
 
 fn paint_home(c: &mut Canvas, a: &App) {
+    let th = theme(a);
     let hover = a.hover;
     let g = home(a.size.0, a.size.1);
-    c.text("YOTIKZ", f(g.title), 64.0, 900, WHITE, 1.0, Align::Left);
-    c.text("Compatibility layer, made for average PCs", f(g.subtitle), 16.0, 400, SOFT, 1.0, Align::Left);
+    c.text("YOTIKZ", f(g.title), 64.0, 900, th.text, 1.0, Align::Left);
+    c.text("Compatibility layer, made for average PCs", f(g.subtitle), 16.0, 400, th.soft, 1.0, Align::Left);
     let (label, ready) = if a.running {
         ("RUNNING", false)
     } else if a.downloading.is_some() {
@@ -524,13 +636,13 @@ fn paint_home(c: &mut Canvas, a: &App) {
     if ready {
         let hot = hover == Some(Hit::Play);
         if hot {
-            c.fill([play[0] - 6.0, play[1] - 6.0, play[2] + 6.0, play[3] + 6.0], GREEN, 0.18, 18.0);
+            c.fill([play[0] - 6.0, play[1] - 6.0, play[2] + 6.0, play[3] + 6.0], th.accent, 0.18, 18.0);
         }
-        c.fill(play, if hot { GREEN_HOT } else { GREEN }, 1.0, 14.0);
-        c.text(label, play, 28.0, 800, INK, 1.0, Align::Center);
+        c.fill(play, if hot { th.accent_hot } else { th.accent }, 1.0, 14.0);
+        c.text(label, play, 28.0, 800, th.on_accent, 1.0, Align::Center);
     } else {
-        c.fill(play, GREY, 0.78, 14.0);
-        c.text(label, play, 22.0, 800, SOFT, 1.0, Align::Center);
+        c.fill(play, th.disabled, 0.78, 14.0);
+        c.text(label, play, 22.0, 800, th.soft, 1.0, Align::Center);
     }
     let note = if !a.note.is_empty() {
         a.note.as_str()
@@ -539,10 +651,10 @@ fn paint_home(c: &mut Canvas, a: &App) {
     } else {
         ""
     };
-    c.text(note, f(g.note), 13.0, 400, SOFT, 1.0, Align::Left);
+    c.text(note, f(g.note), 13.0, 400, th.soft, 1.0, Align::Left);
 
     // This PC's state, on a see-through card.
-    card(c, g.card);
+    card(c, &th, g.card);
     let pc = a.pc.as_ref();
     let rows: [(&str, String, u32, Option<Hit>); 5] = [
         (
@@ -552,7 +664,7 @@ fn paint_home(c: &mut Canvas, a: &App) {
                 GameState::Found => a.options.game_dir.clone(),
                 GameState::NotFound => "Not found: click to choose its program".to_owned(),
             },
-            if a.game == GameState::NotFound { WARN } else { WHITE },
+            if a.game == GameState::NotFound { th.warn } else { th.text },
             Some(Hit::PickGame),
         ),
         (
@@ -569,10 +681,10 @@ fn paint_home(c: &mut Canvas, a: &App) {
                     )
                 },
             ),
-            WHITE,
+            th.text,
             None,
         ),
-        ("DLSS / FSR", libraries_line(a), if a.absent.is_empty() { WHITE } else { WARN }, Some(Hit::Download)),
+        ("DLSS / FSR", libraries_line(a), if a.absent.is_empty() { th.text } else { th.warn }, Some(Hit::Download)),
         ("Driver", driver_line(a), driver_colour(a), Some(Hit::SetDriver)),
         (
             "Check",
@@ -582,15 +694,15 @@ fn paint_home(c: &mut Canvas, a: &App) {
                 Some([one]) => one.text.clone(),
                 Some([first, rest @ ..]) => format!("{}  (+{} more: click)", first.text, rest.len()),
             },
-            if a.checks.as_ref().is_some_and(|c| !c.is_empty()) { WARN } else { WHITE },
+            if a.checks.as_ref().is_some_and(|c| !c.is_empty()) { th.warn } else { th.text },
             Some(Hit::Check),
         ),
     ];
     for (i, (label, value, colour, hit)) in rows.iter().enumerate() {
         let r = f(g.rows[i]);
         let over = hit.is_some() && hover == *hit;
-        c.text(label, [r[0], r[1], r[0] + 96.0, r[3]], 12.0, 700, DIM, 1.0, Align::Left);
-        let colour = if over { BLUE } else { *colour };
+        c.text(label, [r[0], r[1], r[0] + 96.0, r[3]], 12.0, 700, th.dim, 1.0, Align::Left);
+        let colour = if over { th.accent } else { *colour };
         c.text(value, [r[0] + 100.0, r[1], r[2], r[3]], 13.0, if over { 700 } else { 400 }, colour, 1.0, Align::Left);
     }
 }
@@ -626,14 +738,16 @@ fn driver_line(a: &App) -> String {
 }
 
 fn driver_colour(a: &App) -> u32 {
-    if matches!(a.driver, Some(Driver::NeedsAdmin | Driver::Failed)) { WARN } else { WHITE }
+    let th = theme(a);
+    if matches!(a.driver, Some(Driver::NeedsAdmin | Driver::Failed)) { th.warn } else { th.text }
 }
 
 fn paint_settings(c: &mut Canvas, a: &App) {
+    let th = theme(a);
     let hover = a.hover;
     let g = settings_page(a.size.0);
     page_heading(c, a, "Settings", "Saved at once, used at the next PLAY.");
-    card(c, g.panel);
+    card(c, &th, g.panel);
     let p = f(g.panel);
     let (v0, v1) = (g.value.0 as f32, g.value.1 as f32);
     for (i, &r) in g.rows.iter().enumerate() {
@@ -644,26 +758,26 @@ fn paint_settings(c: &mut Canvas, a: &App) {
             || (i == 10 && hover == Some(Hit::PickGame))
             || (i == 11 && matches!(hover, Some(Hit::Background | Hit::ClearBackground)));
         if over {
-            c.fill([r[0] - 10.0, r[1], r[2] + 10.0, r[3]], WHITE, 0.07, 8.0);
+            c.fill([r[0] - 10.0, r[1], r[2] + 10.0, r[3]], th.text, 0.07, 8.0);
         }
-        c.text(name, [r[0], r[1], r[0] + 210.0, r[3]], 14.0, 600, WHITE, 1.0, Align::Left);
-        c.text(what, [r[0] + 214.0, r[1], v0 - 8.0, r[3]], 12.0, 400, DIM, 1.0, Align::Left);
+        c.text(name, [r[0], r[1], r[0] + 210.0, r[3]], 14.0, 600, th.text, 1.0, Align::Left);
+        c.text(what, [r[0] + 214.0, r[1], v0 - 8.0, r[3]], 12.0, 400, th.dim, 1.0, Align::Left);
         match i {
-            0..=8 => {
+            0..=8 | APPEARANCE_ROW => {
                 let side = |back: bool| matches!(hover, Some(Hit::Row(n, b)) if n == i && b == back);
-                c.text("\u{2039}", [v0, r[1], v0 + 20.0, r[3]], 20.0, 700, if side(true) { WHITE } else { BLUE }, 1.0, Align::Left);
-                c.text("\u{203a}", [v1 - 20.0, r[1], v1, r[3]], 20.0, 700, if side(false) { WHITE } else { BLUE }, 1.0, Align::Right);
-                c.text(&value, [v0 + 20.0, r[1], v1 - 20.0, r[3]], 14.0, 600, GREEN, 1.0, Align::Center);
+                c.text("\u{2039}", [v0, r[1], v0 + 20.0, r[3]], 20.0, 700, if side(true) { th.accent } else { th.dim }, 1.0, Align::Left);
+                c.text("\u{203a}", [v1 - 20.0, r[1], v1, r[3]], 20.0, 700, if side(false) { th.accent } else { th.dim }, 1.0, Align::Right);
+                c.text(&value, [v0 + 20.0, r[1], v1 - 20.0, r[3]], 14.0, 600, th.accent, 1.0, Align::Center);
             }
             11 => {
                 let mid = (v0 + v1) / 2.0;
                 if a.background.is_some() {
-                    let colour = if hover == Some(Hit::ClearBackground) { WARN } else { DIM };
+                    let colour = if hover == Some(Hit::ClearBackground) { th.warn } else { th.dim };
                     c.text("Remove", [v0, r[1], mid, r[3]], 13.0, 600, colour, 1.0, Align::Left);
                 }
-                c.text(&value, [mid, r[1], v1, r[3]], 13.0, 600, BLUE, 1.0, Align::Right);
+                c.text(&value, [mid, r[1], v1, r[3]], 13.0, 600, th.accent, 1.0, Align::Right);
             }
-            _ => c.text(&value, [v0 - 120.0, r[1], v1, r[3]], 13.0, 600, BLUE, 1.0, Align::Right),
+            _ => c.text(&value, [v0 - 120.0, r[1], v1, r[3]], 13.0, 600, th.accent, 1.0, Align::Right),
         }
     }
     c.text(
@@ -671,66 +785,66 @@ fn paint_settings(c: &mut Canvas, a: &App) {
         [p[0] + 24.0, p[3] - 44.0, p[2] - 24.0, p[3] - 14.0],
         12.0,
         400,
-        SOFT,
+        th.soft,
         1.0,
         Align::Left,
     );
 }
 
 fn paint_saves(c: &mut Canvas, a: &App) {
+    let th = theme(a);
     let hover = a.hover;
     page_heading(c, a, "Saves", "Your progress, where it comes from, and the picture behind these pages.");
     let [import, folder, background] = saves_page(a.size.0);
-    card(c, import);
-    card_text(
-        c,
-        import,
+    card(c, &th, import);
+    card_text(c, &th, import,
         "Bring your saves",
         "From an earlier Yotikz (everything it kept: options, saves, key bindings, DLSS and FSR, caches) or from another launcher on this PC.",
         200,
     );
     let label = if a.looking_for_saves { "Looking..." } else { "Import" };
-    button(c, card_button(import, 0, None), label, hover == Some(Hit::ImportSaves), true);
+    button(c, &th, card_button(import, 0, None), label, hover == Some(Hit::ImportSaves), true);
 
-    card(c, folder);
+    card(c, &th, folder);
     let data = a.layout.data();
-    card_text(c, folder, "Yotikz's saves", &data.to_string_lossy(), 200);
-    button(c, card_button(folder, 0, None), "Open folder", hover == Some(Hit::OpenSaves), false);
+    card_text(c, &th, folder, "Yotikz's saves", &data.to_string_lossy(), 200);
+    button(c, &th, card_button(folder, 0, None), "Open folder", hover == Some(Hit::OpenSaves), false);
 
-    card(c, background);
+    card(c, &th, background);
     let line = if a.background.is_some() {
         "Behind every page. Drop another picture on the window to change it."
     } else {
         "None yet: choose one, or drop a picture on the window."
     };
-    card_text(c, background, "Background picture", line, 360);
+    card_text(c, &th, background, "Background picture", line, 360);
     let choose = if a.background.is_some() { "Change" } else { "Choose" };
-    button(c, card_button(background, 0, None), choose, hover == Some(Hit::Background), false);
+    button(c, &th, card_button(background, 0, None), choose, hover == Some(Hit::Background), false);
     if a.background.is_some() {
-        button(c, card_button(background, 1, None), "Remove", hover == Some(Hit::ClearBackground), false);
+        button(c, &th, card_button(background, 1, None), "Remove", hover == Some(Hit::ClearBackground), false);
     }
 }
 
 fn paint_check(c: &mut Canvas, a: &App) {
+    let th = theme(a);
     let hover = a.hover;
     page_heading(c, a, "Check", "The install and this PC, looked at at the start and before each PLAY.");
     let problems = a.checks.as_deref().unwrap_or(&[]);
     let shown = problems.len().min(problems_room(a.size.1));
     let (summary, pc) = check_page(a.size.0, shown);
-    card(c, summary);
+    card(c, &th, summary);
     let s = f(summary);
     // A green ring with its tick when all is well; else a triangle, red if the game cannot start.
     let blocking = problems.iter().filter(|p| p.blocking).count();
     let (x, y) = (s[0] + 46.0, s[1] + 46.0);
     match (&a.checks, problems.is_empty()) {
-        (None, _) => c.ring(x, y, 16.0, DIM, 1.0, 2.5),
+        (None, _) => c.ring(x, y, 16.0, th.dim, 1.0, 2.5),
         (Some(_), true) => {
-            c.disc(x, y, 18.0, GREEN, 0.16);
-            c.ring(x, y, 18.0, GREEN, 1.0, 2.5);
-            c.polyline(&[(x - 8.0, y + 0.5), (x - 2.5, y + 6.0), (x + 8.5, y - 6.0)], 1.0, GREEN, 1.0, 3.0);
+            c.disc(x, y, 18.0, th.success, 0.16);
+            c.ring(x, y, 18.0, th.success, 1.0, 2.5);
+            c.polyline(&[(x - 8.0, y + 0.5), (x - 2.5, y + 6.0), (x + 8.5, y - 6.0)], 1.0, th.success, 1.0, 3.0);
         }
         (Some(_), false) => {
-            let colour = if blocking > 0 { RED } else { WARN };
+            let colour = if blocking > 0 { th.danger } else { th.warn };
             let triangle = [(x, y - 17.0), (x + 18.0, y + 14.0), (x - 18.0, y + 14.0)];
             c.polygon(&triangle, colour, 0.16, 0.0);
             c.polygon(&triangle, colour, 1.0, 2.5);
@@ -750,53 +864,54 @@ fn paint_check(c: &mut Canvas, a: &App) {
     } else {
         "Each below, the ones that stop the game first."
     };
-    c.text(&title, [s[0] + 84.0, s[1] + 22.0, s[2] - 190.0, s[1] + 48.0], 17.0, 700, WHITE, 1.0, Align::Left);
-    c.text(line, [s[0] + 84.0, s[1] + 48.0, s[2] - 190.0, s[1] + 70.0], 13.0, 400, SOFT, 1.0, Align::Left);
-    button(c, card_button(summary, 0, Some(46)), "Check again", hover == Some(Hit::Check), false);
+    c.text(&title, [s[0] + 84.0, s[1] + 22.0, s[2] - 190.0, s[1] + 48.0], 17.0, 700, th.text, 1.0, Align::Left);
+    c.text(line, [s[0] + 84.0, s[1] + 48.0, s[2] - 190.0, s[1] + 70.0], 13.0, 400, th.soft, 1.0, Align::Left);
+    button(c, &th, card_button(summary, 0, Some(46)), "Check again", hover == Some(Hit::Check), false);
     let mut ordered: Vec<&crate::check::Problem> = problems.iter().collect();
     ordered.sort_by_key(|p| !p.blocking);
     let more = problems.len() - shown;
     for (i, p) in ordered.iter().take(shown).enumerate() {
         let top = s[1] + 86.0 + (i as i32 * PROBLEM_ROW) as f32;
         let last = i + 1 == shown && more > 0;
-        c.disc(s[0] + 46.0, top + 13.0, 3.5, if p.blocking { RED } else { WARN }, 1.0);
+        c.disc(s[0] + 46.0, top + 13.0, 3.5, if p.blocking { th.danger } else { th.warn }, 1.0);
         let text = if last { format!("{} more: click to see them all", more + 1) } else { p.text.clone() };
-        let ink = if last && hover == Some(Hit::CheckList) { BLUE } else { SOFT };
+        let ink = if last && hover == Some(Hit::CheckList) { th.accent } else { th.soft };
         c.text(&text, [s[0] + 60.0, top, s[2] - 24.0, top + 26.0], 13.0, 400, ink, 1.0, Align::Left);
     }
 
-    card(c, pc);
+    card(c, &th, pc);
     let p = f(pc);
     let info = a.pc.as_ref();
     let gb = |mb: u64| format!("{:.0} GB", mb as f64 / 1024.0);
     let rows: [(&str, String, u32, Option<Hit>); 6] = [
-        ("Graphics card", info.map_or_else(|| "Reading...".to_owned(), |p| p.card.clone()), WHITE, None),
-        ("Video memory", info.map_or_else(String::new, |p| gb(p.vram_mb)), WHITE, None),
-        ("Memory", info.map_or_else(String::new, |p| gb(p.ram_mb)), WHITE, None),
-        ("Settings made for", a.preset.name().to_owned(), WHITE, None),
+        ("Graphics card", info.map_or_else(|| "Reading...".to_owned(), |p| p.card.clone()), th.text, None),
+        ("Video memory", info.map_or_else(String::new, |p| gb(p.vram_mb)), th.text, None),
+        ("Memory", info.map_or_else(String::new, |p| gb(p.ram_mb)), th.text, None),
+        ("Settings made for", a.preset.name().to_owned(), th.text, None),
         ("Driver", driver_line(a), driver_colour(a), Some(Hit::SetDriver)),
-        ("DLSS / FSR", libraries_line(a), if a.absent.is_empty() { WHITE } else { WARN }, Some(Hit::Download)),
+        ("DLSS / FSR", libraries_line(a), if a.absent.is_empty() { th.text } else { th.warn }, Some(Hit::Download)),
     ];
     for (i, (label, value, colour, hit)) in rows.iter().enumerate() {
         let top = p[1] + 14.0 + i as f32 * 32.0;
         let over = hit.is_some() && hover == *hit;
-        c.text(label, [p[0] + 24.0, top, p[0] + 180.0, top + 32.0], 12.0, 700, DIM, 1.0, Align::Left);
-        let colour = if over { BLUE } else { *colour };
+        c.text(label, [p[0] + 24.0, top, p[0] + 180.0, top + 32.0], 12.0, 700, th.dim, 1.0, Align::Left);
+        let colour = if over { th.accent } else { *colour };
         c.text(value, [p[0] + 184.0, top, p[2] - 24.0, top + 32.0], 13.0, if over { 700 } else { 400 }, colour, 1.0, Align::Left);
     }
 }
 
 fn paint_multiplayer(c: &mut Canvas, a: &App) {
+    let th = theme(a);
     page_heading(c, a, "Multiplayer", "Play with others, through ReVIved-MP.");
     let r = single_card(a.size.0, 236);
-    card(c, r);
+    card(c, &th, r);
     let (x, top) = (r[0] as f32, r[1] as f32);
-    c.text("ReVIved-MP", [x + 24.0, top + 18.0, x + 400.0, top + 46.0], 18.0, 800, WHITE, 1.0, Align::Left);
+    c.text("ReVIved-MP", [x + 24.0, top + 18.0, x + 400.0, top + 46.0], 18.0, 800, th.text, 1.0, Align::Left);
     // Its state, in a pill.
     let pill = [x + 150.0, top + 22.0, x + 262.0, top + 44.0];
-    c.fill(pill, WARN, 0.14, 11.0);
-    c.text("Not installed", pill, 12.0, 700, WARN, 1.0, Align::Center);
-    button(c, card_button(r, 0, Some(44)), "Open its page", a.hover == Some(Hit::Link(REVIVED)), false);
+    c.fill(pill, th.warn, 0.14, 11.0);
+    c.text("Not installed", pill, 12.0, 700, th.warn, 1.0, Align::Center);
+    button(c, &th, card_button(r, 0, Some(44)), "Open its page", a.hover == Some(Hit::Link(REVIVED)), false);
     c.text_in(
         "A community multiplayer project, free software (GPL-3.0), made by its own team. It is a mod for the game's PC \
          launcher, with its own servers and accounts.\n\nYotikz cannot load mods yet, so installing it now would not do \
@@ -804,7 +919,7 @@ fn paint_multiplayer(c: &mut Canvas, a: &App) {
         [x + 24.0, top + 66.0, r[2] as f32 - 24.0, r[3] as f32 - 16.0],
         13.0,
         400,
-        SOFT,
+        th.soft,
         1.0,
         Align::Left,
         true,
@@ -812,45 +927,45 @@ fn paint_multiplayer(c: &mut Canvas, a: &App) {
 }
 
 fn paint_report(c: &mut Canvas, a: &App) {
+    let th = theme(a);
     let hover = a.hover;
     page_heading(c, a, "Report an issue", "Something went wrong? Tell us on GitHub, with what we need to fix it.");
     let r = single_card(a.size.0, 196);
-    card(c, r);
-    card_text(
-        c,
-        r,
+    card(c, &th, r);
+    card_text(c, &th, r,
         "A new issue on Yotikz's GitHub, already written",
         "It opens in your browser with this PC, your settings and the end of the last log already in it, your user \
          name taken out of the paths. Add what happened and send it. The logs folder opens too: drag play.log into \
          the issue for the whole log.",
         24,
     );
-    button(c, card_button(r, 1, Some(150)), "Report on GitHub", hover == Some(Hit::Report), true);
-    button(c, card_button(r, 0, Some(150)), "Open logs", hover == Some(Hit::OpenLogs), false);
+    button(c, &th, card_button(r, 1, Some(150)), "Report on GitHub", hover == Some(Hit::Report), true);
+    button(c, &th, card_button(r, 0, Some(150)), "Open logs", hover == Some(Hit::OpenLogs), false);
 }
 
 fn paint_about(c: &mut Canvas, a: &App) {
+    let th = theme(a);
     let hover = a.hover;
     page_heading(c, a, "About", "");
     let r = single_card(a.size.0, 208);
-    card(c, r);
+    card(c, &th, r);
     let (x, top) = (r[0] as f32, r[1] as f32);
     let title = format!("Yotikz {}", intro::RELEASE);
-    c.text(&title, [x + 24.0, top + 18.0, r[2] as f32 - 24.0, top + 50.0], 22.0, 800, WHITE, 1.0, Align::Left);
+    c.text(&title, [x + 24.0, top + 18.0, r[2] as f32 - 24.0, top + 50.0], 22.0, 800, th.text, 1.0, Align::Left);
     c.text_in(
         "A compatibility layer, made for average PCs: it translates the game's shaders for your graphics card and \
          runs it on Windows. Free software, made by yotikz_0; its layer is built on larp and VIctory.",
         [x + 24.0, top + 54.0, r[2] as f32 - 24.0, top + 128.0],
         13.0,
         400,
-        SOFT,
+        th.soft,
         1.0,
         Align::Left,
         true,
     );
-    button(c, card_button(r, 2, Some(162)), "What's new", hover == Some(Hit::WhatsNew), false);
-    button(c, card_button(r, 1, Some(162)), "GitHub", hover == Some(Hit::Link(REPOSITORY)), false);
-    button(c, card_button(r, 0, Some(162)), "Credits", hover == Some(Hit::Link(CREDITS)), false);
+    button(c, &th, card_button(r, 2, Some(162)), "What's new", hover == Some(Hit::WhatsNew), false);
+    button(c, &th, card_button(r, 1, Some(162)), "GitHub", hover == Some(Hit::Link(REPOSITORY)), false);
+    button(c, &th, card_button(r, 0, Some(162)), "Credits", hover == Some(Hit::Link(CREDITS)), false);
 }
 
 /// The height of a line of the animation's card.
@@ -870,28 +985,29 @@ pub(crate) fn intro_place(a: &App, showing: &Showing) -> ([i32; 4], [i32; 4]) {
 /// The animation over the page ([`intro`]) where it is now: the page dimmed, the card risen into
 /// place, its heading, its lines coming in one after the other, and its button.
 fn paint_intro(c: &mut Canvas, a: &App, showing: &Showing) {
+    let th = theme(a);
     let (pw, ph) = (a.size.0 as f32, a.size.1 as f32);
     let (kicker, title, subtitle, items) = intro::content(showing.kind);
     let k = intro::look(ms_since(showing.began), items.len(), showing.closing.map(ms_since));
     if k.dim <= 0.0 {
         return;
     }
-    let ink = |colour: u32, share: f32| intro::mix(CARD, colour, share);
+    let ink = |colour: u32, share: f32| intro::mix(th.intro, colour, share);
     // The card rises 28 into place.
     let rise = (1.0 - k.card) * 28.0;
     let (place, button) = intro_place(a, showing);
     let [x, y, right, bottom] = f(place);
     let (w, h, y) = (right - x, bottom - y, y + rise);
     let button = [button[0] as f32, button[1] as f32 + rise, button[2] as f32, button[3] as f32 + rise];
-    c.fill([0.0, 0.0, pw, ph], BLACK, k.dim * 0.67, 0.0);
-    c.fill([x, y, x + w, y + h], CARD, k.card * 0.95, 16.0);
-    c.fill([x + 24.0, y, x + w - 24.0, y + 3.0], GREEN, k.card, 0.0);
+    c.fill([0.0, 0.0, pw, ph], 0x000000, k.dim * th.veil, 0.0);
+    c.fill([x, y, x + w, y + h], th.intro, k.card * 0.95, 16.0);
+    c.fill([x + 24.0, y, x + w - 24.0, y + 3.0], th.accent, k.card, 0.0);
     // The heading settles 10 down into place.
     let lift = (1.0 - k.heading) * 10.0;
     let left = Align::Left;
-    c.text(kicker, [x + 32.0, y + 24.0 + lift, x + w - 32.0, y + 42.0 + lift], 12.0, 800, ink(GREEN, k.heading), 1.0, left);
-    c.text(title, [x + 32.0, y + 44.0 + lift, x + w - 32.0, y + 80.0 + lift], 26.0, 800, ink(WHITE, k.heading), 1.0, left);
-    c.text(subtitle, [x + 32.0, y + 82.0 + lift, x + w - 32.0, y + 102.0 + lift], 13.0, 400, ink(SOFT, k.heading), 1.0, left);
+    c.text(kicker, [x + 32.0, y + 24.0 + lift, x + w - 32.0, y + 42.0 + lift], 12.0, 800, ink(th.accent, k.heading), 1.0, left);
+    c.text(title, [x + 32.0, y + 44.0 + lift, x + w - 32.0, y + 80.0 + lift], 26.0, 800, ink(th.text, k.heading), 1.0, left);
+    c.text(subtitle, [x + 32.0, y + 82.0 + lift, x + w - 32.0, y + 102.0 + lift], 13.0, 400, ink(th.soft, k.heading), 1.0, left);
     for (i, (item, &share)) in items.iter().zip(&k.items).enumerate() {
         if share <= 0.0 {
             continue;
@@ -899,17 +1015,17 @@ fn paint_intro(c: &mut Canvas, a: &App, showing: &Showing) {
         let top = y + 122.0 + (i as i32 * INTRO_ROW) as f32;
         // Each line slides 18 in from the left as it comes.
         let dx = (1.0 - share) * 18.0;
-        c.disc(x + 38.0 + dx, top + 15.0, 4.0, ink(GREEN, share), 1.0);
-        c.text(item.title, [x + 54.0 + dx, top, x + w - 32.0, top + 24.0], 15.0, 700, ink(WHITE, share), 1.0, left);
-        c.text(item.line, [x + 54.0 + dx, top + 23.0, x + w - 32.0, top + 43.0], 13.0, 400, ink(SOFT, share), 1.0, left);
+        c.disc(x + 38.0 + dx, top + 15.0, 4.0, ink(th.accent, share), 1.0);
+        c.text(item.title, [x + 54.0 + dx, top, x + w - 32.0, top + 24.0], 15.0, 700, ink(th.text, share), 1.0, left);
+        c.text(item.line, [x + 54.0 + dx, top + 23.0, x + w - 32.0, top + 43.0], 13.0, 400, ink(th.soft, share), 1.0, left);
     }
     // The button that closes it, last, once the lines are in.
     if k.button > 0.0 {
         let hot = a.hover == Some(Hit::CloseIntro);
-        c.fill(button, if hot { GREEN_HOT } else { GREEN }, k.button, 10.0);
-        c.text("Continue", button, 16.0, 800, intro::mix(GREEN, INK, k.button), 1.0, Align::Center);
+        c.fill(button, if hot { th.accent_hot } else { th.accent }, k.button, 10.0);
+        c.text("Continue", button, 16.0, 800, intro::mix(th.accent, th.on_accent, k.button), 1.0, Align::Center);
         let hint = [x + 32.0, button[1], button[0] - 16.0, button[3]];
-        c.text("or press Enter", hint, 12.0, 400, ink(DIM, k.button), 1.0, Align::Right);
+        c.text("or press Enter", hint, 12.0, 400, ink(th.dim, k.button), 1.0, Align::Right);
     }
 }
 
