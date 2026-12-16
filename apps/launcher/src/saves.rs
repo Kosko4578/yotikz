@@ -276,9 +276,9 @@ fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
 pub fn age(written: SystemTime) -> String {
     let days = SystemTime::now().duration_since(written).map_or(0, |d| d.as_secs() / 86_400);
     match days {
-        0 => "today".to_owned(),
-        1 => "yesterday".to_owned(),
-        n => format!("{n} days ago"),
+        0 => crate::lang::t("today").to_owned(),
+        1 => crate::lang::t("yesterday").to_owned(),
+        n => crate::lang::tf("{0} days ago", &[&n]),
     }
 }
 

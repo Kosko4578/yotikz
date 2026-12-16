@@ -1,0 +1,3094 @@
+# The launcher's words in its 13 other languages (lang.rs): a block for each English text as the
+# code writes it (`= text`), then `code text` for each language. \n is a new line; {0}, {1} are
+# the values put in. A text the code shows must have its block (the tests say which are missing).
+
+# --- Tabs and sidebar ---------------------------------------------------------------------------
+
+= Play
+fr Jouer
+de Spielen
+es Jugar
+it Gioca
+pt Jogar
+pl Graj
+ru Играть
+uk Грати
+tr Oyna
+nl Spelen
+ja プレイ
+ko 플레이
+zh 开始游戏
+
+= Settings
+fr Paramètres
+de Einstellungen
+es Ajustes
+it Impostazioni
+pt Configurações
+pl Ustawienia
+ru Настройки
+uk Налаштування
+tr Ayarlar
+nl Instellingen
+ja 設定
+ko 설정
+zh 设置
+
+= Saves
+fr Sauvegardes
+de Spielstände
+es Partidas
+it Salvataggi
+pt Saves
+pl Zapisy
+ru Сохранения
+uk Збереження
+tr Kayıtlar
+nl Opslagen
+ja セーブ
+ko 저장 데이터
+zh 存档
+
+= Check
+fr Vérification
+de Prüfung
+es Comprobación
+it Verifica
+pt Verificação
+pl Sprawdzanie
+ru Проверка
+uk Перевірка
+tr Kontrol
+nl Controle
+ja チェック
+ko 점검
+zh 检查
+
+= Multiplayer
+fr Multijoueur
+de Mehrspieler
+es Multijugador
+it Multigiocatore
+pt Multijogador
+pl Tryb wieloosobowy
+ru Мультиплеер
+uk Мультиплеєр
+tr Çok oyunculu
+nl Multiplayer
+ja マルチプレイ
+ko 멀티플레이
+zh 多人游戏
+
+= Report an issue
+fr Signaler un problème
+de Problem melden
+es Informar de un problema
+it Segnala un problema
+pt Relatar um problema
+pl Zgłoś problem
+ru Сообщить о проблеме
+uk Повідомити про проблему
+tr Sorun bildir
+nl Probleem melden
+ja 問題を報告
+ko 문제 신고
+zh 报告问题
+
+= About
+fr À propos
+de Über
+es Acerca de
+it Informazioni
+pt Sobre
+pl O programie
+ru О программе
+uk Про програму
+tr Hakkında
+nl Over
+ja 情報
+ko 정보
+zh 关于
+
+= version {0}
+fr version {0}
+de Version {0}
+es versión {0}
+it versione {0}
+pt versão {0}
+pl wersja {0}
+ru версия {0}
+uk версія {0}
+tr sürüm {0}
+nl versie {0}
+ja バージョン {0}
+ko 버전 {0}
+zh 版本 {0}
+
+= Open logs
+fr Ouvrir les logs
+de Protokolle öffnen
+es Abrir registros
+it Apri i log
+pt Abrir logs
+pl Otwórz logi
+ru Открыть журналы
+uk Відкрити журнали
+tr Kayıtları aç
+nl Logboeken openen
+ja ログを開く
+ko 로그 열기
+zh 打开日志
+
+# --- Play page ------------------------------------------------------------------------------------
+
+= Compatibility layer, made for average PCs
+fr Couche de compatibilité, faite pour les PC moyens
+de Kompatibilitätsschicht für durchschnittliche PCs
+es Capa de compatibilidad, hecha para PC normales
+it Livello di compatibilità, fatto per PC medi
+pt Camada de compatibilidade feita para PCs comuns
+pl Warstwa zgodności stworzona dla przeciętnych PC
+ru Слой совместимости для обычных ПК
+uk Шар сумісності для звичайних ПК
+tr Ortalama PC'ler için uyumluluk katmanı
+nl Compatibiliteitslaag, gemaakt voor gewone pc's
+ja 一般的な PC のための互換レイヤー
+ko 평범한 PC를 위한 호환성 레이어
+zh 为普通电脑打造的兼容层
+
+= PLAY
+fr JOUER
+de SPIELEN
+es JUGAR
+it GIOCA
+pt JOGAR
+pl GRAJ
+ru ИГРАТЬ
+uk ГРАТИ
+tr OYNA
+nl SPELEN
+ja プレイ
+ko 플레이
+zh 开始
+
+= RUNNING
+fr EN COURS
+de LÄUFT
+es EN CURSO
+it IN CORSO
+pt EM EXECUÇÃO
+pl URUCHOMIONA
+ru ЗАПУЩЕНА
+uk ЗАПУЩЕНА
+tr ÇALIŞIYOR
+nl BEZIG
+ja 実行中
+ko 실행 중
+zh 运行中
+
+= DOWNLOADING...
+fr TÉLÉCHARGEMENT...
+de LÄDT HERUNTER...
+es DESCARGANDO...
+it DOWNLOAD...
+pt BAIXANDO...
+pl POBIERANIE...
+ru ЗАГРУЗКА...
+uk ЗАВАНТАЖЕННЯ...
+tr İNDİRİLİYOR...
+nl DOWNLOADEN...
+ja ダウンロード中...
+ko 다운로드 중...
+zh 下载中...
+
+= SEARCHING...
+fr RECHERCHE...
+de SUCHE...
+es BUSCANDO...
+it RICERCA...
+pt PROCURANDO...
+pl SZUKANIE...
+ru ПОИСК...
+uk ПОШУК...
+tr ARANIYOR...
+nl ZOEKEN...
+ja 検索中...
+ko 찾는 중...
+zh 搜索中...
+
+= GAME NOT FOUND
+fr JEU INTROUVABLE
+de SPIEL NICHT GEFUNDEN
+es JUEGO NO ENCONTRADO
+it GIOCO NON TROVATO
+pt JOGO NÃO ENCONTRADO
+pl NIE ZNALEZIONO GRY
+ru ИГРА НЕ НАЙДЕНА
+uk ГРУ НЕ ЗНАЙДЕНО
+tr OYUN BULUNAMADI
+nl SPEL NIET GEVONDEN
+ja ゲームが見つかりません
+ko 게임을 찾을 수 없음
+zh 未找到游戏
+
+= Ready. The first start prepares the game's shaders while it loads; later starts reuse them.
+fr Prêt. Le premier lancement prépare les shaders du jeu pendant le chargement ; les suivants les réutilisent.
+de Bereit. Der erste Start bereitet die Shader des Spiels beim Laden vor; spätere Starts verwenden sie wieder.
+es Listo. El primer inicio prepara los shaders del juego mientras carga; los siguientes los reutilizan.
+it Pronto. Il primo avvio prepara gli shader del gioco durante il caricamento; i successivi li riutilizzano.
+pt Pronto. A primeira execução prepara os shaders do jogo enquanto carrega; as seguintes os reutilizam.
+pl Gotowe. Pierwsze uruchomienie przygotowuje shadery gry podczas wczytywania; kolejne używają ich ponownie.
+ru Готово. Первый запуск готовит шейдеры игры во время загрузки; следующие используют их повторно.
+uk Готово. Перший запуск готує шейдери гри під час завантаження; наступні використовують їх повторно.
+tr Hazır. İlk başlatma, oyun yüklenirken gölgelendiricileri hazırlar; sonrakiler bunları yeniden kullanır.
+nl Klaar. De eerste start bereidt de shaders van het spel voor tijdens het laden; latere starts gebruiken ze opnieuw.
+ja 準備完了。初回起動ではロード中にゲームのシェーダーを準備し、次回以降は再利用します。
+ko 준비 완료. 첫 실행은 로딩 중에 게임 셰이더를 준비하고, 이후 실행은 이를 재사용합니다.
+zh 就绪。首次启动会在加载时准备游戏着色器，之后的启动会直接复用。
+
+= The game is running. In the game: F9 performance, F10 settings.
+fr Le jeu tourne. En jeu : F9 performances, F10 paramètres.
+de Das Spiel läuft. Im Spiel: F9 Leistung, F10 Einstellungen.
+es El juego está en marcha. En el juego: F9 rendimiento, F10 ajustes.
+it Il gioco è in esecuzione. Nel gioco: F9 prestazioni, F10 impostazioni.
+pt O jogo está rodando. No jogo: F9 desempenho, F10 configurações.
+pl Gra działa. W grze: F9 wydajność, F10 ustawienia.
+ru Игра запущена. В игре: F9 — производительность, F10 — настройки.
+uk Гра запущена. У грі: F9 — продуктивність, F10 — налаштування.
+tr Oyun çalışıyor. Oyunda: F9 performans, F10 ayarlar.
+nl Het spel draait. In het spel: F9 prestaties, F10 instellingen.
+ja ゲーム実行中。ゲーム内で F9 でパフォーマンス、F10 で設定。
+ko 게임 실행 중. 게임에서 F9는 성능, F10은 설정입니다.
+zh 游戏正在运行。游戏中按 F9 查看性能，按 F10 打开设置。
+
+= Game
+fr Jeu
+de Spiel
+es Juego
+it Gioco
+pt Jogo
+pl Gra
+ru Игра
+uk Гра
+tr Oyun
+nl Spel
+ja ゲーム
+ko 게임
+zh 游戏
+
+= Looking for the game on this PC...
+fr Recherche du jeu sur ce PC...
+de Suche das Spiel auf diesem PC...
+es Buscando el juego en este PC...
+it Ricerca del gioco su questo PC...
+pt Procurando o jogo neste PC...
+pl Szukanie gry na tym PC...
+ru Поиск игры на этом ПК...
+uk Пошук гри на цьому ПК...
+tr Oyun bu bilgisayarda aranıyor...
+nl Het spel zoeken op deze pc...
+ja この PC でゲームを検索中...
+ko 이 PC에서 게임을 찾는 중...
+zh 正在此电脑上查找游戏...
+
+= Not found: click to choose its program
+fr Introuvable : cliquez pour choisir son programme
+de Nicht gefunden: klicken, um das Programm zu wählen
+es No encontrado: haz clic para elegir su programa
+it Non trovato: clicca per scegliere il suo programma
+pt Não encontrado: clique para escolher o programa
+pl Nie znaleziono: kliknij, aby wybrać program
+ru Не найдена: нажмите, чтобы выбрать её программу
+uk Не знайдено: натисніть, щоб вибрати її програму
+tr Bulunamadı: programını seçmek için tıklayın
+nl Niet gevonden: klik om het programma te kiezen
+ja 見つかりません: クリックしてプログラムを選択
+ko 찾을 수 없음: 클릭하여 프로그램을 선택하세요
+zh 未找到：点击选择其程序
+
+= This PC
+fr Ce PC
+de Dieser PC
+es Este PC
+it Questo PC
+pt Este PC
+pl Ten PC
+ru Этот ПК
+uk Цей ПК
+tr Bu PC
+nl Deze pc
+ja この PC
+ko 이 PC
+zh 此电脑
+
+= Reading the graphics card...
+fr Lecture de la carte graphique...
+de Grafikkarte wird gelesen...
+es Leyendo la tarjeta gráfica...
+it Lettura della scheda grafica...
+pt Lendo a placa de vídeo...
+pl Odczyt karty graficznej...
+ru Чтение видеокарты...
+uk Зчитування відеокарти...
+tr Ekran kartı okunuyor...
+nl Videokaart uitlezen...
+ja グラフィックカードを読み取り中...
+ko 그래픽 카드를 읽는 중...
+zh 正在读取显卡...
+
+= Driver
+fr Pilote
+de Treiber
+es Controlador
+it Driver
+pt Driver
+pl Sterownik
+ru Драйвер
+uk Драйвер
+tr Sürücü
+nl Stuurprogramma
+ja ドライバー
+ko 드라이버
+zh 驱动
+
+= Checking the install...
+fr Vérification de l'installation...
+de Installation wird geprüft...
+es Comprobando la instalación...
+it Verifica dell'installazione...
+pt Verificando a instalação...
+pl Sprawdzanie instalacji...
+ru Проверка установки...
+uk Перевірка встановлення...
+tr Kurulum kontrol ediliyor...
+nl Installatie controleren...
+ja インストールを確認中...
+ko 설치를 점검하는 중...
+zh 正在检查安装...
+
+= No problem found
+fr Aucun problème trouvé
+de Kein Problem gefunden
+es No se encontró ningún problema
+it Nessun problema trovato
+pt Nenhum problema encontrado
+pl Nie znaleziono problemów
+ru Проблем не найдено
+uk Проблем не знайдено
+tr Sorun bulunamadı
+nl Geen problemen gevonden
+ja 問題は見つかりませんでした
+ko 문제가 없습니다
+zh 未发现问题
+
+= {0}  (+{1} more: click)
+fr {0}  (+{1} autres : cliquez)
+de {0}  (+{1} weitere: klicken)
+es {0}  (+{1} más: haz clic)
+it {0}  (+{1} altri: clicca)
+pt {0}  (+{1} outros: clique)
+pl {0}  (+{1} więcej: kliknij)
+ru {0}  (ещё {1}: нажмите)
+uk {0}  (ще {1}: натисніть)
+tr {0}  (+{1} tane daha: tıklayın)
+nl {0}  (+{1} meer: klik)
+ja {0}  (ほか {1} 件: クリック)
+ko {0}  (외 {1}개: 클릭)
+zh {0}  (还有 {1} 项：点击查看)
+
+= Graphics card
+fr Carte graphique
+de Grafikkarte
+es Tarjeta gráfica
+it Scheda grafica
+pt Placa de vídeo
+pl Karta graficzna
+ru Видеокарта
+uk Відеокарта
+tr Ekran kartı
+nl Videokaart
+ja グラフィックカード
+ko 그래픽 카드
+zh 显卡
+
+= Downloading {0}
+fr Téléchargement : {0}
+de Lädt herunter: {0}
+es Descargando {0}
+it Download: {0}
+pt Baixando {0}
+pl Pobieranie: {0}
+ru Загрузка: {0}
+uk Завантаження: {0}
+tr İndiriliyor: {0}
+nl Downloaden: {0}
+ja ダウンロード中: {0}
+ko 다운로드 중: {0}
+zh 正在下载：{0}
+
+= DLSS, Streamline and FSR ready
+fr DLSS, Streamline et FSR prêts
+de DLSS, Streamline und FSR bereit
+es DLSS, Streamline y FSR listos
+it DLSS, Streamline e FSR pronti
+pt DLSS, Streamline e FSR prontos
+pl DLSS, Streamline i FSR gotowe
+ru DLSS, Streamline и FSR готовы
+uk DLSS, Streamline і FSR готові
+tr DLSS, Streamline ve FSR hazır
+nl DLSS, Streamline en FSR klaar
+ja DLSS、Streamline、FSR 準備完了
+ko DLSS, Streamline, FSR 준비 완료
+zh DLSS、Streamline 和 FSR 已就绪
+
+= Missing: {0}  -  click to download
+fr Manquant : {0}  -  cliquez pour télécharger
+de Fehlt: {0}  -  zum Herunterladen klicken
+es Falta: {0}  -  haz clic para descargar
+it Mancante: {0}  -  clicca per scaricare
+pt Faltando: {0}  -  clique para baixar
+pl Brakuje: {0}  -  kliknij, aby pobrać
+ru Нет: {0}  -  нажмите, чтобы скачать
+uk Бракує: {0}  -  натисніть, щоб завантажити
+tr Eksik: {0}  -  indirmek için tıklayın
+nl Ontbreekt: {0}  -  klik om te downloaden
+ja 不足: {0}  -  クリックしてダウンロード
+ko 없음: {0}  -  클릭하여 다운로드
+zh 缺少：{0}  -  点击下载
+
+= Checking...
+fr Vérification...
+de Wird geprüft...
+es Comprobando...
+it Verifica...
+pt Verificando...
+pl Sprawdzanie...
+ru Проверка...
+uk Перевірка...
+tr Kontrol ediliyor...
+nl Controleren...
+ja 確認中...
+ko 확인 중...
+zh 检查中...
+
+= NVIDIA shader heap setting set
+fr Réglage du tas de shaders NVIDIA appliqué
+de NVIDIA-Shader-Heap-Einstellung gesetzt
+es Ajuste del montón de shaders de NVIDIA aplicado
+it Impostazione heap shader NVIDIA applicata
+pt Ajuste de heap de shaders NVIDIA aplicado
+pl Ustawienie sterty shaderów NVIDIA zapisane
+ru Настройка кучи шейдеров NVIDIA применена
+uk Налаштування купи шейдерів NVIDIA застосовано
+tr NVIDIA gölgelendirici yığını ayarı yapıldı
+nl NVIDIA-shaderheap-instelling ingesteld
+ja NVIDIA シェーダーヒープ設定済み
+ko NVIDIA 셰이더 힙 설정 완료
+zh NVIDIA 着色器堆设置已应用
+
+= Setting needed: click to set it (administrator)
+fr Réglage nécessaire : cliquez pour l'appliquer (administrateur)
+de Einstellung nötig: klicken, um sie zu setzen (Administrator)
+es Ajuste necesario: haz clic para aplicarlo (administrador)
+it Impostazione necessaria: clicca per applicarla (amministratore)
+pt Ajuste necessário: clique para aplicá-lo (administrador)
+pl Wymagane ustawienie: kliknij, aby je zapisać (administrator)
+ru Нужна настройка: нажмите, чтобы применить (администратор)
+uk Потрібне налаштування: натисніть, щоб застосувати (адміністратор)
+tr Ayar gerekli: ayarlamak için tıklayın (yönetici)
+nl Instelling nodig: klik om in te stellen (beheerder)
+ja 設定が必要: クリックして設定 (管理者)
+ko 설정 필요: 클릭하여 설정 (관리자)
+zh 需要设置：点击进行设置（管理员）
+
+= Setting not read: click to try as administrator
+fr Réglage illisible : cliquez pour essayer en administrateur
+de Einstellung nicht gelesen: klicken, um es als Administrator zu versuchen
+es Ajuste no leído: haz clic para intentarlo como administrador
+it Impostazione non letta: clicca per riprovare come amministratore
+pt Ajuste não lido: clique para tentar como administrador
+pl Nie odczytano ustawienia: kliknij, aby spróbować jako administrator
+ru Настройка не прочитана: нажмите, чтобы попробовать от администратора
+uk Налаштування не прочитано: натисніть, щоб спробувати як адміністратор
+tr Ayar okunamadı: yönetici olarak denemek için tıklayın
+nl Instelling niet gelezen: klik om het als beheerder te proberen
+ja 設定を読めません: クリックして管理者で試す
+ko 설정을 읽지 못함: 클릭하여 관리자로 시도
+zh 无法读取设置：点击以管理员身份重试
+
+= AMD card: shaders made as on NVIDIA's, which its driver takes
+fr Carte AMD : shaders faits comme pour NVIDIA, que son pilote accepte
+de AMD-Karte: Shader wie für NVIDIA, die ihr Treiber annimmt
+es Tarjeta AMD: shaders hechos como para NVIDIA, que su controlador acepta
+it Scheda AMD: shader creati come per NVIDIA, che il suo driver accetta
+pt Placa AMD: shaders feitos como para NVIDIA, que o driver aceita
+pl Karta AMD: shadery jak dla NVIDIA, które jej sterownik przyjmuje
+ru Карта AMD: шейдеры как для NVIDIA, их драйвер принимает
+uk Карта AMD: шейдери як для NVIDIA, їх драйвер приймає
+tr AMD kartı: gölgelendiriciler NVIDIA'daki gibi yapılır, sürücüsü kabul eder
+nl AMD-kaart: shaders gemaakt als voor NVIDIA, die het stuurprogramma accepteert
+ja AMD カード: NVIDIA と同じ形でシェーダーを作成 (ドライバーが対応)
+ko AMD 카드: NVIDIA용과 같은 방식으로 셰이더 생성 (드라이버가 지원)
+zh AMD 显卡：着色器按 NVIDIA 方式生成，其驱动可接受
+
+= AMD card: AMD's own waves (amd_compatibility off)
+fr Carte AMD : vagues propres à AMD (amd_compatibility désactivé)
+de AMD-Karte: AMDs eigene Waves (amd_compatibility aus)
+es Tarjeta AMD: ondas propias de AMD (amd_compatibility desactivado)
+it Scheda AMD: wave proprie di AMD (amd_compatibility disattivato)
+pt Placa AMD: waves próprias da AMD (amd_compatibility desligado)
+pl Karta AMD: własne fale AMD (amd_compatibility wyłączone)
+ru Карта AMD: собственные волны AMD (amd_compatibility выкл.)
+uk Карта AMD: власні хвилі AMD (amd_compatibility вимк.)
+tr AMD kartı: AMD'nin kendi dalgaları (amd_compatibility kapalı)
+nl AMD-kaart: AMD's eigen waves (amd_compatibility uit)
+ja AMD カード: AMD 独自のウェーブ (amd_compatibility オフ)
+ko AMD 카드: AMD 고유 웨이브 (amd_compatibility 끔)
+zh AMD 显卡：使用 AMD 自己的波（amd_compatibility 已关闭）
+
+= Not an NVIDIA card: nothing to set
+fr Pas une carte NVIDIA : rien à régler
+de Keine NVIDIA-Karte: nichts einzustellen
+es No es una tarjeta NVIDIA: nada que ajustar
+it Non è una scheda NVIDIA: niente da impostare
+pt Não é uma placa NVIDIA: nada a ajustar
+pl To nie karta NVIDIA: nic do ustawienia
+ru Не карта NVIDIA: настраивать нечего
+uk Не карта NVIDIA: нічого налаштовувати
+tr NVIDIA kartı değil: ayarlanacak bir şey yok
+nl Geen NVIDIA-kaart: niets in te stellen
+ja NVIDIA カードではありません: 設定不要
+ko NVIDIA 카드가 아님: 설정할 것 없음
+zh 不是 NVIDIA 显卡：无需设置
+
+= MEDIUM
+fr MOYEN
+de MITTEL
+es MEDIO
+it MEDIO
+pt MÉDIO
+pl ŚREDNIE
+ru СРЕДНИЕ
+uk СЕРЕДНІ
+tr ORTA
+nl GEMIDDELD
+ja 中
+ko 중간
+zh 中
+
+= HIGH
+fr ÉLEVÉ
+de HOCH
+es ALTO
+it ALTO
+pt ALTO
+pl WYSOKIE
+ru ВЫСОКИЕ
+uk ВИСОКІ
+tr YÜKSEK
+nl HOOG
+ja 高
+ko 높음
+zh 高
+
+# --- Settings -------------------------------------------------------------------------------------
+
+= Saved at once, used at the next PLAY.
+fr Enregistré tout de suite, utilisé au prochain lancement.
+de Sofort gespeichert, beim nächsten Start verwendet.
+es Se guarda al instante y se usa en el próximo inicio.
+it Salvato subito, usato al prossimo avvio.
+pt Salvo na hora, usado na próxima vez que jogar.
+pl Zapisywane od razu, używane przy następnym uruchomieniu.
+ru Сохраняется сразу, применяется при следующем запуске.
+uk Зберігається одразу, діє з наступного запуску.
+tr Hemen kaydedilir, bir sonraki başlatmada kullanılır.
+nl Meteen opgeslagen, gebruikt bij de volgende start.
+ja すぐに保存され、次回の起動から使われます。
+ko 즉시 저장되며 다음 실행부터 적용됩니다.
+zh 立即保存，下次启动时生效。
+
+= Console the game sees
+fr Console vue par le jeu
+de Konsole, die das Spiel sieht
+es Consola que ve el juego
+it Console vista dal gioco
+pt Console que o jogo vê
+pl Konsola widziana przez grę
+ru Консоль для игры
+uk Консоль для гри
+tr Oyunun gördüğü konsol
+nl Console die het spel ziet
+ja ゲームが認識する本体
+ko 게임이 인식하는 콘솔
+zh 游戏识别的主机
+
+= Series S takes less memory
+fr la Series S prend moins de mémoire
+de Series S braucht weniger Speicher
+es la Series S usa menos memoria
+it la Series S usa meno memoria
+pt o Series S usa menos memória
+pl Series S zużywa mniej pamięci
+ru Series S тратит меньше памяти
+uk Series S витрачає менше пам'яті
+tr Series S daha az bellek kullanır
+nl Series S gebruikt minder geheugen
+ja Series S はメモリ使用量が少ない
+ko Series S는 메모리를 덜 사용합니다
+zh Series S 占用内存更少
+
+= Output size
+fr Taille de sortie
+de Ausgabegröße
+es Resolución de salida
+it Risoluzione di uscita
+pt Resolução de saída
+pl Rozdzielczość wyjściowa
+ru Разрешение вывода
+uk Роздільна здатність виводу
+tr Çıkış boyutu
+nl Uitvoerformaat
+ja 出力解像度
+ko 출력 해상도
+zh 输出分辨率
+
+= smaller costs the card less; the wide ones for ultrawide screens
+fr plus petit coûte moins à la carte ; les larges pour les écrans ultralarges
+de kleiner entlastet die Karte; die breiten für Ultrawide-Bildschirme
+es más pequeña cuesta menos a la tarjeta; las anchas, para pantallas ultrapanorámicas
+it più piccola pesa meno sulla scheda; quelle larghe per schermi ultrawide
+pt menor pesa menos na placa; as largas são para telas ultrawide
+pl mniejsza mniej obciąża kartę; szerokie dla ekranów ultrapanoramicznych
+ru меньше — легче для карты; широкие — для сверхшироких экранов
+uk менша — легше для карти; широкі — для надшироких екранів
+tr küçük olan kartı daha az yorar; geniş olanlar ultra geniş ekranlar için
+nl kleiner kost de kaart minder; de brede voor ultrawide-schermen
+ja 小さいほどカードの負荷が軽い。横長はウルトラワイド画面用
+ko 작을수록 카드 부담이 적고, 넓은 것은 울트라와이드 화면용입니다
+zh 越小显卡负担越轻；宽比例适用于超宽屏
+
+= Game's own
+fr Celle du jeu
+de Die des Spiels
+es La del juego
+it Quella del gioco
+pt A do jogo
+pl Własna gry
+ru Как в игре
+uk Як у грі
+tr Oyununki
+nl Die van het spel
+ja ゲームの設定
+ko 게임 기본값
+zh 游戏自身设置
+
+= Frame-rate cap
+fr Limite d'images par seconde
+de Bildratenbegrenzung
+es Límite de fotogramas
+it Limite di fotogrammi
+pt Limite de quadros
+pl Limit klatek
+ru Ограничение кадров
+uk Обмеження кадрів
+tr Kare hızı sınırı
+nl Framerate-limiet
+ja フレームレート上限
+ko 프레임 제한
+zh 帧率上限
+
+= 30 is the game's own
+fr 30 est celle du jeu
+de 30 ist die des Spiels
+es 30 es la del juego
+it 30 è quello del gioco
+pt 30 é o do jogo
+pl 30 to wartość gry
+ru 30 — родное значение игры
+uk 30 — рідне значення гри
+tr 30 oyunun kendi değeri
+nl 30 is die van het spel
+ja 30 がゲーム本来の値
+ko 30이 게임 기본값입니다
+zh 30 为游戏原生帧率
+
+= Texture budget
+fr Budget de textures
+de Texturbudget
+es Presupuesto de texturas
+it Budget delle texture
+pt Orçamento de texturas
+pl Budżet tekstur
+ru Бюджет текстур
+uk Бюджет текстур
+tr Doku bütçesi
+nl Texturebudget
+ja テクスチャ予算
+ko 텍스처 예산
+zh 纹理预算
+
+= auto keeps an 8 GB card under its budget
+fr auto garde une carte de 8 Go sous son budget
+de Auto hält eine 8-GB-Karte unter ihrem Budget
+es auto mantiene una tarjeta de 8 GB dentro de su presupuesto
+it auto mantiene una scheda da 8 GB entro il suo budget
+pt auto mantém uma placa de 8 GB dentro do orçamento
+pl auto utrzymuje kartę 8 GB w jej budżecie
+ru авто удерживает карту на 8 ГБ в её бюджете
+uk авто тримає карту на 8 ГБ у її бюджеті
+tr otomatik, 8 GB kartı bütçesinin altında tutar
+nl auto houdt een 8 GB-kaart binnen haar budget
+ja 自動なら 8 GB カードを予算内に保ちます
+ko 자동은 8GB 카드를 예산 안에 유지합니다
+zh 自动可让 8 GB 显卡保持在预算内
+
+= Auto ({0} MB)
+fr Auto ({0} Mo)
+de Auto ({0} MB)
+es Auto ({0} MB)
+it Auto ({0} MB)
+pt Auto ({0} MB)
+pl Auto ({0} MB)
+ru Авто ({0} МБ)
+uk Авто ({0} МБ)
+tr Otomatik ({0} MB)
+nl Auto ({0} MB)
+ja 自動 ({0} MB)
+ko 자동 ({0} MB)
+zh 自动（{0} MB）
+
+= Frame generation
+fr Génération d'images
+de Bildgenerierung
+es Generación de fotogramas
+it Generazione di fotogrammi
+pt Geração de quadros
+pl Generowanie klatek
+ru Генерация кадров
+uk Генерація кадрів
+tr Kare oluşturma
+nl Framegeneratie
+ja フレーム生成
+ko 프레임 생성
+zh 帧生成
+
+= F10 turns it on or off in the game
+fr F10 l'active ou la coupe en jeu
+de F10 schaltet sie im Spiel ein oder aus
+es F10 la activa o desactiva en el juego
+it F10 la attiva o disattiva nel gioco
+pt F10 liga ou desliga no jogo
+pl F10 włącza lub wyłącza w grze
+ru F10 включает и выключает её в игре
+uk F10 вмикає й вимикає її у грі
+tr F10 oyunda açar veya kapatır
+nl F10 zet het in het spel aan of uit
+ja ゲーム内で F10 でオン/オフ
+ko 게임에서 F10으로 켜고 끕니다
+zh 游戏中按 F10 开关
+
+= On at start
+fr Activée au lancement
+de Beim Start an
+es Activada al iniciar
+it Attiva all'avvio
+pt Ligada ao iniciar
+pl Włączone na starcie
+ru Вкл. при запуске
+uk Увімк. під час запуску
+tr Başlangıçta açık
+nl Aan bij de start
+ja 起動時にオン
+ko 시작 시 켜짐
+zh 启动时开启
+
+= Off
+fr Désactivé
+de Aus
+es Desactivado
+it Disattivato
+pt Desligado
+pl Wyłączone
+ru Выкл.
+uk Вимк.
+tr Kapalı
+nl Uit
+ja オフ
+ko 끔
+zh 关闭
+
+= On
+fr Activé
+de An
+es Activado
+it Attivo
+pt Ligado
+pl Włączone
+ru Вкл.
+uk Увімк.
+tr Açık
+nl Aan
+ja オン
+ko 켬
+zh 开启
+
+= Intro video
+fr Vidéo d'intro
+de Intro-Video
+es Vídeo de introducción
+it Video introduttivo
+pt Vídeo de abertura
+pl Film wprowadzający
+ru Вступительное видео
+uk Вступне відео
+tr Giriş videosu
+nl Introvideo
+ja イントロ動画
+ko 인트로 영상
+zh 开场视频
+
+= Skip
+fr Passer
+de Überspringen
+es Omitir
+it Salta
+pt Pular
+pl Pomiń
+ru Пропустить
+uk Пропустити
+tr Atla
+nl Overslaan
+ja スキップ
+ko 건너뛰기
+zh 跳过
+
+= Mouse and keyboard
+fr Souris et clavier
+de Maus und Tastatur
+es Ratón y teclado
+it Mouse e tastiera
+pt Mouse e teclado
+pl Mysz i klawiatura
+ru Мышь и клавиатура
+uk Миша й клавіатура
+tr Fare ve klavye
+nl Muis en toetsenbord
+ja マウスとキーボード
+ko 마우스와 키보드
+zh 鼠标和键盘
+
+= Off (pads only)
+fr Désactivé (manettes seules)
+de Aus (nur Controller)
+es Desactivado (solo mandos)
+it Disattivato (solo controller)
+pt Desligado (só controles)
+pl Wyłączone (tylko pady)
+ru Выкл. (только геймпады)
+uk Вимк. (лише геймпади)
+tr Kapalı (yalnızca oyun kolu)
+nl Uit (alleen controllers)
+ja オフ (コントローラーのみ)
+ko 끔 (패드만)
+zh 关闭（仅手柄）
+
+= Add-ons you own
+fr Extensions possédées
+de Eigene Erweiterungen
+es Complementos que tienes
+it Contenuti aggiuntivi posseduti
+pt Complementos que você tem
+pl Posiadane dodatki
+ru Ваши дополнения
+uk Ваші доповнення
+tr Sahip olduğunuz eklentiler
+nl Uitbreidingen die je hebt
+ja 所有している追加コンテンツ
+ko 보유한 추가 콘텐츠
+zh 已拥有的附加内容
+
+= only those on your own account
+fr seulement celles de votre propre compte
+de nur die auf deinem eigenen Konto
+es solo los de tu propia cuenta
+it solo quelli del tuo account
+pt só os da sua própria conta
+pl tylko te z własnego konta
+ru только те, что на вашем аккаунте
+uk лише ті, що на вашому акаунті
+tr yalnızca kendi hesabınızdakiler
+nl alleen die op je eigen account
+ja ご自分のアカウントのものだけ
+ko 본인 계정에 있는 것만
+zh 仅限你自己账户中的内容
+
+= None
+fr Aucune
+de Keine
+es Ninguno
+it Nessuno
+pt Nenhum
+pl Brak
+ru Нет
+uk Немає
+tr Yok
+nl Geen
+ja なし
+ko 없음
+zh 无
+
+= All
+fr Toutes
+de Alle
+es Todos
+it Tutti
+pt Todos
+pl Wszystkie
+ru Все
+uk Усі
+tr Tümü
+nl Alle
+ja すべて
+ko 전체
+zh 全部
+
+= Display
+fr Affichage
+de Anzeige
+es Pantalla
+it Schermo
+pt Tela
+pl Ekran
+ru Экран
+uk Екран
+tr Ekran
+nl Weergave
+ja 表示
+ko 화면
+zh 显示
+
+= Alt+Enter switches in the game
+fr Alt+Entrée bascule en jeu
+de Alt+Eingabe wechselt im Spiel
+es Alt+Intro cambia en el juego
+it Alt+Invio cambia nel gioco
+pt Alt+Enter alterna no jogo
+pl Alt+Enter przełącza w grze
+ru Alt+Enter переключает в игре
+uk Alt+Enter перемикає у грі
+tr Oyunda Alt+Enter ile geçilir
+nl Alt+Enter wisselt in het spel
+ja ゲーム内で Alt+Enter で切り替え
+ko 게임에서 Alt+Enter로 전환
+zh 游戏中按 Alt+Enter 切换
+
+= Full screen
+fr Plein écran
+de Vollbild
+es Pantalla completa
+it Schermo intero
+pt Tela cheia
+pl Pełny ekran
+ru Полный экран
+uk Повний екран
+tr Tam ekran
+nl Volledig scherm
+ja 全画面
+ko 전체 화면
+zh 全屏
+
+= Window
+fr Fenêtre
+de Fenster
+es Ventana
+it Finestra
+pt Janela
+pl Okno
+ru Окно
+uk Вікно
+tr Pencere
+nl Venster
+ja ウィンドウ
+ko 창 모드
+zh 窗口
+
+= Key bindings
+fr Touches
+de Tastenbelegung
+es Asignación de teclas
+it Assegnazione tasti
+pt Mapeamento de teclas
+pl Przypisanie klawiszy
+ru Назначение клавиш
+uk Призначення клавіш
+tr Tuş atamaları
+nl Toetsindeling
+ja キー割り当て
+ko 키 설정
+zh 按键绑定
+
+= bindings.ini, in Notepad
+fr bindings.ini, dans le Bloc-notes
+de bindings.ini, im Editor
+es bindings.ini, en el Bloc de notas
+it bindings.ini, nel Blocco note
+pt bindings.ini, no Bloco de Notas
+pl bindings.ini, w Notatniku
+ru bindings.ini, в Блокноте
+uk bindings.ini, у Блокноті
+tr bindings.ini, Not Defteri'nde
+nl bindings.ini, in Kladblok
+ja bindings.ini をメモ帳で
+ko 메모장에서 bindings.ini 편집
+zh 在记事本中编辑 bindings.ini
+
+= Edit
+fr Modifier
+de Bearbeiten
+es Editar
+it Modifica
+pt Editar
+pl Edytuj
+ru Изменить
+uk Змінити
+tr Düzenle
+nl Bewerken
+ja 編集
+ko 편집
+zh 编辑
+
+= Game folder
+fr Dossier du jeu
+de Spielordner
+es Carpeta del juego
+it Cartella del gioco
+pt Pasta do jogo
+pl Folder gry
+ru Папка игры
+uk Папка гри
+tr Oyun klasörü
+nl Spelmap
+ja ゲームフォルダー
+ko 게임 폴더
+zh 游戏文件夹
+
+= Choose
+fr Choisir
+de Wählen
+es Elegir
+it Scegli
+pt Escolher
+pl Wybierz
+ru Выбрать
+uk Вибрати
+tr Seç
+nl Kiezen
+ja 選択
+ko 선택
+zh 选择
+
+= Change
+fr Changer
+de Ändern
+es Cambiar
+it Cambia
+pt Trocar
+pl Zmień
+ru Сменить
+uk Змінити
+tr Değiştir
+nl Wijzigen
+ja 変更
+ko 변경
+zh 更换
+
+= Background picture
+fr Image de fond
+de Hintergrundbild
+es Imagen de fondo
+it Immagine di sfondo
+pt Imagem de fundo
+pl Obraz tła
+ru Фоновое изображение
+uk Фонове зображення
+tr Arka plan resmi
+nl Achtergrondafbeelding
+ja 背景画像
+ko 배경 이미지
+zh 背景图片
+
+= or drop a picture on the window
+fr ou déposez une image sur la fenêtre
+de oder ein Bild auf das Fenster ziehen
+es o suelta una imagen en la ventana
+it o trascina un'immagine sulla finestra
+pt ou solte uma imagem na janela
+pl lub upuść obraz na okno
+ru или перетащите картинку в окно
+uk або перетягніть картинку у вікно
+tr veya pencereye bir resim bırakın
+nl of sleep een afbeelding naar het venster
+ja またはウィンドウに画像をドロップ
+ko 또는 창에 이미지를 끌어다 놓으세요
+zh 或将图片拖到窗口上
+
+= Remove
+fr Retirer
+de Entfernen
+es Quitar
+it Rimuovi
+pt Remover
+pl Usuń
+ru Убрать
+uk Прибрати
+tr Kaldır
+nl Verwijderen
+ja 削除
+ko 제거
+zh 移除
+
+= Appearance
+fr Apparence
+de Erscheinungsbild
+es Apariencia
+it Aspetto
+pt Aparência
+pl Wygląd
+ru Оформление
+uk Вигляд
+tr Görünüm
+nl Weergavestijl
+ja 外観
+ko 모양
+zh 外观
+
+= the launcher's colours
+fr les couleurs du launcher
+de die Farben des Launchers
+es los colores del launcher
+it i colori del launcher
+pt as cores do launcher
+pl kolory launchera
+ru цвета лаунчера
+uk кольори лаунчера
+tr başlatıcının renkleri
+nl de kleuren van de launcher
+ja ランチャーの配色
+ko 런처의 색상
+zh 启动器的配色
+
+= As Windows
+fr Comme Windows
+de Wie Windows
+es Como Windows
+it Come Windows
+pt Como o Windows
+pl Jak Windows
+ru Как в Windows
+uk Як у Windows
+tr Windows gibi
+nl Zoals Windows
+ja Windows に合わせる
+ko Windows 설정 따르기
+zh 跟随 Windows
+
+= As Windows ({0})
+fr Comme Windows ({0})
+de Wie Windows ({0})
+es Como Windows ({0})
+it Come Windows ({0})
+pt Como o Windows ({0})
+pl Jak Windows ({0})
+ru Как в Windows ({0})
+uk Як у Windows ({0})
+tr Windows gibi ({0})
+nl Zoals Windows ({0})
+ja Windows に合わせる ({0})
+ko Windows 설정 따르기 ({0})
+zh 跟随 Windows（{0}）
+
+= dark
+fr sombre
+de dunkel
+es oscuro
+it scuro
+pt escuro
+pl ciemny
+ru тёмная
+uk темна
+tr koyu
+nl donker
+ja ダーク
+ko 어둡게
+zh 深色
+
+= light
+fr clair
+de hell
+es claro
+it chiaro
+pt claro
+pl jasny
+ru светлая
+uk світла
+tr açık
+nl licht
+ja ライト
+ko 밝게
+zh 浅色
+
+= Dark
+fr Sombre
+de Dunkel
+es Oscuro
+it Scuro
+pt Escuro
+pl Ciemny
+ru Тёмная
+uk Темна
+tr Koyu
+nl Donker
+ja ダーク
+ko 어둡게
+zh 深色
+
+= Light
+fr Clair
+de Hell
+es Claro
+it Chiaro
+pt Claro
+pl Jasny
+ru Светлая
+uk Світла
+tr Açık
+nl Licht
+ja ライト
+ko 밝게
+zh 浅色
+
+= Language
+fr Langue
+de Sprache
+es Idioma
+it Lingua
+pt Idioma
+pl Język
+ru Язык
+uk Мова
+tr Dil
+nl Taal
+ja 言語
+ko 언어
+zh 语言
+
+= The upscaler, its mode, Reflex and the rest of the game's graphics are in its own menu: F10.
+fr L'upscaler, son mode, Reflex et le reste des graphismes du jeu sont dans son propre menu : F10.
+de Upscaler, Modus, Reflex und der Rest der Spielgrafik sind im eigenen Menü des Spiels: F10.
+es El reescalador, su modo, Reflex y el resto de los gráficos del juego están en su propio menú: F10.
+it L'upscaler, la sua modalità, Reflex e il resto della grafica del gioco sono nel suo menu: F10.
+pt O upscaler, o modo dele, o Reflex e o resto dos gráficos do jogo ficam no menu próprio: F10.
+pl Skalowanie, jego tryb, Reflex i reszta grafiki gry są w jej własnym menu: F10.
+ru Апскейлер, его режим, Reflex и остальная графика игры — в её собственном меню: F10.
+uk Апскейлер, його режим, Reflex і решта графіки гри — у її власному меню: F10.
+tr Ölçekleyici, modu, Reflex ve oyunun diğer grafik ayarları kendi menüsündedir: F10.
+nl De upscaler, de modus, Reflex en de rest van de graphics staan in het eigen menu van het spel: F10.
+ja アップスケーラー、そのモード、Reflex などのグラフィック設定はゲーム内メニュー (F10) にあります。
+ko 업스케일러, 모드, Reflex 등 게임 그래픽 설정은 게임 메뉴(F10)에 있습니다.
+zh 超分辨率、其模式、Reflex 以及其余画面设置都在游戏自己的菜单中：F10。
+
+# --- Saves --------------------------------------------------------------------------------------
+
+= Your progress, where it comes from, and the picture behind these pages.
+fr Votre progression, d'où elle vient, et l'image derrière ces pages.
+de Dein Fortschritt, woher er kommt, und das Bild hinter diesen Seiten.
+es Tu progreso, de dónde viene y la imagen detrás de estas páginas.
+it I tuoi progressi, da dove arrivano e l'immagine dietro queste pagine.
+pt Seu progresso, de onde ele vem e a imagem por trás destas páginas.
+pl Twoje postępy, skąd pochodzą, i obraz za tymi stronami.
+ru Ваш прогресс, откуда он, и картинка за этими страницами.
+uk Ваш прогрес, звідки він, і картинка за цими сторінками.
+tr İlerlemeniz, nereden geldiği ve bu sayfaların arkasındaki resim.
+nl Je voortgang, waar die vandaan komt, en de afbeelding achter deze pagina's.
+ja 進行状況、その出どころ、そしてこの画面の背景画像。
+ko 진행 상황, 그 출처, 그리고 이 화면의 배경 이미지.
+zh 你的进度、它的来源，以及这些页面背后的图片。
+
+= Bring your saves
+fr Ramenez vos sauvegardes
+de Spielstände übernehmen
+es Trae tus partidas
+it Porta i tuoi salvataggi
+pt Traga seus saves
+pl Przenieś swoje zapisy
+ru Перенесите сохранения
+uk Перенесіть збереження
+tr Kayıtlarınızı getirin
+nl Haal je opslagen op
+ja セーブを引き継ぐ
+ko 저장 데이터 가져오기
+zh 导入你的存档
+
+= From an earlier Yotikz (everything it kept: options, saves, key bindings, DLSS and FSR, caches) or from another launcher on this PC.
+fr Depuis un Yotikz précédent (tout ce qu'il gardait : options, sauvegardes, touches, DLSS et FSR, caches) ou depuis un autre launcher de ce PC.
+de Aus einem früheren Yotikz (alles, was es hatte: Optionen, Spielstände, Tastenbelegung, DLSS und FSR, Caches) oder aus einem anderen Launcher auf diesem PC.
+es De un Yotikz anterior (todo lo que guardaba: opciones, partidas, teclas, DLSS y FSR, cachés) o de otro launcher de este PC.
+it Da un Yotikz precedente (tutto ciò che conservava: opzioni, salvataggi, tasti, DLSS e FSR, cache) o da un altro launcher su questo PC.
+pt De um Yotikz anterior (tudo o que ele guardava: opções, saves, teclas, DLSS e FSR, caches) ou de outro launcher neste PC.
+pl Z wcześniejszego Yotikz (wszystko, co trzymał: opcje, zapisy, klawisze, DLSS i FSR, pamięć podręczną) lub z innego launchera na tym PC.
+ru Из прежнего Yotikz (всё, что он хранил: параметры, сохранения, клавиши, DLSS и FSR, кэши) или из другого лаунчера на этом ПК.
+uk З попереднього Yotikz (усе, що він зберігав: параметри, збереження, клавіші, DLSS і FSR, кеші) або з іншого лаунчера на цьому ПК.
+tr Önceki bir Yotikz'den (sakladığı her şey: seçenekler, kayıtlar, tuşlar, DLSS ve FSR, önbellekler) ya da bu bilgisayardaki başka bir başlatıcıdan.
+nl Uit een eerdere Yotikz (alles wat die bewaarde: opties, opslagen, toetsen, DLSS en FSR, caches) of uit een andere launcher op deze pc.
+ja 以前の Yotikz (オプション、セーブ、キー割り当て、DLSS と FSR、キャッシュをすべて) または この PC の別のランチャーから。
+ko 이전 Yotikz(옵션, 저장 데이터, 키 설정, DLSS와 FSR, 캐시 전부) 또는 이 PC의 다른 런처에서 가져옵니다.
+zh 从之前的 Yotikz（它保存的一切：选项、存档、按键、DLSS 和 FSR、缓存）或此电脑上的其他启动器导入。
+
+= Import
+fr Importer
+de Importieren
+es Importar
+it Importa
+pt Importar
+pl Importuj
+ru Импорт
+uk Імпорт
+tr İçe aktar
+nl Importeren
+ja 取り込む
+ko 가져오기
+zh 导入
+
+= Looking...
+fr Recherche...
+de Suche...
+es Buscando...
+it Ricerca...
+pt Procurando...
+pl Szukanie...
+ru Поиск...
+uk Пошук...
+tr Aranıyor...
+nl Zoeken...
+ja 検索中...
+ko 찾는 중...
+zh 查找中...
+
+= Yotikz's saves
+fr Sauvegardes de Yotikz
+de Spielstände von Yotikz
+es Partidas de Yotikz
+it Salvataggi di Yotikz
+pt Saves do Yotikz
+pl Zapisy Yotikz
+ru Сохранения Yotikz
+uk Збереження Yotikz
+tr Yotikz kayıtları
+nl Opslagen van Yotikz
+ja Yotikz のセーブ
+ko Yotikz 저장 데이터
+zh Yotikz 的存档
+
+= Open folder
+fr Ouvrir le dossier
+de Ordner öffnen
+es Abrir carpeta
+it Apri cartella
+pt Abrir pasta
+pl Otwórz folder
+ru Открыть папку
+uk Відкрити папку
+tr Klasörü aç
+nl Map openen
+ja フォルダーを開く
+ko 폴더 열기
+zh 打开文件夹
+
+= Behind every page. Drop another picture on the window to change it.
+fr Derrière chaque page. Déposez une autre image sur la fenêtre pour la changer.
+de Hinter jeder Seite. Zieh ein anderes Bild auf das Fenster, um es zu ändern.
+es Detrás de cada página. Suelta otra imagen en la ventana para cambiarla.
+it Dietro ogni pagina. Trascina un'altra immagine sulla finestra per cambiarla.
+pt Atrás de cada página. Solte outra imagem na janela para trocá-la.
+pl Za każdą stroną. Upuść inny obraz na okno, aby go zmienić.
+ru За каждой страницей. Перетащите другую картинку в окно, чтобы сменить её.
+uk За кожною сторінкою. Перетягніть іншу картинку у вікно, щоб змінити її.
+tr Her sayfanın arkasında. Değiştirmek için pencereye başka bir resim bırakın.
+nl Achter elke pagina. Sleep een andere afbeelding naar het venster om hem te wijzigen.
+ja すべての画面の背景です。別の画像をウィンドウにドロップすると変わります。
+ko 모든 화면의 배경입니다. 다른 이미지를 창에 놓으면 바뀝니다.
+zh 显示在每个页面后面。把另一张图片拖到窗口上即可更换。
+
+= None yet: choose one, or drop a picture on the window.
+fr Aucune pour l'instant : choisissez-en une ou déposez une image sur la fenêtre.
+de Noch keins: wähle eins oder zieh ein Bild auf das Fenster.
+es Ninguna todavía: elige una o suelta una imagen en la ventana.
+it Ancora nessuna: scegline una o trascina un'immagine sulla finestra.
+pt Nenhuma ainda: escolha uma ou solte uma imagem na janela.
+pl Jeszcze brak: wybierz obraz lub upuść go na okno.
+ru Пока нет: выберите или перетащите картинку в окно.
+uk Поки немає: виберіть або перетягніть картинку у вікно.
+tr Henüz yok: bir tane seçin ya da pencereye bir resim bırakın.
+nl Nog geen: kies er een of sleep een afbeelding naar het venster.
+ja まだありません: 選ぶか、ウィンドウに画像をドロップしてください。
+ko 아직 없음: 하나를 고르거나 창에 이미지를 놓으세요.
+zh 暂无：选择一张，或将图片拖到窗口上。
+
+# --- Check ------------------------------------------------------------------------------------------
+
+= The install and this PC, looked at at the start and before each PLAY.
+fr L'installation et ce PC, vérifiés au démarrage et avant chaque lancement.
+de Die Installation und dieser PC, geprüft beim Start und vor jedem Spielstart.
+es La instalación y este PC, revisados al iniciar y antes de cada partida.
+it L'installazione e questo PC, controllati all'avvio e prima di ogni partita.
+pt A instalação e este PC, verificados ao abrir e antes de cada partida.
+pl Instalacja i ten PC, sprawdzane na starcie i przed każdym uruchomieniem gry.
+ru Установка и этот ПК, проверяются при старте и перед каждым запуском игры.
+uk Встановлення і цей ПК перевіряються під час старту й перед кожним запуском гри.
+tr Kurulum ve bu bilgisayar; açılışta ve her oyun başlatmadan önce kontrol edilir.
+nl De installatie en deze pc, gecontroleerd bij het opstarten en voor elke start van het spel.
+ja インストールとこの PC を、起動時とプレイのたびに確認します。
+ko 설치와 이 PC를 시작할 때와 매 플레이 전에 점검합니다.
+zh 安装和这台电脑会在启动时及每次开始游戏前检查。
+
+= The game cannot start: {0} to fix
+fr Le jeu ne peut pas démarrer : {0} à corriger
+de Das Spiel kann nicht starten: {0} zu beheben
+es El juego no puede iniciarse: {0} por resolver
+it Il gioco non può avviarsi: {0} da correggere
+pt O jogo não pode iniciar: {0} para corrigir
+pl Gra nie może się uruchomić: {0} do naprawy
+ru Игра не может запуститься: исправить — {0}
+uk Гра не може запуститися: виправити — {0}
+tr Oyun başlatılamıyor: düzeltilecek {0} sorun
+nl Het spel kan niet starten: {0} op te lossen
+ja ゲームを開始できません: 要修正 {0} 件
+ko 게임을 시작할 수 없습니다: 해결할 문제 {0}개
+zh 游戏无法启动：需修复 {0} 项
+
+= One thing to look at
+fr Une chose à regarder
+de Eine Sache zum Ansehen
+es Una cosa por revisar
+it Una cosa da controllare
+pt Uma coisa para ver
+pl Jedna rzecz do sprawdzenia
+ru Одно замечание
+uk Одне зауваження
+tr Bakılacak bir şey
+nl Eén ding om naar te kijken
+ja 確認事項が 1 件
+ko 확인할 항목 1개
+zh 有 1 项需要留意
+
+= {0} things to look at
+fr {0} choses à regarder
+de {0} Dinge zum Ansehen
+es {0} cosas por revisar
+it {0} cose da controllare
+pt {0} coisas para ver
+pl Do sprawdzenia: {0}
+ru Замечаний: {0}
+uk Зауважень: {0}
+tr Bakılacak {0} şey
+nl {0} dingen om naar te kijken
+ja 確認事項が {0} 件
+ko 확인할 항목 {0}개
+zh 有 {0} 项需要留意
+
+= The files the game needs are there, the folder can be written, and this PC has the memory the game asks for.
+fr Les fichiers nécessaires au jeu sont là, le dossier est modifiable et ce PC a la mémoire que le jeu demande.
+de Die Dateien, die das Spiel braucht, sind da, der Ordner ist beschreibbar, und dieser PC hat den Speicher, den das Spiel verlangt.
+es Los archivos que el juego necesita están, la carpeta se puede escribir y este PC tiene la memoria que pide el juego.
+it I file che servono al gioco ci sono, la cartella è scrivibile e questo PC ha la memoria richiesta dal gioco.
+pt Os arquivos que o jogo precisa estão aqui, a pasta pode ser gravada e este PC tem a memória que o jogo pede.
+pl Pliki potrzebne grze są na miejscu, folder jest zapisywalny, a ten PC ma pamięć, której gra wymaga.
+ru Нужные игре файлы на месте, в папку можно писать, а у этого ПК достаточно памяти для игры.
+uk Потрібні грі файли на місці, у папку можна писати, а цей ПК має достатньо пам'яті для гри.
+tr Oyunun gereken dosyaları yerinde, klasöre yazılabiliyor ve bu bilgisayarda oyunun istediği bellek var.
+nl De bestanden die het spel nodig heeft zijn er, de map is beschrijfbaar en deze pc heeft het geheugen dat het spel vraagt.
+ja ゲームに必要なファイルがあり、フォルダーに書き込め、この PC はゲームが求めるメモリを備えています。
+ko 게임에 필요한 파일이 있고, 폴더에 쓸 수 있으며, 이 PC는 게임이 요구하는 메모리를 갖추고 있습니다.
+zh 游戏所需文件齐全，文件夹可写入，且此电脑的内存满足游戏要求。
+
+= Each below, the ones that stop the game first.
+fr Le détail ci-dessous, ceux qui bloquent le jeu en premier.
+de Alles unten, zuerst das, was das Spiel stoppt.
+es Cada uno abajo, primero los que impiden jugar.
+it Ognuno qui sotto, prima quelli che bloccano il gioco.
+pt Cada um abaixo, primeiro os que impedem o jogo.
+pl Każdy poniżej, najpierw te, które blokują grę.
+ru Подробности ниже, сначала то, что мешает запуску.
+uk Подробиці нижче, спочатку те, що заважає запуску.
+tr Ayrıntılar aşağıda; önce oyunu durduranlar.
+nl Alles hieronder, eerst wat het spel tegenhoudt.
+ja 詳細は下記です。ゲームを止めるものから順に表示します。
+ko 아래에 항목별로, 게임을 막는 것부터 표시합니다.
+zh 详情见下方，阻止游戏启动的问题排在前面。
+
+= Check again
+fr Vérifier à nouveau
+de Erneut prüfen
+es Comprobar de nuevo
+it Verifica di nuovo
+pt Verificar de novo
+pl Sprawdź ponownie
+ru Проверить снова
+uk Перевірити знову
+tr Yeniden kontrol et
+nl Opnieuw controleren
+ja 再確認
+ko 다시 점검
+zh 重新检查
+
+= {0} more: click to see them all
+fr {0} de plus : cliquez pour tout voir
+de {0} weitere: klicken, um alle zu sehen
+es {0} más: haz clic para verlos todos
+it altri {0}: clicca per vederli tutti
+pt mais {0}: clique para ver todos
+pl jeszcze {0}: kliknij, aby zobaczyć wszystkie
+ru ещё {0}: нажмите, чтобы увидеть все
+uk ще {0}: натисніть, щоб побачити всі
+tr {0} tane daha: hepsini görmek için tıklayın
+nl nog {0}: klik om ze allemaal te zien
+ja ほか {0} 件: クリックしてすべて表示
+ko {0}개 더: 클릭하여 모두 보기
+zh 还有 {0} 项：点击查看全部
+
+= Reading...
+fr Lecture...
+de Wird gelesen...
+es Leyendo...
+it Lettura...
+pt Lendo...
+pl Odczyt...
+ru Чтение...
+uk Зчитування...
+tr Okunuyor...
+nl Lezen...
+ja 読み取り中...
+ko 읽는 중...
+zh 读取中...
+
+= Video memory
+fr Mémoire vidéo
+de Grafikspeicher
+es Memoria de vídeo
+it Memoria video
+pt Memória de vídeo
+pl Pamięć wideo
+ru Видеопамять
+uk Відеопам'ять
+tr Video belleği
+nl Videogeheugen
+ja ビデオメモリ
+ko 비디오 메모리
+zh 显存
+
+= Memory
+fr Mémoire
+de Arbeitsspeicher
+es Memoria
+it Memoria
+pt Memória
+pl Pamięć
+ru Память
+uk Пам'ять
+tr Bellek
+nl Geheugen
+ja メモリ
+ko 메모리
+zh 内存
+
+= Settings made for
+fr Réglages prévus pour
+de Einstellungen gemacht für
+es Ajustes pensados para
+it Impostazioni pensate per
+pt Configurações feitas para
+pl Ustawienia dobrane dla
+ru Настройки для уровня
+uk Налаштування для рівня
+tr Ayarların hedefi
+nl Instellingen gemaakt voor
+ja 設定の目安
+ko 설정 기준
+zh 设置档位
+
+= [stops the game]
+fr [bloque le jeu]
+de [stoppt das Spiel]
+es [impide jugar]
+it [blocca il gioco]
+pt [impede o jogo]
+pl [blokuje grę]
+ru [мешает запуску]
+uk [заважає запуску]
+tr [oyunu durdurur]
+nl [houdt het spel tegen]
+ja [ゲームを止める]
+ko [게임을 막음]
+zh [阻止游戏]
+
+= No problem found: the files the game needs are there, the folder can be written, and this PC has the memory the game asks for.
+fr Aucun problème trouvé : les fichiers nécessaires au jeu sont là, le dossier est modifiable et ce PC a la mémoire que le jeu demande.
+de Kein Problem gefunden: Die Dateien, die das Spiel braucht, sind da, der Ordner ist beschreibbar, und dieser PC hat den Speicher, den das Spiel verlangt.
+es No se encontró ningún problema: los archivos que el juego necesita están, la carpeta se puede escribir y este PC tiene la memoria que pide el juego.
+it Nessun problema trovato: i file che servono al gioco ci sono, la cartella è scrivibile e questo PC ha la memoria richiesta dal gioco.
+pt Nenhum problema encontrado: os arquivos que o jogo precisa estão aqui, a pasta pode ser gravada e este PC tem a memória que o jogo pede.
+pl Nie znaleziono problemów: pliki potrzebne grze są na miejscu, folder jest zapisywalny, a ten PC ma pamięć, której gra wymaga.
+ru Проблем не найдено: нужные игре файлы на месте, в папку можно писать, а у этого ПК достаточно памяти для игры.
+uk Проблем не знайдено: потрібні грі файли на місці, у папку можна писати, а цей ПК має достатньо пам'яті для гри.
+tr Sorun bulunamadı: oyunun gereken dosyaları yerinde, klasöre yazılabiliyor ve bu bilgisayarda oyunun istediği bellek var.
+nl Geen problemen gevonden: de bestanden die het spel nodig heeft zijn er, de map is beschrijfbaar en deze pc heeft het geheugen dat het spel vraagt.
+ja 問題は見つかりませんでした: ゲームに必要なファイルがあり、フォルダーに書き込め、この PC はゲームが求めるメモリを備えています。
+ko 문제가 없습니다: 게임에 필요한 파일이 있고, 폴더에 쓸 수 있으며, 이 PC는 게임이 요구하는 메모리를 갖추고 있습니다.
+zh 未发现问题：游戏所需文件齐全，文件夹可写入，且此电脑的内存满足游戏要求。
+
+= This processor lacks AVX2, which the layer is built for (Intel since 2013, AMD since Ryzen): it cannot run here.
+fr Ce processeur n'a pas l'AVX2, pour lequel la couche est faite (Intel depuis 2013, AMD depuis Ryzen) : elle ne peut pas tourner ici.
+de Diesem Prozessor fehlt AVX2, für das die Schicht gebaut ist (Intel seit 2013, AMD seit Ryzen): Sie kann hier nicht laufen.
+es Este procesador no tiene AVX2, para el que está hecha la capa (Intel desde 2013, AMD desde Ryzen): no puede funcionar aquí.
+it Questo processore non ha AVX2, per cui è fatto il livello (Intel dal 2013, AMD da Ryzen): qui non può funzionare.
+pt Este processador não tem AVX2, para o qual a camada foi feita (Intel desde 2013, AMD desde Ryzen): ela não roda aqui.
+pl Ten procesor nie ma AVX2, pod które zbudowano warstwę (Intel od 2013, AMD od Ryzen): nie może tu działać.
+ru У этого процессора нет AVX2, под который собран слой (Intel с 2013 года, AMD начиная с Ryzen): здесь он работать не может.
+uk Цей процесор не має AVX2, під який зібрано шар (Intel з 2013 року, AMD починаючи з Ryzen): тут він працювати не може.
+tr Bu işlemcide katmanın gerektirdiği AVX2 yok (Intel 2013'ten beri, AMD Ryzen'den beri): burada çalışamaz.
+nl Deze processor mist AVX2, waarvoor de laag gemaakt is (Intel sinds 2013, AMD sinds Ryzen): hij kan hier niet draaien.
+ja このプロセッサーは、レイヤーが前提とする AVX2 に対応していません (Intel は 2013 年以降、AMD は Ryzen 以降)。ここでは動作できません。
+ko 이 프로세서는 레이어가 필요로 하는 AVX2를 지원하지 않습니다(Intel 2013년 이후, AMD Ryzen 이후). 여기서는 실행할 수 없습니다.
+zh 此处理器不支持本层所需的 AVX2（Intel 2013 年起、AMD Ryzen 起）：无法在此运行。
+
+= bin\{0} is missing: unpack the whole package again (an antivirus may have taken it).
+fr bin\{0} manque : décompressez à nouveau tout le paquet (un antivirus l'a peut-être retiré).
+de bin\{0} fehlt: Entpacke das ganze Paket erneut (ein Virenscanner hat es vielleicht entfernt).
+es Falta bin\{0}: vuelve a descomprimir todo el paquete (puede que un antivirus lo haya quitado).
+it Manca bin\{0}: estrai di nuovo tutto il pacchetto (forse l'ha rimosso un antivirus).
+pt bin\{0} está faltando: extraia o pacote inteiro de novo (um antivírus pode ter removido).
+pl Brakuje bin\{0}: rozpakuj ponownie całą paczkę (mógł go usunąć antywirus).
+ru Нет файла bin\{0}: распакуйте весь пакет заново (его мог удалить антивирус).
+uk Немає файлу bin\{0}: розпакуйте весь пакет знову (його міг видалити антивірус).
+tr bin\{0} eksik: paketin tamamını yeniden açın (bir antivirüs kaldırmış olabilir).
+nl bin\{0} ontbreekt: pak het hele pakket opnieuw uit (misschien heeft een virusscanner het verwijderd).
+ja bin\{0} がありません: パッケージ全体を展開し直してください (ウイルス対策ソフトが削除した可能性があります)。
+ko bin\{0} 파일이 없습니다: 패키지 전체를 다시 압축 해제하세요(백신이 제거했을 수 있습니다).
+zh 缺少 bin\{0}：请重新解压整个安装包（可能被杀毒软件删除）。
+
+= Yotikz's folder cannot be written ({0}): move it out of Program Files, to a folder of yours.
+fr Le dossier de Yotikz n'est pas modifiable ({0}) : sortez-le de Program Files, vers un dossier à vous.
+de In den Ordner von Yotikz kann nicht geschrieben werden ({0}): Verschiebe ihn aus Program Files in einen eigenen Ordner.
+es No se puede escribir en la carpeta de Yotikz ({0}): sácala de Program Files a una carpeta tuya.
+it La cartella di Yotikz non è scrivibile ({0}): spostala fuori da Program Files, in una tua cartella.
+pt A pasta do Yotikz não pode ser gravada ({0}): tire-a de Program Files e coloque numa pasta sua.
+pl Nie można zapisywać w folderze Yotikz ({0}): przenieś go z Program Files do własnego folderu.
+ru В папку Yotikz нельзя писать ({0}): перенесите её из Program Files в свою папку.
+uk У папку Yotikz не можна писати ({0}): перенесіть її з Program Files у свою папку.
+tr Yotikz klasörüne yazılamıyor ({0}): onu Program Files dışına, kendi klasörünüze taşıyın.
+nl Er kan niet in de map van Yotikz worden geschreven ({0}): verplaats hem uit Program Files naar een eigen map.
+ja Yotikz のフォルダーに書き込めません ({0}): Program Files の外の、ご自分のフォルダーに移してください。
+ko Yotikz 폴더에 쓸 수 없습니다({0}): Program Files 밖의 본인 폴더로 옮기세요.
+zh 无法写入 Yotikz 文件夹（{0}）：请把它移出 Program Files，放到你自己的文件夹中。
+
+= Only {0} GB free on this drive: the game's caches grow to several GB; keep {1} GB free.
+fr Seulement {0} Go libres sur ce disque : les caches du jeu atteignent plusieurs Go ; gardez {1} Go libres.
+de Nur {0} GB frei auf diesem Laufwerk: Die Caches des Spiels wachsen auf mehrere GB; halte {1} GB frei.
+es Solo {0} GB libres en esta unidad: las cachés del juego crecen hasta varios GB; deja {1} GB libres.
+it Solo {0} GB liberi su questa unità: le cache del gioco arrivano a diversi GB; lascia {1} GB liberi.
+pt Só {0} GB livres nesta unidade: os caches do jogo chegam a vários GB; deixe {1} GB livres.
+pl Tylko {0} GB wolnego na tym dysku: pamięć podręczna gry rośnie do kilku GB; zostaw {1} GB wolnego.
+ru На этом диске свободно лишь {0} ГБ: кэши игры вырастают до нескольких ГБ; оставьте {1} ГБ свободными.
+uk На цьому диску вільно лише {0} ГБ: кеші гри виростають до кількох ГБ; залиште {1} ГБ вільними.
+tr Bu sürücüde yalnızca {0} GB boş: oyunun önbellekleri birkaç GB'a çıkar; {1} GB boş bırakın.
+nl Maar {0} GB vrij op deze schijf: de caches van het spel groeien tot enkele GB; houd {1} GB vrij.
+ja このドライブの空きは {0} GB だけです。ゲームのキャッシュは数 GB になるので、{1} GB 空けてください。
+ko 이 드라이브의 여유 공간이 {0}GB뿐입니다. 게임 캐시가 수 GB까지 커지니 {1}GB를 비워 두세요.
+zh 此磁盘仅剩 {0} GB：游戏缓存会增长到数 GB，请保留 {1} GB 可用空间。
+
+= The graphics card has {0} GB of its own: the game needs 8 GB.
+fr La carte graphique a {0} Go de mémoire propre : le jeu demande 8 Go.
+de Die Grafikkarte hat {0} GB eigenen Speicher: Das Spiel braucht 8 GB.
+es La tarjeta gráfica tiene {0} GB propios: el juego necesita 8 GB.
+it La scheda grafica ha {0} GB propri: il gioco ne richiede 8.
+pt A placa de vídeo tem {0} GB próprios: o jogo precisa de 8 GB.
+pl Karta graficzna ma {0} GB własnej pamięci: gra wymaga 8 GB.
+ru У видеокарты {0} ГБ собственной памяти: игре нужно 8 ГБ.
+uk Відеокарта має {0} ГБ власної пам'яті: грі потрібно 8 ГБ.
+tr Ekran kartının kendi belleği {0} GB: oyun 8 GB istiyor.
+nl De videokaart heeft {0} GB eigen geheugen: het spel heeft 8 GB nodig.
+ja グラフィックカードの専用メモリは {0} GB です。ゲームには 8 GB 必要です。
+ko 그래픽 카드 전용 메모리가 {0}GB입니다. 게임에는 8GB가 필요합니다.
+zh 显卡自带显存为 {0} GB：游戏需要 8 GB。
+
+= This PC has {0} GB of RAM: the game needs 16 GB. Close other programs.
+fr Ce PC a {0} Go de RAM : le jeu demande 16 Go. Fermez les autres programmes.
+de Dieser PC hat {0} GB RAM: Das Spiel braucht 16 GB. Schließe andere Programme.
+es Este PC tiene {0} GB de RAM: el juego necesita 16 GB. Cierra otros programas.
+it Questo PC ha {0} GB di RAM: il gioco ne richiede 16. Chiudi gli altri programmi.
+pt Este PC tem {0} GB de RAM: o jogo precisa de 16 GB. Feche outros programas.
+pl Ten PC ma {0} GB RAM: gra wymaga 16 GB. Zamknij inne programy.
+ru У этого ПК {0} ГБ ОЗУ: игре нужно 16 ГБ. Закройте другие программы.
+uk Цей ПК має {0} ГБ ОЗП: грі потрібно 16 ГБ. Закрийте інші програми.
+tr Bu bilgisayarda {0} GB RAM var: oyun 16 GB istiyor. Diğer programları kapatın.
+nl Deze pc heeft {0} GB RAM: het spel heeft 16 GB nodig. Sluit andere programma's.
+ja この PC の RAM は {0} GB です。ゲームには 16 GB 必要です。他のプログラムを閉じてください。
+ko 이 PC의 RAM은 {0}GB입니다. 게임에는 16GB가 필요합니다. 다른 프로그램을 닫으세요.
+zh 此电脑内存为 {0} GB：游戏需要 16 GB。请关闭其他程序。
+
+# --- Multiplayer, report, about -----------------------------------------------------------------
+
+= Play with others, through ReVIved-MP.
+fr Jouez avec d'autres, grâce à ReVIved-MP.
+de Spiele mit anderen, über ReVIved-MP.
+es Juega con otros, mediante ReVIved-MP.
+it Gioca con altri, tramite ReVIved-MP.
+pt Jogue com outras pessoas pelo ReVIved-MP.
+pl Graj z innymi dzięki ReVIved-MP.
+ru Играйте с другими через ReVIved-MP.
+uk Грайте з іншими через ReVIved-MP.
+tr ReVIved-MP ile başkalarıyla oynayın.
+nl Speel met anderen, via ReVIved-MP.
+ja ReVIved-MP でほかの人と遊べます。
+ko ReVIved-MP로 다른 사람과 함께 플레이하세요.
+zh 通过 ReVIved-MP 与他人一起玩。
+
+= Not installed
+fr Non installé
+de Nicht installiert
+es No instalado
+it Non installato
+pt Não instalado
+pl Nie zainstalowano
+ru Не установлен
+uk Не встановлено
+tr Kurulu değil
+nl Niet geïnstalleerd
+ja 未インストール
+ko 설치 안 됨
+zh 未安装
+
+= Open its page
+fr Ouvrir sa page
+de Seite öffnen
+es Abrir su página
+it Apri la sua pagina
+pt Abrir a página
+pl Otwórz stronę
+ru Открыть страницу
+uk Відкрити сторінку
+tr Sayfasını aç
+nl Pagina openen
+ja ページを開く
+ko 페이지 열기
+zh 打开其页面
+
+= A community multiplayer project, free software (GPL-3.0), made by its own team. It is a mod for the game's PC launcher, with its own servers and accounts.\n\nYotikz cannot load mods yet, so installing it now would not do anything. This tab will install and set it up once Yotikz's engine can run it without risk to the rest.
+fr Un projet multijoueur communautaire, logiciel libre (GPL-3.0), fait par sa propre équipe. C'est un mod pour le launcher PC du jeu, avec ses propres serveurs et comptes.\n\nYotikz ne peut pas encore charger de mods : l'installer maintenant ne servirait à rien. Cet onglet l'installera et le configurera dès que le moteur de Yotikz pourra le faire tourner sans risque pour le reste.
+de Ein Mehrspielerprojekt der Community, freie Software (GPL-3.0), von einem eigenen Team. Es ist eine Mod für den PC-Launcher des Spiels, mit eigenen Servern und Konten.\n\nYotikz kann noch keine Mods laden, eine Installation würde jetzt also nichts bewirken. Dieser Tab installiert und richtet es ein, sobald die Engine von Yotikz es ohne Risiko für den Rest ausführen kann.
+es Un proyecto multijugador de la comunidad, software libre (GPL-3.0), hecho por su propio equipo. Es un mod para el launcher de PC del juego, con sus propios servidores y cuentas.\n\nYotikz aún no puede cargar mods, así que instalarlo ahora no serviría de nada. Esta pestaña lo instalará y configurará cuando el motor de Yotikz pueda ejecutarlo sin riesgo para lo demás.
+it Un progetto multigiocatore della community, software libero (GPL-3.0), creato dal suo team. È una mod per il launcher PC del gioco, con server e account propri.\n\nYotikz non può ancora caricare mod, quindi installarla ora non servirebbe a nulla. Questa scheda la installerà e configurerà quando il motore di Yotikz potrà eseguirla senza rischi per il resto.
+pt Um projeto multijogador da comunidade, software livre (GPL-3.0), feito pela própria equipe. É um mod para o launcher de PC do jogo, com servidores e contas próprios.\n\nO Yotikz ainda não carrega mods, então instalar agora não faria nada. Esta aba vai instalar e configurar assim que o motor do Yotikz puder rodá-lo sem risco para o resto.
+pl Społecznościowy projekt wieloosobowy, wolne oprogramowanie (GPL-3.0), tworzony przez własny zespół. To mod do launchera PC gry, z własnymi serwerami i kontami.\n\nYotikz nie potrafi jeszcze wczytywać modów, więc instalacja teraz nic by nie dała. Ta karta zainstaluje go i skonfiguruje, gdy silnik Yotikz będzie mógł go uruchomić bez ryzyka dla reszty.
+ru Многопользовательский проект сообщества, свободное ПО (GPL-3.0), его делает своя команда. Это мод для PC-лаунчера игры, со своими серверами и аккаунтами.\n\nYotikz пока не умеет загружать моды, поэтому устанавливать его сейчас бесполезно. Эта вкладка установит и настроит его, как только движок Yotikz сможет запускать его без риска для остального.
+uk Багатокористувацький проєкт спільноти, вільне ПЗ (GPL-3.0), його робить власна команда. Це мод для PC-лаунчера гри, зі своїми серверами й акаунтами.\n\nYotikz поки не вміє завантажувати моди, тож встановлювати його зараз марно. Ця вкладка встановить і налаштує його, щойно рушій Yotikz зможе запускати його без ризику для решти.
+tr Topluluğun çok oyunculu projesi, özgür yazılım (GPL-3.0), kendi ekibi tarafından yapılıyor. Oyunun PC başlatıcısı için bir mod; kendi sunucuları ve hesapları var.\n\nYotikz henüz mod yükleyemiyor, bu yüzden şimdi kurmak bir işe yaramaz. Bu sekme, Yotikz motoru onu geri kalanı riske atmadan çalıştırabildiğinde kurup ayarlayacak.
+nl Een multiplayerproject van de community, vrije software (GPL-3.0), gemaakt door een eigen team. Het is een mod voor de pc-launcher van het spel, met eigen servers en accounts.\n\nYotikz kan nog geen mods laden, dus het nu installeren doet niets. Dit tabblad installeert en stelt het in zodra de engine van Yotikz het zonder risico voor de rest kan draaien.
+ja コミュニティのマルチプレイ プロジェクトで、独自のチームが作る自由ソフトウェア (GPL-3.0) です。ゲームの PC ランチャー用の Mod で、独自のサーバーとアカウントがあります。\n\nYotikz はまだ Mod を読み込めないため、今インストールしても何も起きません。Yotikz のエンジンが他に影響なく動かせるようになったら、このタブでインストールと設定を行います。
+ko 커뮤니티 멀티플레이 프로젝트로, 자체 팀이 만드는 자유 소프트웨어(GPL-3.0)입니다. 게임의 PC 런처용 모드이며 자체 서버와 계정이 있습니다.\n\nYotikz는 아직 모드를 불러올 수 없어서 지금 설치해도 아무 효과가 없습니다. Yotikz 엔진이 다른 부분에 위험 없이 실행할 수 있게 되면 이 탭에서 설치하고 설정합니다.
+zh 一个社区多人游戏项目，自由软件（GPL-3.0），由其独立团队制作。它是游戏 PC 启动器的模组，拥有自己的服务器和账户。\n\nYotikz 目前还不能加载模组，所以现在安装不会有任何作用。等 Yotikz 的引擎能在不影响其他部分的情况下运行它时，此标签页会负责安装和设置。
+
+= Something went wrong? Tell us on GitHub, with what we need to fix it.
+fr Un souci ? Dites-le-nous sur GitHub, avec ce qu'il faut pour le corriger.
+de Etwas ist schiefgelaufen? Sag es uns auf GitHub, mit allem, was wir zum Beheben brauchen.
+es ¿Algo salió mal? Cuéntanoslo en GitHub, con lo que necesitamos para arreglarlo.
+it Qualcosa non va? Diccelo su GitHub, con quello che ci serve per correggerlo.
+pt Algo deu errado? Conte pra gente no GitHub, com o que precisamos para corrigir.
+pl Coś poszło nie tak? Napisz nam na GitHubie, z tym, czego potrzebujemy do naprawy.
+ru Что-то пошло не так? Расскажите на GitHub, со всем, что нужно для исправления.
+uk Щось пішло не так? Розкажіть на GitHub, з усім, що потрібно для виправлення.
+tr Bir sorun mu var? Düzeltmek için gerekenlerle birlikte GitHub'da bize bildirin.
+nl Ging er iets mis? Vertel het ons op GitHub, met wat we nodig hebben om het op te lossen.
+ja 問題がありましたか? 修正に必要な情報と一緒に GitHub で教えてください。
+ko 문제가 있나요? 고치는 데 필요한 정보와 함께 GitHub에 알려 주세요.
+zh 遇到问题？请在 GitHub 上告诉我们，并附上修复所需的信息。
+
+= A new issue on Yotikz's GitHub, already written
+fr Une nouvelle issue sur le GitHub de Yotikz, déjà rédigée
+de Ein neues Issue auf dem GitHub von Yotikz, schon geschrieben
+es Una nueva incidencia en el GitHub de Yotikz, ya redactada
+it Una nuova segnalazione sul GitHub di Yotikz, già scritta
+pt Uma nova issue no GitHub do Yotikz, já escrita
+pl Nowe zgłoszenie na GitHubie Yotikz, już napisane
+ru Новый отчёт на GitHub Yotikz, уже заполненный
+uk Новий звіт на GitHub Yotikz, уже заповнений
+tr Yotikz'in GitHub'ında yeni bir kayıt, önceden yazılmış
+nl Een nieuwe issue op de GitHub van Yotikz, al ingevuld
+ja Yotikz の GitHub に、記入済みの新しい Issue
+ko 이미 작성된 Yotikz GitHub 새 이슈
+zh Yotikz GitHub 上的新问题报告，已为你写好
+
+= It opens in your browser with this PC, your settings and the end of the last log already in it, your user name taken out of the paths. Add what happened and send it. The whole log is copied too: paste it into the issue.
+fr Elle s'ouvre dans votre navigateur avec ce PC, vos réglages et la fin du dernier log déjà dedans, votre nom d'utilisateur retiré des chemins. Ajoutez ce qui s'est passé et envoyez. Le log complet est aussi copié : collez-le dans l'issue.
+de Es öffnet sich im Browser, mit diesem PC, deinen Einstellungen und dem Ende des letzten Protokolls schon darin, dein Benutzername aus den Pfaden entfernt. Schreib dazu, was passiert ist, und sende es ab. Das ganze Protokoll wird auch kopiert: Füge es in das Issue ein.
+es Se abre en tu navegador con este PC, tus ajustes y el final del último registro ya incluidos, sin tu nombre de usuario en las rutas. Añade lo que pasó y envíalo. El registro completo también se copia: pégalo en la incidencia.
+it Si apre nel browser con questo PC, le tue impostazioni e la fine dell'ultimo log già inseriti, senza il tuo nome utente nei percorsi. Aggiungi cosa è successo e invia. Anche il log completo viene copiato: incollalo nella segnalazione.
+pt Ela abre no navegador com este PC, suas configurações e o fim do último log já incluídos, sem seu nome de usuário nos caminhos. Conte o que aconteceu e envie. O log inteiro também é copiado: cole-o na issue.
+pl Otworzy się w przeglądarce z tym PC, twoimi ustawieniami i końcem ostatniego logu, bez twojej nazwy użytkownika w ścieżkach. Dopisz, co się stało, i wyślij. Cały log też jest skopiowany: wklej go do zgłoszenia.
+ru Он откроется в браузере уже с данными этого ПК, вашими настройками и концом последнего журнала, без имени пользователя в путях. Опишите, что произошло, и отправьте. Весь журнал тоже скопирован: вставьте его в отчёт.
+uk Він відкриється в браузері вже з даними цього ПК, вашими налаштуваннями й кінцем останнього журналу, без імені користувача в шляхах. Опишіть, що сталося, і надішліть. Увесь журнал теж скопійовано: вставте його у звіт.
+tr Tarayıcınızda bu PC, ayarlarınız ve son kaydın sonu hazır olarak açılır; kullanıcı adınız yollardan çıkarılır. Ne olduğunu ekleyip gönderin. Kaydın tamamı da kopyalanır: kayda yapıştırın.
+nl Het opent in je browser met deze pc, je instellingen en het einde van het laatste logboek er al in, je gebruikersnaam uit de paden gehaald. Voeg toe wat er gebeurde en verstuur het. Het hele logboek wordt ook gekopieerd: plak het in de issue.
+ja ブラウザーで開き、この PC の情報、設定、最新ログの末尾がすでに入っています (パスからユーザー名は除かれます)。何が起きたかを書いて送信してください。ログ全体もコピーされるので、Issue に貼り付けてください。
+ko 브라우저에서 이 PC 정보, 설정, 마지막 로그의 끝부분이 이미 들어간 상태로 열립니다(경로에서 사용자 이름은 제거됨). 무슨 일이 있었는지 적어서 보내세요. 로그 전체도 복사되니 이슈에 붙여 넣으세요.
+zh 它会在浏览器中打开，已包含此电脑信息、你的设置和最近日志的结尾，路径中的用户名已去除。补充发生了什么后提交即可。完整日志也已复制：请粘贴到问题中。
+
+= Report on GitHub
+fr Signaler sur GitHub
+de Auf GitHub melden
+es Informar en GitHub
+it Segnala su GitHub
+pt Relatar no GitHub
+pl Zgłoś na GitHubie
+ru Сообщить на GitHub
+uk Повідомити на GitHub
+tr GitHub'da bildir
+nl Melden op GitHub
+ja GitHub で報告
+ko GitHub에 신고
+zh 在 GitHub 报告
+
+= The issue opens in your browser, and the whole log is copied: paste it into the issue.
+fr L'issue s'ouvre dans votre navigateur, et le log complet est copié : collez-le dans l'issue.
+de Das Issue öffnet sich im Browser, und das ganze Protokoll ist kopiert: Füge es in das Issue ein.
+es La incidencia se abre en tu navegador y el registro completo está copiado: pégalo en ella.
+it La segnalazione si apre nel browser e il log completo è copiato: incollalo nella segnalazione.
+pt A issue abre no navegador e o log inteiro foi copiado: cole-o na issue.
+pl Zgłoszenie otwiera się w przeglądarce, a cały log jest skopiowany: wklej go do zgłoszenia.
+ru Отчёт открывается в браузере, а весь журнал скопирован: вставьте его в отчёт.
+uk Звіт відкривається в браузері, а весь журнал скопійовано: вставте його у звіт.
+tr Kayıt tarayıcınızda açılıyor ve kaydın tamamı kopyalandı: kayda yapıştırın.
+nl De issue opent in je browser en het hele logboek is gekopieerd: plak het in de issue.
+ja Issue がブラウザーで開き、ログ全体がコピーされました。Issue に貼り付けてください。
+ko 브라우저에서 이슈가 열리고 로그 전체가 복사되었습니다. 이슈에 붙여 넣으세요.
+zh 问题页面已在浏览器中打开，完整日志已复制：请粘贴到问题中。
+
+= The issue opens in your browser. There is no log yet: play once, then report.
+fr L'issue s'ouvre dans votre navigateur. Il n'y a pas encore de log : jouez une fois, puis signalez.
+de Das Issue öffnet sich im Browser. Es gibt noch kein Protokoll: Spiel einmal, dann melde es.
+es La incidencia se abre en tu navegador. Aún no hay registro: juega una vez y luego informa.
+it La segnalazione si apre nel browser. Non c'è ancora un log: gioca una volta, poi segnala.
+pt A issue abre no navegador. Ainda não há log: jogue uma vez e depois relate.
+pl Zgłoszenie otwiera się w przeglądarce. Nie ma jeszcze logu: zagraj raz, potem zgłoś.
+ru Отчёт открывается в браузере. Журнала ещё нет: сыграйте один раз, затем сообщите.
+uk Звіт відкривається в браузері. Журналу ще немає: зіграйте один раз, потім повідомте.
+tr Kayıt tarayıcınızda açılıyor. Henüz kayıt dosyası yok: bir kez oynayın, sonra bildirin.
+nl De issue opent in je browser. Er is nog geen logboek: speel één keer en meld het dan.
+ja Issue がブラウザーで開きます。まだログがありません。一度プレイしてから報告してください。
+ko 브라우저에서 이슈가 열립니다. 아직 로그가 없습니다. 한 번 플레이한 뒤 신고하세요.
+zh 问题页面已在浏览器中打开。目前还没有日志：先玩一次再报告。
+
+= A compatibility layer, made for average PCs: it translates the game's shaders for your graphics card and runs it on Windows. Free software, made by yotikz_0; its layer is built on larp and VIctory.
+fr Une couche de compatibilité, faite pour les PC moyens : elle traduit les shaders du jeu pour votre carte graphique et le fait tourner sous Windows. Logiciel libre, fait par yotikz_0 ; sa couche repose sur larp et VIctory.
+de Eine Kompatibilitätsschicht für durchschnittliche PCs: Sie übersetzt die Shader des Spiels für deine Grafikkarte und führt es unter Windows aus. Freie Software von yotikz_0; die Schicht baut auf larp und VIctory auf.
+es Una capa de compatibilidad hecha para PC normales: traduce los shaders del juego para tu tarjeta gráfica y lo ejecuta en Windows. Software libre, hecho por yotikz_0; su capa se basa en larp y VIctory.
+it Un livello di compatibilità fatto per PC medi: traduce gli shader del gioco per la tua scheda grafica e lo esegue su Windows. Software libero, creato da yotikz_0; il livello si basa su larp e VIctory.
+pt Uma camada de compatibilidade feita para PCs comuns: ela traduz os shaders do jogo para sua placa de vídeo e o roda no Windows. Software livre, feito por yotikz_0; a camada é baseada em larp e VIctory.
+pl Warstwa zgodności dla przeciętnych PC: tłumaczy shadery gry dla twojej karty graficznej i uruchamia ją w Windows. Wolne oprogramowanie autorstwa yotikz_0; warstwa bazuje na larp i VIctory.
+ru Слой совместимости для обычных ПК: он переводит шейдеры игры для вашей видеокарты и запускает её в Windows. Свободное ПО от yotikz_0; слой основан на larp и VIctory.
+uk Шар сумісності для звичайних ПК: він перекладає шейдери гри для вашої відеокарти й запускає її у Windows. Вільне ПЗ від yotikz_0; шар базується на larp і VIctory.
+tr Ortalama PC'ler için bir uyumluluk katmanı: oyunun gölgelendiricilerini ekran kartınız için çevirir ve oyunu Windows'ta çalıştırır. yotikz_0 tarafından yapılmış özgür yazılım; katmanı larp ve VIctory üzerine kuruludur.
+nl Een compatibiliteitslaag voor gewone pc's: hij vertaalt de shaders van het spel voor je videokaart en draait het op Windows. Vrije software, gemaakt door yotikz_0; de laag is gebouwd op larp en VIctory.
+ja 一般的な PC のための互換レイヤーです。ゲームのシェーダーをお使いのグラフィックカード向けに変換し、Windows で動かします。yotikz_0 による自由ソフトウェアで、レイヤーは larp と VIctory をもとにしています。
+ko 평범한 PC를 위한 호환성 레이어입니다. 게임 셰이더를 그래픽 카드에 맞게 변환해 Windows에서 실행합니다. yotikz_0이 만든 자유 소프트웨어이며, 레이어는 larp와 VIctory를 기반으로 합니다.
+zh 为普通电脑打造的兼容层：它为你的显卡转换游戏着色器，并在 Windows 上运行游戏。由 yotikz_0 制作的自由软件；其兼容层基于 larp 和 VIctory。
+
+= What's new
+fr Nouveautés
+de Neuigkeiten
+es Novedades
+it Novità
+pt Novidades
+pl Nowości
+ru Что нового
+uk Що нового
+tr Yenilikler
+nl Wat is er nieuw
+ja 新機能
+ko 새로운 기능
+zh 新功能
+
+= Credits
+fr Crédits
+de Mitwirkende
+es Créditos
+it Riconoscimenti
+pt Créditos
+pl Podziękowania
+ru Авторы
+uk Автори
+tr Emeği geçenler
+nl Credits
+ja クレジット
+ko 크레딧
+zh 致谢
+
+# --- The animation over the page (intro.rs) -------------------------------------------------------
+
+= WELCOME
+fr BIENVENUE
+de WILLKOMMEN
+es BIENVENIDA
+it BENVENUTO
+pt BOAS-VINDAS
+pl WITAJ
+ru ДОБРО ПОЖАЛОВАТЬ
+uk ЛАСКАВО ПРОСИМО
+tr HOŞ GELDİNİZ
+nl WELKOM
+ja ようこそ
+ko 환영합니다
+zh 欢迎
+
+= Welcome to Yotikz
+fr Bienvenue dans Yotikz
+de Willkommen bei Yotikz
+es Te damos la bienvenida a Yotikz
+it Benvenuto in Yotikz
+pt Boas-vindas ao Yotikz
+pl Witaj w Yotikz
+ru Добро пожаловать в Yotikz
+uk Ласкаво просимо до Yotikz
+tr Yotikz'e hoş geldiniz
+nl Welkom bij Yotikz
+ja Yotikz へようこそ
+ko Yotikz에 오신 것을 환영합니다
+zh 欢迎使用 Yotikz
+
+= What this launcher does for you
+fr Ce que ce launcher fait pour vous
+de Was dieser Launcher für dich tut
+es Lo que este launcher hace por ti
+it Cosa fa per te questo launcher
+pt O que este launcher faz por você
+pl Co ten launcher robi dla ciebie
+ru Что этот лаунчер делает для вас
+uk Що цей лаунчер робить для вас
+tr Bu başlatıcı sizin için ne yapar
+nl Wat deze launcher voor je doet
+ja このランチャーがしてくれること
+ko 이 런처가 해 주는 일
+zh 这个启动器能为你做什么
+
+= Finds your game
+fr Trouve votre jeu
+de Findet dein Spiel
+es Encuentra tu juego
+it Trova il tuo gioco
+pt Encontra seu jogo
+pl Znajduje twoją grę
+ru Находит вашу игру
+uk Знаходить вашу гру
+tr Oyununuzu bulur
+nl Vindt je spel
+ja ゲームを見つけます
+ko 게임을 찾아 줍니다
+zh 自动找到游戏
+
+= and PLAY starts it, full screen
+fr et le bouton JOUER le lance, en plein écran
+de und SPIELEN startet es im Vollbild
+es y JUGAR lo inicia a pantalla completa
+it e GIOCA lo avvia a schermo intero
+pt e JOGAR o inicia em tela cheia
+pl a GRAJ uruchamia ją na pełnym ekranie
+ru и кнопка ИГРАТЬ запускает её на весь экран
+uk і кнопка ГРАТИ запускає її на весь екран
+tr ve OYNA onu tam ekran başlatır
+nl en SPELEN start het, volledig scherm
+ja プレイで全画面で起動
+ko 플레이를 누르면 전체 화면으로 시작
+zh 点击“开始”即全屏启动
+
+= Settings made for your PC
+fr Des réglages faits pour votre PC
+de Einstellungen für deinen PC
+es Ajustes hechos para tu PC
+it Impostazioni fatte per il tuo PC
+pt Configurações feitas para seu PC
+pl Ustawienia dobrane do twojego PC
+ru Настройки под ваш ПК
+uk Налаштування під ваш ПК
+tr Bilgisayarınıza göre ayarlar
+nl Instellingen voor jouw pc
+ja PC に合わせた設定
+ko PC에 맞춘 설정
+zh 为你的电脑定制的设置
+
+= picked from your graphics card and memory
+fr choisis d'après votre carte graphique et votre mémoire
+de passend zu Grafikkarte und Speicher gewählt
+es elegidos según tu tarjeta gráfica y tu memoria
+it scelte in base a scheda grafica e memoria
+pt escolhidas pela sua placa de vídeo e memória
+pl dobrane do karty graficznej i pamięci
+ru подобраны по видеокарте и памяти
+uk підібрані за відеокартою й пам'яттю
+tr ekran kartınıza ve belleğinize göre seçilir
+nl gekozen op basis van je videokaart en geheugen
+ja グラフィックカードとメモリから選択
+ko 그래픽 카드와 메모리에 맞춰 선택
+zh 根据你的显卡和内存选择
+
+= Shaders prepared once
+fr Des shaders préparés une fois
+de Shader einmal vorbereitet
+es Shaders preparados una vez
+it Shader preparati una volta
+pt Shaders preparados uma vez
+pl Shadery przygotowane raz
+ru Шейдеры готовятся один раз
+uk Шейдери готуються один раз
+tr Gölgelendiriciler bir kez hazırlanır
+nl Shaders één keer voorbereid
+ja シェーダーの準備は一度だけ
+ko 셰이더는 한 번만 준비
+zh 着色器只需准备一次
+
+= the first start takes a while, the next ones are quick
+fr le premier lancement prend du temps, les suivants sont rapides
+de der erste Start dauert, die nächsten sind schnell
+es el primer inicio tarda, los siguientes son rápidos
+it il primo avvio richiede tempo, i successivi sono rapidi
+pt a primeira vez demora, as próximas são rápidas
+pl pierwsze uruchomienie trwa dłużej, kolejne są szybkie
+ru первый запуск долгий, следующие быстрые
+uk перший запуск довгий, наступні швидкі
+tr ilk başlatma biraz sürer, sonrakiler hızlıdır
+nl de eerste start duurt even, de volgende zijn snel
+ja 初回は時間がかかり、次回からは速くなります
+ko 첫 실행은 오래 걸리지만 이후는 빠릅니다
+zh 首次启动较慢，之后就很快
+
+= Imports your saves
+fr Importe vos sauvegardes
+de Übernimmt deine Spielstände
+es Importa tus partidas
+it Importa i tuoi salvataggi
+pt Importa seus saves
+pl Importuje twoje zapisy
+ru Переносит сохранения
+uk Переносить збереження
+tr Kayıtlarınızı içe aktarır
+nl Importeert je opslagen
+ja セーブを取り込みます
+ko 저장 데이터를 가져옵니다
+zh 导入你的存档
+
+= from another launcher or an earlier Yotikz
+fr depuis un autre launcher ou un Yotikz précédent
+de aus einem anderen Launcher oder einem früheren Yotikz
+es desde otro launcher o un Yotikz anterior
+it da un altro launcher o da un Yotikz precedente
+pt de outro launcher ou de um Yotikz anterior
+pl z innego launchera lub wcześniejszego Yotikz
+ru из другого лаунчера или прежнего Yotikz
+uk з іншого лаунчера або попереднього Yotikz
+tr başka bir başlatıcıdan ya da önceki bir Yotikz'den
+nl uit een andere launcher of een eerdere Yotikz
+ja 別のランチャーや以前の Yotikz から
+ko 다른 런처나 이전 Yotikz에서
+zh 来自其他启动器或之前的 Yotikz
+
+= Checks your PC
+fr Vérifie votre PC
+de Prüft deinen PC
+es Comprueba tu PC
+it Controlla il tuo PC
+pt Verifica seu PC
+pl Sprawdza twój PC
+ru Проверяет ваш ПК
+uk Перевіряє ваш ПК
+tr Bilgisayarınızı kontrol eder
+nl Controleert je pc
+ja PC をチェックします
+ko PC를 점검합니다
+zh 检查你的电脑
+
+= the card at the bottom right says what to fix
+fr la carte en bas à droite dit quoi corriger
+de die Karte unten rechts sagt, was zu beheben ist
+es la tarjeta de abajo a la derecha dice qué arreglar
+it il riquadro in basso a destra dice cosa correggere
+pt o cartão no canto inferior direito diz o que corrigir
+pl karta w prawym dolnym rogu mówi, co naprawić
+ru карточка справа внизу подскажет, что исправить
+uk картка праворуч унизу підкаже, що виправити
+tr sağ alttaki kart neyin düzeltileceğini söyler
+nl de kaart rechtsonder zegt wat er opgelost moet worden
+ja 右下のカードに直すべき点が表示されます
+ko 오른쪽 아래 카드가 고칠 점을 알려 줍니다
+zh 右下角的卡片会告诉你需要修复什么
+
+= In the game
+fr En jeu
+de Im Spiel
+es En el juego
+it Nel gioco
+pt No jogo
+pl W grze
+ru В игре
+uk У грі
+tr Oyunda
+nl In het spel
+ja ゲーム内で
+ko 게임에서
+zh 游戏中
+
+= F10 for its settings, F9 for performance
+fr F10 pour ses réglages, F9 pour les performances
+de F10 für die Einstellungen, F9 für die Leistung
+es F10 para sus ajustes, F9 para el rendimiento
+it F10 per le impostazioni, F9 per le prestazioni
+pt F10 para as configurações, F9 para o desempenho
+pl F10 to ustawienia, F9 to wydajność
+ru F10 — настройки, F9 — производительность
+uk F10 — налаштування, F9 — продуктивність
+tr Ayarlar için F10, performans için F9
+nl F10 voor de instellingen, F9 voor de prestaties
+ja F10 で設定、F9 でパフォーマンス
+ko F10은 설정, F9는 성능
+zh F10 打开设置，F9 查看性能
+
+= UPDATED
+fr MIS À JOUR
+de AKTUALISIERT
+es ACTUALIZADO
+it AGGIORNATO
+pt ATUALIZADO
+pl ZAKTUALIZOWANO
+ru ОБНОВЛЕНО
+uk ОНОВЛЕНО
+tr GÜNCELLENDİ
+nl BIJGEWERKT
+ja アップデート
+ko 업데이트됨
+zh 已更新
+
+= What's new in Yotikz
+fr Les nouveautés de Yotikz
+de Neu in Yotikz
+es Novedades de Yotikz
+it Novità di Yotikz
+pt Novidades do Yotikz
+pl Nowości w Yotikz
+ru Что нового в Yotikz
+uk Що нового в Yotikz
+tr Yotikz'te yenilikler
+nl Wat is er nieuw in Yotikz
+ja Yotikz の新機能
+ko Yotikz의 새로운 기능
+zh Yotikz 新功能
+
+= This version, at a glance
+fr Cette version, en un coup d'œil
+de Diese Version auf einen Blick
+es Esta versión, de un vistazo
+it Questa versione, in breve
+pt Esta versão, num relance
+pl Ta wersja w skrócie
+ru Эта версия коротко
+uk Ця версія коротко
+tr Bu sürüm, bir bakışta
+nl Deze versie in één oogopslag
+ja このバージョンのポイント
+ko 이번 버전 한눈에 보기
+zh 本版本一览
+
+= A new launcher
+fr Un nouveau launcher
+de Ein neuer Launcher
+es Un launcher nuevo
+it Un nuovo launcher
+pt Um launcher novo
+pl Nowy launcher
+ru Новый лаунчер
+uk Новий лаунчер
+tr Yeni bir başlatıcı
+nl Een nieuwe launcher
+ja 新しいランチャー
+ko 새로운 런처
+zh 全新启动器
+
+= tabs, a dark and a light look, and 14 languages
+fr des onglets, un mode sombre et un mode clair, et 14 langues
+de Tabs, ein dunkles und ein helles Design und 14 Sprachen
+es pestañas, un modo oscuro y uno claro, y 14 idiomas
+it schede, un tema scuro e uno chiaro e 14 lingue
+pt abas, um modo escuro e um claro, e 14 idiomas
+pl karty, tryb ciemny i jasny oraz 14 języków
+ru вкладки, тёмная и светлая темы и 14 языков
+uk вкладки, темна й світла теми та 14 мов
+tr sekmeler, koyu ve açık görünüm ve 14 dil
+nl tabbladen, een donkere en een lichte stijl, en 14 talen
+ja タブ、ダークとライト、そして 14 言語
+ko 탭, 어두운 모드와 밝은 모드, 14개 언어
+zh 标签页、深色与浅色外观，以及 14 种语言
+
+= Steadier sound
+fr Un son plus stable
+de Stabilerer Ton
+es Sonido más estable
+it Audio più stabile
+pt Som mais estável
+pl Stabilniejszy dźwięk
+ru Более стабильный звук
+uk Стабільніший звук
+tr Daha kararlı ses
+nl Stabieler geluid
+ja より安定したサウンド
+ko 더 안정적인 소리
+zh 声音更稳定
+
+= decoded on threads of its own, for busy processors
+fr décodé sur ses propres fils, pour les processeurs chargés
+de auf eigenen Threads dekodiert, für ausgelastete Prozessoren
+es decodificado en sus propios hilos, para procesadores ocupados
+it decodificato su thread propri, per processori impegnati
+pt decodificado em threads próprias, para processadores ocupados
+pl dekodowany na własnych wątkach, dla obciążonych procesorów
+ru декодируется в своих потоках, для загруженных процессоров
+uk декодується у власних потоках, для завантажених процесорів
+tr meşgul işlemciler için kendi iş parçacıklarında çözülür
+nl gedecodeerd op eigen threads, voor drukke processors
+ja 専用スレッドでデコード、負荷の高い CPU 向け
+ko 바쁜 프로세서를 위해 전용 스레드에서 디코딩
+zh 在独立线程中解码，适合繁忙的处理器
+
+= Steadier on 8 GB cards
+fr Plus stable sur les cartes de 8 Go
+de Stabiler auf 8-GB-Karten
+es Más estable en tarjetas de 8 GB
+it Più stabile sulle schede da 8 GB
+pt Mais estável em placas de 8 GB
+pl Stabilniej na kartach 8 GB
+ru Стабильнее на картах с 8 ГБ
+uk Стабільніше на картах з 8 ГБ
+tr 8 GB kartlarda daha kararlı
+nl Stabieler op 8 GB-kaarten
+ja 8 GB カードでより安定
+ko 8GB 카드에서 더 안정적
+zh 8 GB 显卡上更稳定
+
+= the texture budget follows the card's free memory
+fr le budget de textures suit la mémoire libre de la carte
+de das Texturbudget folgt dem freien Speicher der Karte
+es el presupuesto de texturas sigue la memoria libre de la tarjeta
+it il budget delle texture segue la memoria libera della scheda
+pt o orçamento de texturas acompanha a memória livre da placa
+pl budżet tekstur podąża za wolną pamięcią karty
+ru бюджет текстур следует за свободной памятью карты
+uk бюджет текстур стежить за вільною пам'яттю карти
+tr doku bütçesi kartın boş belleğini izler
+nl het texturebudget volgt het vrije geheugen van de kaart
+ja テクスチャ予算がカードの空きメモリに追従
+ko 텍스처 예산이 카드의 여유 메모리를 따라갑니다
+zh 纹理预算跟随显卡的可用显存
+
+= Lighter on the processor
+fr Plus léger pour le processeur
+de Leichter für den Prozessor
+es Más ligero para el procesador
+it Più leggero per il processore
+pt Mais leve para o processador
+pl Lżej dla procesora
+ru Легче для процессора
+uk Легше для процесора
+tr İşlemciye daha hafif
+nl Lichter voor de processor
+ja CPU の負荷を軽減
+ko 프로세서 부담 감소
+zh 处理器负担更轻
+
+= draw lists reused, threads sized to the processor
+fr listes de dessin réutilisées, fils adaptés au processeur
+de Zeichenlisten wiederverwendet, Threads passend zum Prozessor
+es listas de dibujo reutilizadas, hilos ajustados al procesador
+it liste di disegno riutilizzate, thread adattati al processore
+pt listas de desenho reutilizadas, threads ajustadas ao processador
+pl listy rysowania używane ponownie, wątki dopasowane do procesora
+ru списки отрисовки переиспользуются, потоки подобраны под процессор
+uk списки малювання використовуються повторно, потоки підібрані під процесор
+tr çizim listeleri yeniden kullanılır, iş parçacıkları işlemciye göre ayarlanır
+nl tekenlijsten hergebruikt, threads afgestemd op de processor
+ja 描画リストを再利用し、スレッド数を CPU に合わせます
+ko 그리기 목록 재사용, 스레드 수를 프로세서에 맞춤
+zh 复用绘制列表，线程数按处理器调整
+
+= FSR frame generation
+fr Génération d'images FSR
+de FSR-Bildgenerierung
+es Generación de fotogramas FSR
+it Generazione di fotogrammi FSR
+pt Geração de quadros FSR
+pl Generowanie klatek FSR
+ru Генерация кадров FSR
+uk Генерація кадрів FSR
+tr FSR kare oluşturma
+nl FSR-framegeneratie
+ja FSR フレーム生成
+ko FSR 프레임 생성
+zh FSR 帧生成
+
+= its frames paced evenly (thanks to Skywind)
+fr ses images mieux cadencées (merci à Skywind)
+de gleichmäßig getaktete Bilder (danke an Skywind)
+es fotogramas con ritmo uniforme (gracias a Skywind)
+it fotogrammi cadenzati in modo uniforme (grazie a Skywind)
+pt quadros com ritmo uniforme (obrigado, Skywind)
+pl równomierne tempo klatek (dzięki Skywind)
+ru кадры идут равномерно (спасибо Skywind)
+uk кадри йдуть рівномірно (дякуємо Skywind)
+tr kareler eşit aralıklı (Skywind'e teşekkürler)
+nl gelijkmatig getimede frames (met dank aan Skywind)
+ja フレーム間隔を均一に (Skywind さんに感謝)
+ko 프레임 간격 균일화 (Skywind님 감사)
+zh 帧间隔更均匀（感谢 Skywind）
+
+= a GitHub issue written for you, with the end of the log
+fr une issue GitHub rédigée pour vous, avec la fin du log
+de ein GitHub-Issue für dich geschrieben, mit dem Ende des Protokolls
+es una incidencia de GitHub redactada por ti, con el final del registro
+it una segnalazione GitHub scritta per te, con la fine del log
+pt uma issue no GitHub escrita para você, com o fim do log
+pl zgłoszenie na GitHubie napisane za ciebie, z końcem logu
+ru отчёт на GitHub, составленный за вас, с концом журнала
+uk звіт на GitHub, складений за вас, з кінцем журналу
+tr sizin için yazılmış bir GitHub kaydı, kayıt dosyasının sonuyla
+nl een GitHub-issue voor je ingevuld, met het einde van het logboek
+ja ログ末尾付きで GitHub の Issue を自動作成
+ko 로그 끝부분이 포함된 GitHub 이슈를 대신 작성
+zh 自动为你写好 GitHub 问题，并附上日志结尾
+
+= Continue
+fr Continuer
+de Weiter
+es Continuar
+it Continua
+pt Continuar
+pl Dalej
+ru Продолжить
+uk Продовжити
+tr Devam
+nl Doorgaan
+ja 続ける
+ko 계속
+zh 继续
+
+= or press Enter
+fr ou appuyez sur Entrée
+de oder Eingabe drücken
+es o pulsa Intro
+it o premi Invio
+pt ou pressione Enter
+pl lub naciśnij Enter
+ru или нажмите Enter
+uk або натисніть Enter
+tr ya da Enter'a basın
+nl of druk op Enter
+ja または Enter キー
+ko 또는 Enter 키
+zh 或按回车键
+
+# --- Notes and questions (main.rs) ----------------------------------------------------------------
+
+= today
+fr aujourd'hui
+de heute
+es hoy
+it oggi
+pt hoje
+pl dzisiaj
+ru сегодня
+uk сьогодні
+tr bugün
+nl vandaag
+ja 今日
+ko 오늘
+zh 今天
+
+= yesterday
+fr hier
+de gestern
+es ayer
+it ieri
+pt ontem
+pl wczoraj
+ru вчера
+uk вчора
+tr dün
+nl gisteren
+ja 昨日
+ko 어제
+zh 昨天
+
+= {0} days ago
+fr il y a {0} jours
+de vor {0} Tagen
+es hace {0} días
+it {0} giorni fa
+pt há {0} dias
+pl {0} dni temu
+ru {0} дн. назад
+uk {0} дн. тому
+tr {0} gün önce
+nl {0} dagen geleden
+ja {0} 日前
+ko {0}일 전
+zh {0} 天前
+
+= options.ini could not be written: {0}
+fr options.ini n'a pas pu être écrit : {0}
+de options.ini konnte nicht geschrieben werden: {0}
+es No se pudo escribir options.ini: {0}
+it Impossibile scrivere options.ini: {0}
+pt Não foi possível gravar options.ini: {0}
+pl Nie udało się zapisać options.ini: {0}
+ru Не удалось записать options.ini: {0}
+uk Не вдалося записати options.ini: {0}
+tr options.ini yazılamadı: {0}
+nl options.ini kon niet worden geschreven: {0}
+ja options.ini を書き込めませんでした: {0}
+ko options.ini를 쓸 수 없습니다: {0}
+zh 无法写入 options.ini：{0}
+
+= DLSS, Streamline and FSR are ready.
+fr DLSS, Streamline et FSR sont prêts.
+de DLSS, Streamline und FSR sind bereit.
+es DLSS, Streamline y FSR están listos.
+it DLSS, Streamline e FSR sono pronti.
+pt DLSS, Streamline e FSR estão prontos.
+pl DLSS, Streamline i FSR są gotowe.
+ru DLSS, Streamline и FSR готовы.
+uk DLSS, Streamline і FSR готові.
+tr DLSS, Streamline ve FSR hazır.
+nl DLSS, Streamline en FSR zijn klaar.
+ja DLSS、Streamline、FSR の準備ができました。
+ko DLSS, Streamline, FSR가 준비되었습니다.
+zh DLSS、Streamline 和 FSR 已就绪。
+
+= NVIDIA's driver setting is set.
+fr Le réglage du pilote NVIDIA est appliqué.
+de Die NVIDIA-Treibereinstellung ist gesetzt.
+es El ajuste del controlador de NVIDIA está aplicado.
+it L'impostazione del driver NVIDIA è applicata.
+pt O ajuste do driver NVIDIA foi aplicado.
+pl Ustawienie sterownika NVIDIA zostało zapisane.
+ru Настройка драйвера NVIDIA применена.
+uk Налаштування драйвера NVIDIA застосовано.
+tr NVIDIA sürücü ayarı yapıldı.
+nl De NVIDIA-stuurprogramma-instelling is ingesteld.
+ja NVIDIA ドライバーの設定を適用しました。
+ko NVIDIA 드라이버 설정이 적용되었습니다.
+zh NVIDIA 驱动设置已应用。
+
+= NVIDIA's driver setting was not written.
+fr Le réglage du pilote NVIDIA n'a pas été écrit.
+de Die NVIDIA-Treibereinstellung wurde nicht geschrieben.
+es El ajuste del controlador de NVIDIA no se escribió.
+it L'impostazione del driver NVIDIA non è stata scritta.
+pt O ajuste do driver NVIDIA não foi gravado.
+pl Ustawienie sterownika NVIDIA nie zostało zapisane.
+ru Настройка драйвера NVIDIA не записана.
+uk Налаштування драйвера NVIDIA не записано.
+tr NVIDIA sürücü ayarı yazılmadı.
+nl De NVIDIA-stuurprogramma-instelling is niet geschreven.
+ja NVIDIA ドライバーの設定は書き込まれませんでした。
+ko NVIDIA 드라이버 설정을 쓰지 못했습니다.
+zh NVIDIA 驱动设置未写入。
+
+= NVIDIA's driver setting: {0}
+fr Réglage du pilote NVIDIA : {0}
+de NVIDIA-Treibereinstellung: {0}
+es Ajuste del controlador de NVIDIA: {0}
+it Impostazione del driver NVIDIA: {0}
+pt Ajuste do driver NVIDIA: {0}
+pl Ustawienie sterownika NVIDIA: {0}
+ru Настройка драйвера NVIDIA: {0}
+uk Налаштування драйвера NVIDIA: {0}
+tr NVIDIA sürücü ayarı: {0}
+nl NVIDIA-stuurprogramma-instelling: {0}
+ja NVIDIA ドライバーの設定: {0}
+ko NVIDIA 드라이버 설정: {0}
+zh NVIDIA 驱动设置：{0}
+
+= Close the game first: its saves are in use while it runs.
+fr Fermez d'abord le jeu : ses sauvegardes sont utilisées tant qu'il tourne.
+de Schließe zuerst das Spiel: Seine Spielstände sind in Gebrauch, solange es läuft.
+es Cierra primero el juego: sus partidas están en uso mientras se ejecuta.
+it Chiudi prima il gioco: i salvataggi sono in uso mentre è in esecuzione.
+pt Feche o jogo primeiro: os saves ficam em uso enquanto ele roda.
+pl Najpierw zamknij grę: jej zapisy są w użyciu, gdy działa.
+ru Сначала закройте игру: пока она работает, её сохранения заняты.
+uk Спочатку закрийте гру: поки вона працює, її збереження зайняті.
+tr Önce oyunu kapatın: çalışırken kayıtları kullanımda.
+nl Sluit eerst het spel: de opslagen zijn in gebruik zolang het draait.
+ja 先にゲームを閉じてください。実行中はセーブが使用中です。
+ko 먼저 게임을 닫으세요. 실행 중에는 저장 데이터가 사용 중입니다.
+zh 请先关闭游戏：游戏运行时存档正在使用中。
+
+= Looking for an earlier Yotikz and other launchers' saves on this PC.
+fr Recherche d'un Yotikz précédent et des sauvegardes d'autres launchers sur ce PC.
+de Suche nach einem früheren Yotikz und Spielständen anderer Launcher auf diesem PC.
+es Buscando un Yotikz anterior y partidas de otros launchers en este PC.
+it Ricerca di un Yotikz precedente e dei salvataggi di altri launcher su questo PC.
+pt Procurando um Yotikz anterior e saves de outros launchers neste PC.
+pl Szukanie wcześniejszego Yotikz i zapisów innych launcherów na tym PC.
+ru Поиск прежнего Yotikz и сохранений других лаунчеров на этом ПК.
+uk Пошук попереднього Yotikz і збережень інших лаунчерів на цьому ПК.
+tr Bu bilgisayarda önceki bir Yotikz ve diğer başlatıcıların kayıtları aranıyor.
+nl Zoeken naar een eerdere Yotikz en opslagen van andere launchers op deze pc.
+ja この PC で以前の Yotikz と他のランチャーのセーブを検索しています。
+ko 이 PC에서 이전 Yotikz와 다른 런처의 저장 데이터를 찾는 중입니다.
+zh 正在此电脑上查找之前的 Yotikz 和其他启动器的存档。
+
+= ({0} other launchers' saves were found; these are the newest.)
+fr ({0} autres sauvegardes de launchers trouvées ; celles-ci sont les plus récentes.)
+de ({0} weitere Spielstände anderer Launcher gefunden; diese sind die neuesten.)
+es (Se encontraron otras {0} partidas de launchers; estas son las más recientes.)
+it (Trovati altri {0} salvataggi di launcher; questi sono i più recenti.)
+pt (Foram encontrados outros {0} saves de launchers; estes são os mais recentes.)
+pl (Znaleziono jeszcze {0} zapisy innych launcherów; te są najnowsze.)
+ru (Найдено ещё сохранений других лаунчеров: {0}; эти — самые новые.)
+uk (Знайдено ще збережень інших лаунчерів: {0}; ці — найновіші.)
+tr (Başka başlatıcılara ait {0} kayıt daha bulundu; bunlar en yenileri.)
+nl ({0} andere opslagen van launchers gevonden; deze zijn de nieuwste.)
+ja (他のランチャーのセーブが {0} 件見つかりました。これが最新です。)
+ko (다른 런처의 저장 데이터 {0}개를 찾았습니다. 이것이 가장 최신입니다.)
+zh （还找到 {0} 份其他启动器的存档；这是最新的一份。）
+
+= Saves of another launcher:\n\n{0}\nlast saved {1}, {2} save files{3}\n\nCopy them into Yotikz, so the game goes on where you stopped? Yotikz's own saves are kept aside first.\n\nYes: copy them.   No: choose another folder.   Cancel: nothing.
+fr Sauvegardes d'un autre launcher :\n\n{0}\ndernière sauvegarde {1}, {2} fichiers{3}\n\nLes copier dans Yotikz, pour que le jeu reprenne là où vous vous êtes arrêté ? Les sauvegardes de Yotikz sont d'abord mises de côté.\n\nOui : les copier.   Non : choisir un autre dossier.   Annuler : rien.
+de Spielstände eines anderen Launchers:\n\n{0}\nzuletzt gespeichert {1}, {2} Dateien{3}\n\nIn Yotikz kopieren, damit das Spiel dort weitergeht, wo du aufgehört hast? Die eigenen Spielstände von Yotikz werden vorher beiseitegelegt.\n\nJa: kopieren.   Nein: anderen Ordner wählen.   Abbrechen: nichts.
+es Partidas de otro launcher:\n\n{0}\nguardado por última vez {1}, {2} archivos{3}\n\n¿Copiarlas en Yotikz para que el juego siga donde lo dejaste? Antes se apartan las partidas propias de Yotikz.\n\nSí: copiarlas.   No: elegir otra carpeta.   Cancelar: nada.
+it Salvataggi di un altro launcher:\n\n{0}\nultimo salvataggio {1}, {2} file{3}\n\nCopiarli in Yotikz, così il gioco riprende da dove ti eri fermato? I salvataggi di Yotikz vengono prima messi da parte.\n\nSì: copiali.   No: scegli un'altra cartella.   Annulla: niente.
+pt Saves de outro launcher:\n\n{0}\nsalvo pela última vez {1}, {2} arquivos{3}\n\nCopiar para o Yotikz, para o jogo continuar de onde você parou? Os saves do próprio Yotikz são guardados à parte antes.\n\nSim: copiar.   Não: escolher outra pasta.   Cancelar: nada.
+pl Zapisy innego launchera:\n\n{0}\nostatni zapis {1}, plików: {2}{3}\n\nSkopiować je do Yotikz, by gra toczyła się od miejsca, w którym skończyłeś? Własne zapisy Yotikz zostaną najpierw odłożone.\n\nTak: skopiuj.   Nie: wybierz inny folder.   Anuluj: nic.
+ru Сохранения другого лаунчера:\n\n{0}\nпоследнее сохранение {1}, файлов: {2}{3}\n\nСкопировать их в Yotikz, чтобы игра продолжилась с того места, где вы остановились? Собственные сохранения Yotikz сначала откладываются.\n\nДа: скопировать.   Нет: выбрать другую папку.   Отмена: ничего.
+uk Збереження іншого лаунчера:\n\n{0}\nостаннє збереження {1}, файлів: {2}{3}\n\nСкопіювати їх у Yotikz, щоб гра продовжилася з місця, де ви зупинилися? Власні збереження Yotikz спершу відкладаються.\n\nТак: скопіювати.   Ні: вибрати іншу папку.   Скасувати: нічого.
+tr Başka bir başlatıcının kayıtları:\n\n{0}\nson kayıt {1}, {2} dosya{3}\n\nOyun kaldığınız yerden devam etsin diye Yotikz'e kopyalansın mı? Yotikz'in kendi kayıtları önce kenara alınır.\n\nEvet: kopyala.   Hayır: başka klasör seç.   İptal: hiçbir şey.
+nl Opslagen van een andere launcher:\n\n{0}\nlaatst opgeslagen {1}, {2} bestanden{3}\n\nNaar Yotikz kopiëren, zodat het spel verdergaat waar je stopte? De eigen opslagen van Yotikz worden eerst apart gezet.\n\nJa: kopiëren.   Nee: andere map kiezen.   Annuleren: niets.
+ja 別のランチャーのセーブ:\n\n{0}\n最終セーブ {1}、{2} ファイル{3}\n\nYotikz にコピーして、やめたところから続けますか? Yotikz 自身のセーブは先に退避されます。\n\nはい: コピーする。   いいえ: 別のフォルダーを選ぶ。   キャンセル: 何もしない。
+ko 다른 런처의 저장 데이터:\n\n{0}\n마지막 저장 {1}, 파일 {2}개{3}\n\n멈춘 곳부터 이어서 하도록 Yotikz로 복사할까요? Yotikz 자체 저장 데이터는 먼저 따로 보관됩니다.\n\n예: 복사.   아니요: 다른 폴더 선택.   취소: 아무것도 안 함.
+zh 其他启动器的存档：\n\n{0}\n最后保存于 {1}，共 {2} 个存档文件{3}\n\n复制到 Yotikz，让游戏从你上次停下的地方继续？Yotikz 自己的存档会先另行保存。\n\n是：复制。   否：选择其他文件夹。   取消：不做任何操作。
+
+= No saves of another launcher were found on this PC.\n\nChoose that launcher's folder?
+fr Aucune sauvegarde d'un autre launcher n'a été trouvée sur ce PC.\n\nChoisir le dossier de ce launcher ?
+de Auf diesem PC wurden keine Spielstände eines anderen Launchers gefunden.\n\nDen Ordner dieses Launchers wählen?
+es No se encontraron partidas de otro launcher en este PC.\n\n¿Elegir la carpeta de ese launcher?
+it Nessun salvataggio di un altro launcher trovato su questo PC.\n\nScegliere la cartella di quel launcher?
+pt Nenhum save de outro launcher foi encontrado neste PC.\n\nEscolher a pasta desse launcher?
+pl Na tym PC nie znaleziono zapisów innego launchera.\n\nWybrać folder tego launchera?
+ru Сохранения другого лаунчера на этом ПК не найдены.\n\nВыбрать папку этого лаунчера?
+uk Збережень іншого лаунчера на цьому ПК не знайдено.\n\nВибрати папку цього лаунчера?
+tr Bu bilgisayarda başka bir başlatıcının kaydı bulunamadı.\n\nO başlatıcının klasörünü seçmek ister misiniz?
+nl Er zijn geen opslagen van een andere launcher gevonden op deze pc.\n\nDe map van die launcher kiezen?
+ja この PC では別のランチャーのセーブが見つかりませんでした。\n\nそのランチャーのフォルダーを選びますか?
+ko 이 PC에서 다른 런처의 저장 데이터를 찾지 못했습니다.\n\n그 런처의 폴더를 선택할까요?
+zh 此电脑上未找到其他启动器的存档。\n\n要选择那个启动器的文件夹吗？
+
+= {0} saves imported from {1}: the game goes on from there.
+fr {0} sauvegardes importées depuis {1} : le jeu reprend de là.
+de {0} Spielstände aus {1} übernommen: Das Spiel geht dort weiter.
+es {0} partidas importadas desde {1}: el juego sigue desde ahí.
+it {0} salvataggi importati da {1}: il gioco riprende da lì.
+pt {0} saves importados de {1}: o jogo continua dali.
+pl Zaimportowano zapisy ({0}) z {1}: gra toczy się dalej od tego miejsca.
+ru Импортировано сохранений: {0} из {1}; игра продолжится оттуда.
+uk Імпортовано збережень: {0} з {1}; гра продовжиться звідти.
+tr {1} konumundan {0} kayıt aktarıldı: oyun oradan devam eder.
+nl {0} opslagen geïmporteerd uit {1}: het spel gaat vanaf daar verder.
+ja {1} から {0} 個のセーブを取り込みました。そこから続けられます。
+ko {1}에서 저장 데이터 {0}개를 가져왔습니다. 거기서부터 이어집니다.
+zh 已从 {1} 导入 {0} 个存档：游戏将从那里继续。
+
+= Yotikz's own are in data\{0}.
+fr Celles de Yotikz sont dans data\{0}.
+de Die eigenen von Yotikz liegen in data\{0}.
+es Las de Yotikz están en data\{0}.
+it Quelli di Yotikz sono in data\{0}.
+pt Os do Yotikz estão em data\{0}.
+pl Własne zapisy Yotikz są w data\{0}.
+ru Собственные сохранения Yotikz — в data\{0}.
+uk Власні збереження Yotikz — у data\{0}.
+tr Yotikz'in kendi kayıtları data\{0} içinde.
+nl Die van Yotikz zelf staan in data\{0}.
+ja Yotikz 自身のセーブは data\{0} にあります。
+ko Yotikz 자체 저장 데이터는 data\{0}에 있습니다.
+zh Yotikz 自己的存档在 data\{0}。
+
+= The saves could not be imported: {0}
+fr Les sauvegardes n'ont pas pu être importées : {0}
+de Die Spielstände konnten nicht übernommen werden: {0}
+es No se pudieron importar las partidas: {0}
+it Impossibile importare i salvataggi: {0}
+pt Não foi possível importar os saves: {0}
+pl Nie udało się zaimportować zapisów: {0}
+ru Не удалось импортировать сохранения: {0}
+uk Не вдалося імпортувати збереження: {0}
+tr Kayıtlar aktarılamadı: {0}
+nl De opslagen konden niet worden geïmporteerd: {0}
+ja セーブを取り込めませんでした: {0}
+ko 저장 데이터를 가져오지 못했습니다: {0}
+zh 无法导入存档：{0}
+
+= An earlier Yotikz is at:\n\n{0}\nlast used {1}.\n\nBring everything from it into this one: its options, saves and game settings, key bindings, background, DLSS and FSR, and its caches (moved, so the first start is short)? This install's own saves are kept aside first.\n\nYes: bring everything.   No: only saves, from another launcher.   Cancel: nothing.
+fr Un Yotikz précédent se trouve ici :\n\n{0}\nutilisé {1}.\n\nTout ramener dans celui-ci : options, sauvegardes et réglages du jeu, touches, fond, DLSS et FSR, et ses caches (déplacés, pour un premier lancement court) ? Les sauvegardes de cette installation sont d'abord mises de côté.\n\nOui : tout ramener.   Non : seulement des sauvegardes d'un autre launcher.   Annuler : rien.
+de Ein früheres Yotikz liegt hier:\n\n{0}\nzuletzt benutzt {1}.\n\nAlles daraus übernehmen: Optionen, Spielstände und Spieleinstellungen, Tastenbelegung, Hintergrund, DLSS und FSR und seine Caches (verschoben, damit der erste Start kurz ist)? Die Spielstände dieser Installation werden vorher beiseitegelegt.\n\nJa: alles übernehmen.   Nein: nur Spielstände eines anderen Launchers.   Abbrechen: nichts.
+es Hay un Yotikz anterior en:\n\n{0}\nusado por última vez {1}.\n\n¿Traer todo a este: opciones, partidas y ajustes del juego, teclas, fondo, DLSS y FSR, y sus cachés (movidas, para que el primer inicio sea corto)? Antes se apartan las partidas de esta instalación.\n\nSí: traer todo.   No: solo partidas de otro launcher.   Cancelar: nada.
+it C'è un Yotikz precedente in:\n\n{0}\nusato l'ultima volta {1}.\n\nPortare tutto in questo: opzioni, salvataggi e impostazioni del gioco, tasti, sfondo, DLSS e FSR e la sua cache (spostata, così il primo avvio è breve)? I salvataggi di questa installazione vengono prima messi da parte.\n\nSì: porta tutto.   No: solo salvataggi di un altro launcher.   Annulla: niente.
+pt Há um Yotikz anterior em:\n\n{0}\nusado pela última vez {1}.\n\nTrazer tudo dele para este: opções, saves e configurações do jogo, teclas, fundo, DLSS e FSR, e os caches (movidos, para a primeira execução ser curta)? Os saves desta instalação são guardados à parte antes.\n\nSim: trazer tudo.   Não: só saves de outro launcher.   Cancelar: nada.
+pl Wcześniejszy Yotikz jest tutaj:\n\n{0}\nostatnio używany {1}.\n\nPrzenieść wszystko do tego: opcje, zapisy i ustawienia gry, klawisze, tło, DLSS i FSR oraz pamięć podręczną (przeniesioną, by pierwsze uruchomienie było krótkie)? Zapisy tej instalacji zostaną najpierw odłożone.\n\nTak: przenieś wszystko.   Nie: tylko zapisy z innego launchera.   Anuluj: nic.
+ru Найден прежний Yotikz:\n\n{0}\nпоследнее использование {1}.\n\nПеренести из него всё: параметры, сохранения и настройки игры, клавиши, фон, DLSS и FSR и кэши (перемещаются, чтобы первый запуск был коротким)? Сохранения этой установки сначала откладываются.\n\nДа: перенести всё.   Нет: только сохранения другого лаунчера.   Отмена: ничего.
+uk Знайдено попередній Yotikz:\n\n{0}\nостаннє використання {1}.\n\nПеренести з нього все: параметри, збереження й налаштування гри, клавіші, фон, DLSS і FSR та кеші (переміщуються, щоб перший запуск був коротким)? Збереження цього встановлення спершу відкладаються.\n\nТак: перенести все.   Ні: лише збереження іншого лаунчера.   Скасувати: нічого.
+tr Önceki bir Yotikz burada:\n\n{0}\nson kullanım {1}.\n\nHer şey buna taşınsın mı: seçenekler, kayıtlar ve oyun ayarları, tuşlar, arka plan, DLSS ve FSR ile önbellekleri (ilk başlatma kısa sürsün diye taşınır)? Bu kurulumun kendi kayıtları önce kenara alınır.\n\nEvet: her şeyi getir.   Hayır: yalnızca başka başlatıcının kayıtları.   İptal: hiçbir şey.
+nl Er staat een eerdere Yotikz in:\n\n{0}\nlaatst gebruikt {1}.\n\nAlles daaruit hierheen halen: opties, opslagen en spelinstellingen, toetsen, achtergrond, DLSS en FSR, en de caches (verplaatst, zodat de eerste start kort is)? De opslagen van deze installatie worden eerst apart gezet.\n\nJa: alles ophalen.   Nee: alleen opslagen van een andere launcher.   Annuleren: niets.
+ja 以前の Yotikz がここにあります:\n\n{0}\n最終使用 {1}。\n\nオプション、セーブとゲーム設定、キー割り当て、背景、DLSS と FSR、キャッシュ (初回起動が短くなるよう移動) をすべてこちらへ移しますか? このインストールのセーブは先に退避されます。\n\nはい: すべて移す。   いいえ: 別のランチャーのセーブだけ。   キャンセル: 何もしない。
+ko 이전 Yotikz가 여기 있습니다:\n\n{0}\n마지막 사용 {1}.\n\n옵션, 저장 데이터와 게임 설정, 키 설정, 배경, DLSS와 FSR, 캐시(첫 실행이 짧도록 이동)를 모두 이쪽으로 가져올까요? 이 설치의 저장 데이터는 먼저 따로 보관됩니다.\n\n예: 모두 가져오기.   아니요: 다른 런처의 저장 데이터만.   취소: 아무것도 안 함.
+zh 找到之前的 Yotikz：\n\n{0}\n上次使用于 {1}。\n\n要把它的一切带到这里吗：选项、存档和游戏设置、按键、背景、DLSS 和 FSR，以及缓存（会移动过来，让首次启动更快）？此安装自己的存档会先另行保存。\n\n是：全部带来。   否：仅导入其他启动器的存档。   取消：不做任何操作。
+
+= Update from your earlier Yotikz?\n\n{0}\nlast used {1}.\n\nEverything it kept comes into this new version: its options, saves and game settings, key bindings, background, DLSS and FSR (copied), and its caches (moved, so the shaders are not prepared again).
+fr Mettre à jour depuis votre Yotikz précédent ?\n\n{0}\nutilisé {1}.\n\nTout ce qu'il gardait passe dans cette nouvelle version : options, sauvegardes et réglages du jeu, touches, fond, DLSS et FSR (copiés), et ses caches (déplacés, pour ne pas préparer les shaders à nouveau).
+de Von deinem früheren Yotikz aktualisieren?\n\n{0}\nzuletzt benutzt {1}.\n\nAlles, was es hatte, kommt in diese neue Version: Optionen, Spielstände und Spieleinstellungen, Tastenbelegung, Hintergrund, DLSS und FSR (kopiert) und seine Caches (verschoben, damit die Shader nicht erneut vorbereitet werden).
+es ¿Actualizar desde tu Yotikz anterior?\n\n{0}\nusado por última vez {1}.\n\nTodo lo que guardaba pasa a esta nueva versión: opciones, partidas y ajustes del juego, teclas, fondo, DLSS y FSR (copiados) y sus cachés (movidas, para no volver a preparar los shaders).
+it Aggiornare dal tuo Yotikz precedente?\n\n{0}\nusato l'ultima volta {1}.\n\nTutto ciò che conservava passa a questa nuova versione: opzioni, salvataggi e impostazioni del gioco, tasti, sfondo, DLSS e FSR (copiati) e la sua cache (spostata, così gli shader non vengono preparati di nuovo).
+pt Atualizar a partir do seu Yotikz anterior?\n\n{0}\nusado pela última vez {1}.\n\nTudo o que ele guardava vem para esta nova versão: opções, saves e configurações do jogo, teclas, fundo, DLSS e FSR (copiados) e os caches (movidos, para os shaders não serem preparados de novo).
+pl Zaktualizować z wcześniejszego Yotikz?\n\n{0}\nostatnio używany {1}.\n\nWszystko, co trzymał, trafi do tej nowej wersji: opcje, zapisy i ustawienia gry, klawisze, tło, DLSS i FSR (skopiowane) oraz pamięć podręczna (przeniesiona, by nie przygotowywać shaderów ponownie).
+ru Обновиться с прежнего Yotikz?\n\n{0}\nпоследнее использование {1}.\n\nВсё, что он хранил, перейдёт в новую версию: параметры, сохранения и настройки игры, клавиши, фон, DLSS и FSR (копируются) и кэши (перемещаются, чтобы не готовить шейдеры заново).
+uk Оновитися з попереднього Yotikz?\n\n{0}\nостаннє використання {1}.\n\nУсе, що він зберігав, перейде в нову версію: параметри, збереження й налаштування гри, клавіші, фон, DLSS і FSR (копіюються) та кеші (переміщуються, щоб не готувати шейдери знову).
+tr Önceki Yotikz'inizden güncellensin mi?\n\n{0}\nson kullanım {1}.\n\nSakladığı her şey bu yeni sürüme geçer: seçenekler, kayıtlar ve oyun ayarları, tuşlar, arka plan, DLSS ve FSR (kopyalanır) ve önbellekleri (gölgelendiriciler yeniden hazırlanmasın diye taşınır).
+nl Bijwerken vanuit je eerdere Yotikz?\n\n{0}\nlaatst gebruikt {1}.\n\nAlles wat die bewaarde komt in deze nieuwe versie: opties, opslagen en spelinstellingen, toetsen, achtergrond, DLSS en FSR (gekopieerd), en de caches (verplaatst, zodat de shaders niet opnieuw worden voorbereid).
+ja 以前の Yotikz から更新しますか?\n\n{0}\n最終使用 {1}。\n\nオプション、セーブとゲーム設定、キー割り当て、背景、DLSS と FSR (コピー)、キャッシュ (シェーダーを準備し直さないよう移動) をすべてこの新しいバージョンに引き継ぎます。
+ko 이전 Yotikz에서 업데이트할까요?\n\n{0}\n마지막 사용 {1}.\n\n옵션, 저장 데이터와 게임 설정, 키 설정, 배경, DLSS와 FSR(복사), 캐시(셰이더를 다시 준비하지 않도록 이동)까지 모두 이 새 버전으로 옮깁니다.
+zh 要从之前的 Yotikz 更新吗？\n\n{0}\n上次使用于 {1}。\n\n它保存的一切都会带到这个新版本：选项、存档和游戏设置、按键、背景、DLSS 和 FSR（复制），以及缓存（移动过来，无需重新准备着色器）。
+
+= Nothing could be brought from {0}: {1}
+fr Rien n'a pu être ramené de {0} : {1}
+de Aus {0} konnte nichts übernommen werden: {1}
+es No se pudo traer nada de {0}: {1}
+it Non è stato possibile portare nulla da {0}: {1}
+pt Nada pôde ser trazido de {0}: {1}
+pl Nie udało się nic przenieść z {0}: {1}
+ru Из {0} ничего не удалось перенести: {1}
+uk З {0} нічого не вдалося перенести: {1}
+tr {0} konumundan hiçbir şey getirilemedi: {1}
+nl Er kon niets uit {0} worden gehaald: {1}
+ja {0} から何も移せませんでした: {1}
+ko {0}에서 아무것도 가져오지 못했습니다: {1}
+zh 无法从 {0} 带来任何内容：{1}
+
+= options
+fr options
+de Optionen
+es opciones
+it opzioni
+pt opções
+pl opcje
+ru параметры
+uk параметри
+tr seçenekler
+nl opties
+ja オプション
+ko 옵션
+zh 选项
+
+= saves and game settings
+fr sauvegardes et réglages du jeu
+de Spielstände und Spieleinstellungen
+es partidas y ajustes del juego
+it salvataggi e impostazioni del gioco
+pt saves e configurações do jogo
+pl zapisy i ustawienia gry
+ru сохранения и настройки игры
+uk збереження й налаштування гри
+tr kayıtlar ve oyun ayarları
+nl opslagen en spelinstellingen
+ja セーブとゲーム設定
+ko 저장 데이터와 게임 설정
+zh 存档和游戏设置
+
+= key bindings
+fr touches
+de Tastenbelegung
+es asignación de teclas
+it assegnazione tasti
+pt mapeamento de teclas
+pl przypisanie klawiszy
+ru назначение клавиш
+uk призначення клавіш
+tr tuş atamaları
+nl toetsindeling
+ja キー割り当て
+ko 키 설정
+zh 按键绑定
+
+= background
+fr fond
+de Hintergrund
+es fondo
+it sfondo
+pt fundo
+pl tło
+ru фон
+uk фон
+tr arka plan
+nl achtergrond
+ja 背景
+ko 배경
+zh 背景
+
+= caches (moved)
+fr caches (déplacés)
+de Caches (verschoben)
+es cachés (movidas)
+it cache (spostata)
+pt caches (movidos)
+pl pamięć podręczna (przeniesiona)
+ru кэши (перемещены)
+uk кеші (переміщено)
+tr önbellekler (taşındı)
+nl caches (verplaatst)
+ja キャッシュ (移動)
+ko 캐시 (이동됨)
+zh 缓存（已移动）
+
+= not the caches (another drive)
+fr pas les caches (autre disque)
+de nicht die Caches (anderes Laufwerk)
+es no las cachés (otra unidad)
+it non la cache (altra unità)
+pt não os caches (outra unidade)
+pl bez pamięci podręcznej (inny dysk)
+ru без кэшей (другой диск)
+uk без кешів (інший диск)
+tr önbellekler hariç (başka sürücü)
+nl niet de caches (andere schijf)
+ja キャッシュは除く (別のドライブ)
+ko 캐시 제외 (다른 드라이브)
+zh 不含缓存（在其他磁盘）
+
+= Not brought: {0}.
+fr Non ramené : {0}.
+de Nicht übernommen: {0}.
+es No traído: {0}.
+it Non portato: {0}.
+pt Não trazido: {0}.
+pl Nie przeniesiono: {0}.
+ru Не перенесено: {0}.
+uk Не перенесено: {0}.
+tr Getirilmeyen: {0}.
+nl Niet opgehaald: {0}.
+ja 移せなかったもの: {0}。
+ko 가져오지 않음: {0}.
+zh 未带来：{0}。
+
+= Brought from {0}: {1}.
+fr Ramené de {0} : {1}.
+de Aus {0} übernommen: {1}.
+es Traído de {0}: {1}.
+it Portato da {0}: {1}.
+pt Trazido de {0}: {1}.
+pl Przeniesiono z {0}: {1}.
+ru Перенесено из {0}: {1}.
+uk Перенесено з {0}: {1}.
+tr {0} konumundan getirildi: {1}.
+nl Opgehaald uit {0}: {1}.
+ja {0} から移しました: {1}。
+ko {0}에서 가져옴: {1}.
+zh 已从 {0} 带来：{1}。
+
+= Choose the other launcher's folder (the one with its data folder):
+fr Choisissez le dossier de l'autre launcher (celui qui contient son dossier data) :
+de Wähle den Ordner des anderen Launchers (den mit seinem data-Ordner):
+es Elige la carpeta del otro launcher (la que tiene su carpeta data):
+it Scegli la cartella dell'altro launcher (quella con la sua cartella data):
+pt Escolha a pasta do outro launcher (a que tem a pasta data):
+pl Wybierz folder innego launchera (ten z folderem data):
+ru Выберите папку другого лаунчера (ту, где его папка data):
+uk Виберіть папку іншого лаунчера (ту, де його папка data):
+tr Diğer başlatıcının klasörünü seçin (data klasörünü içeren):
+nl Kies de map van de andere launcher (die met de data-map):
+ja 別のランチャーのフォルダー (data フォルダーがある場所) を選んでください:
+ko 다른 런처의 폴더(data 폴더가 있는 곳)를 선택하세요:
+zh 选择另一个启动器的文件夹（包含其 data 文件夹的那个）：
+
+= No saves of the game were found in {0}.
+fr Aucune sauvegarde du jeu n'a été trouvée dans {0}.
+de In {0} wurden keine Spielstände des Spiels gefunden.
+es No se encontraron partidas del juego en {0}.
+it Nessun salvataggio del gioco trovato in {0}.
+pt Nenhum save do jogo foi encontrado em {0}.
+pl Nie znaleziono zapisów gry w {0}.
+ru В {0} сохранения игры не найдены.
+uk У {0} збережень гри не знайдено.
+tr {0} içinde oyunun kaydı bulunamadı.
+nl Geen opslagen van het spel gevonden in {0}.
+ja {0} にゲームのセーブは見つかりませんでした。
+ko {0}에서 게임 저장 데이터를 찾지 못했습니다.
+zh 在 {0} 中未找到游戏存档。
+
+= Saves found in {0}:\nlast saved {1}, {2} save files.\n\nCopy them into Yotikz? Yotikz's own saves are kept aside first.
+fr Sauvegardes trouvées dans {0} :\ndernière sauvegarde {1}, {2} fichiers.\n\nLes copier dans Yotikz ? Les sauvegardes de Yotikz sont d'abord mises de côté.
+de Spielstände gefunden in {0}:\nzuletzt gespeichert {1}, {2} Dateien.\n\nIn Yotikz kopieren? Die eigenen Spielstände von Yotikz werden vorher beiseitegelegt.
+es Partidas encontradas en {0}:\nguardado por última vez {1}, {2} archivos.\n\n¿Copiarlas en Yotikz? Antes se apartan las partidas propias de Yotikz.
+it Salvataggi trovati in {0}:\nultimo salvataggio {1}, {2} file.\n\nCopiarli in Yotikz? I salvataggi di Yotikz vengono prima messi da parte.
+pt Saves encontrados em {0}:\nsalvo pela última vez {1}, {2} arquivos.\n\nCopiar para o Yotikz? Os saves do próprio Yotikz são guardados à parte antes.
+pl Znaleziono zapisy w {0}:\nostatni zapis {1}, plików: {2}.\n\nSkopiować je do Yotikz? Własne zapisy Yotikz zostaną najpierw odłożone.
+ru Найдены сохранения в {0}:\nпоследнее сохранение {1}, файлов: {2}.\n\nСкопировать их в Yotikz? Собственные сохранения Yotikz сначала откладываются.
+uk Знайдено збереження в {0}:\nостаннє збереження {1}, файлів: {2}.\n\nСкопіювати їх у Yotikz? Власні збереження Yotikz спершу відкладаються.
+tr {0} içinde kayıtlar bulundu:\nson kayıt {1}, {2} dosya.\n\nYotikz'e kopyalansın mı? Yotikz'in kendi kayıtları önce kenara alınır.
+nl Opslagen gevonden in {0}:\nlaatst opgeslagen {1}, {2} bestanden.\n\nNaar Yotikz kopiëren? De eigen opslagen van Yotikz worden eerst apart gezet.
+ja {0} でセーブが見つかりました:\n最終セーブ {1}、{2} ファイル。\n\nYotikz にコピーしますか? Yotikz 自身のセーブは先に退避されます。
+ko {0}에서 저장 데이터를 찾았습니다:\n마지막 저장 {1}, 파일 {2}개.\n\nYotikz로 복사할까요? Yotikz 자체 저장 데이터는 먼저 따로 보관됩니다.
+zh 在 {0} 中找到存档：\n最后保存于 {1}，共 {2} 个存档文件。\n\n复制到 Yotikz 吗？Yotikz 自己的存档会先另行保存。
+
+= The game cannot start:\n\n{0}
+fr Le jeu ne peut pas démarrer :\n\n{0}
+de Das Spiel kann nicht starten:\n\n{0}
+es El juego no puede iniciarse:\n\n{0}
+it Il gioco non può avviarsi:\n\n{0}
+pt O jogo não pode iniciar:\n\n{0}
+pl Gra nie może się uruchomić:\n\n{0}
+ru Игра не может запуститься:\n\n{0}
+uk Гра не може запуститися:\n\n{0}
+tr Oyun başlatılamıyor:\n\n{0}
+nl Het spel kan niet starten:\n\n{0}
+ja ゲームを開始できません:\n\n{0}
+ko 게임을 시작할 수 없습니다:\n\n{0}
+zh 游戏无法启动：\n\n{0}
+
+= The graphics driver crashed on one of the game's shaders: started again without it ({0} of {1}).
+fr Le pilote graphique a planté sur un shader du jeu : relancé sans lui ({0} sur {1}).
+de Der Grafiktreiber ist bei einem Shader des Spiels abgestürzt: ohne ihn neu gestartet ({0} von {1}).
+es El controlador gráfico falló con un shader del juego: reiniciado sin él ({0} de {1}).
+it Il driver grafico si è bloccato su uno shader del gioco: riavviato senza di esso ({0} di {1}).
+pt O driver de vídeo travou em um shader do jogo: reiniciado sem ele ({0} de {1}).
+pl Sterownik graficzny zawiesił się na shaderze gry: uruchomiono ponownie bez niego ({0} z {1}).
+ru Видеодрайвер упал на шейдере игры: перезапуск без него ({0} из {1}).
+uk Відеодрайвер упав на шейдері гри: перезапуск без нього ({0} з {1}).
+tr Ekran sürücüsü oyunun bir gölgelendiricisinde çöktü: o olmadan yeniden başlatıldı ({0}/{1}).
+nl Het grafische stuurprogramma liep vast op een shader van het spel: opnieuw gestart zonder ({0} van {1}).
+ja グラフィックドライバーがゲームのシェーダーでクラッシュしました。それを除いて再起動しました ({0}/{1})。
+ko 그래픽 드라이버가 게임 셰이더에서 멈췄습니다. 그것을 빼고 다시 시작했습니다({0}/{1}).
+zh 显卡驱动在某个游戏着色器上崩溃：已跳过它重新启动（{0}/{1}）。
+
+= The graphics driver crashed on the game's shaders {0} times: update it, then PLAY goes on.
+fr Le pilote graphique a planté {0} fois sur les shaders du jeu : mettez-le à jour, puis relancez.
+de Der Grafiktreiber ist {0}-mal bei den Shadern des Spiels abgestürzt: Aktualisiere ihn, dann geht es weiter.
+es El controlador gráfico falló {0} veces con los shaders del juego: actualízalo y luego vuelve a jugar.
+it Il driver grafico si è bloccato {0} volte sugli shader del gioco: aggiornalo, poi riprova.
+pt O driver de vídeo travou {0} vezes nos shaders do jogo: atualize-o e jogue de novo.
+pl Sterownik graficzny zawiesił się {0} razy na shaderach gry: zaktualizuj go, potem graj dalej.
+ru Видеодрайвер упал на шейдерах игры {0} раз: обновите его и запустите снова.
+uk Відеодрайвер упав на шейдерах гри {0} разів: оновіть його й запустіть знову.
+tr Ekran sürücüsü oyunun gölgelendiricilerinde {0} kez çöktü: güncelleyin, sonra yeniden oynayın.
+nl Het grafische stuurprogramma liep {0} keer vast op de shaders van het spel: werk het bij en speel dan verder.
+ja グラフィックドライバーがゲームのシェーダーで {0} 回クラッシュしました。更新してから再度プレイしてください。
+ko 그래픽 드라이버가 게임 셰이더에서 {0}번 멈췄습니다. 드라이버를 업데이트한 뒤 다시 플레이하세요.
+zh 显卡驱动在游戏着色器上崩溃了 {0} 次：请更新驱动后再开始游戏。
+
+= The game stopped as it started (exit code {0}): see the log.
+fr Le jeu s'est arrêté au démarrage (code de sortie {0}) : voir le log.
+de Das Spiel hat beim Start aufgehört (Exit-Code {0}): siehe Protokoll.
+es El juego se detuvo al iniciarse (código de salida {0}): mira el registro.
+it Il gioco si è fermato all'avvio (codice di uscita {0}): vedi il log.
+pt O jogo parou ao iniciar (código de saída {0}): veja o log.
+pl Gra zatrzymała się przy starcie (kod wyjścia {0}): zobacz log.
+ru Игра остановилась при запуске (код выхода {0}): см. журнал.
+uk Гра зупинилася під час запуску (код виходу {0}): див. журнал.
+tr Oyun başlarken durdu (çıkış kodu {0}): kayda bakın.
+nl Het spel stopte bij het starten (afsluitcode {0}): zie het logboek.
+ja ゲームは起動中に終了しました (終了コード {0})。ログを確認してください。
+ko 게임이 시작하다가 멈췄습니다(종료 코드 {0}). 로그를 확인하세요.
+zh 游戏在启动时停止（退出代码 {0}）：请查看日志。
+
+= The game ended.
+fr Le jeu s'est terminé.
+de Das Spiel wurde beendet.
+es El juego terminó.
+it Il gioco è terminato.
+pt O jogo terminou.
+pl Gra się zakończyła.
+ru Игра завершилась.
+uk Гра завершилася.
+tr Oyun sona erdi.
+nl Het spel is afgesloten.
+ja ゲームが終了しました。
+ko 게임이 끝났습니다.
+zh 游戏已结束。
+
+= The game stopped as it started (exit code {0}).\n\nOpen its log?
+fr Le jeu s'est arrêté au démarrage (code de sortie {0}).\n\nOuvrir son log ?
+de Das Spiel hat beim Start aufgehört (Exit-Code {0}).\n\nProtokoll öffnen?
+es El juego se detuvo al iniciarse (código de salida {0}).\n\n¿Abrir su registro?
+it Il gioco si è fermato all'avvio (codice di uscita {0}).\n\nAprire il log?
+pt O jogo parou ao iniciar (código de saída {0}).\n\nAbrir o log?
+pl Gra zatrzymała się przy starcie (kod wyjścia {0}).\n\nOtworzyć log?
+ru Игра остановилась при запуске (код выхода {0}).\n\nОткрыть журнал?
+uk Гра зупинилася під час запуску (код виходу {0}).\n\nВідкрити журнал?
+tr Oyun başlarken durdu (çıkış kodu {0}).\n\nKaydı açılsın mı?
+nl Het spel stopte bij het starten (afsluitcode {0}).\n\nHet logboek openen?
+ja ゲームは起動中に終了しました (終了コード {0})。\n\nログを開きますか?
+ko 게임이 시작하다가 멈췄습니다(종료 코드 {0}).\n\n로그를 열까요?
+zh 游戏在启动时停止（退出代码 {0}）。\n\n要打开日志吗？
+
+= Where is the game?
+fr Où est le jeu ?
+de Wo ist das Spiel?
+es ¿Dónde está el juego?
+it Dov'è il gioco?
+pt Onde está o jogo?
+pl Gdzie jest gra?
+ru Где игра?
+uk Де гра?
+tr Oyun nerede?
+nl Waar staat het spel?
+ja ゲームはどこですか?
+ko 게임이 어디에 있나요?
+zh 游戏在哪里？
+
+= Pictures
+fr Images
+de Bilder
+es Imágenes
+it Immagini
+pt Imagens
+pl Obrazy
+ru Изображения
+uk Зображення
+tr Resimler
+nl Afbeeldingen
+ja 画像
+ko 이미지
+zh 图片
+
+= Choose a background picture
+fr Choisir une image de fond
+de Hintergrundbild wählen
+es Elegir una imagen de fondo
+it Scegli un'immagine di sfondo
+pt Escolher uma imagem de fundo
+pl Wybierz obraz tła
+ru Выберите фоновое изображение
+uk Виберіть фонове зображення
+tr Arka plan resmi seçin
+nl Kies een achtergrondafbeelding
+ja 背景画像を選ぶ
+ko 배경 이미지 선택
+zh 选择背景图片
+
+= Background set.
+fr Image de fond appliquée.
+de Hintergrund gesetzt.
+es Fondo aplicado.
+it Sfondo impostato.
+pt Fundo aplicado.
+pl Ustawiono tło.
+ru Фон установлен.
+uk Фон установлено.
+tr Arka plan ayarlandı.
+nl Achtergrond ingesteld.
+ja 背景を設定しました。
+ko 배경을 설정했습니다.
+zh 背景已设置。
+
+= Background removed.
+fr Image de fond retirée.
+de Hintergrund entfernt.
+es Fondo quitado.
+it Sfondo rimosso.
+pt Fundo removido.
+pl Usunięto tło.
+ru Фон убран.
+uk Фон прибрано.
+tr Arka plan kaldırıldı.
+nl Achtergrond verwijderd.
+ja 背景を削除しました。
+ko 배경을 제거했습니다.
+zh 背景已移除。
+
+= Download NVIDIA's and AMD's upscaling libraries now, from their own GitHub repositories?\n\n{0}\n\nWithout them the game uses its own upscaler, with no DLSS or FSR and no frame generation. They can be downloaded later from the home page.
+fr Télécharger maintenant les bibliothèques d'upscaling de NVIDIA et d'AMD, depuis leurs propres dépôts GitHub ?\n\n{0}\n\nSans elles, le jeu utilise son propre upscaler, sans DLSS ni FSR et sans génération d'images. Elles peuvent être téléchargées plus tard depuis la page d'accueil.
+de Die Upscaling-Bibliotheken von NVIDIA und AMD jetzt herunterladen, aus deren eigenen GitHub-Repositorys?\n\n{0}\n\nOhne sie nutzt das Spiel seinen eigenen Upscaler, ohne DLSS oder FSR und ohne Bildgenerierung. Sie können später auf der Startseite heruntergeladen werden.
+es ¿Descargar ahora las bibliotecas de reescalado de NVIDIA y AMD, desde sus propios repositorios de GitHub?\n\n{0}\n\nSin ellas el juego usa su propio reescalador, sin DLSS ni FSR y sin generación de fotogramas. Se pueden descargar más tarde desde la página principal.
+it Scaricare ora le librerie di upscaling di NVIDIA e AMD, dai loro repository GitHub?\n\n{0}\n\nSenza di esse il gioco usa il proprio upscaler, senza DLSS né FSR e senza generazione di fotogrammi. Si possono scaricare più tardi dalla pagina principale.
+pt Baixar agora as bibliotecas de upscaling da NVIDIA e da AMD, dos próprios repositórios no GitHub?\n\n{0}\n\nSem elas o jogo usa o próprio upscaler, sem DLSS ou FSR e sem geração de quadros. Elas podem ser baixadas depois na página inicial.
+pl Pobrać teraz biblioteki skalowania NVIDIA i AMD z ich własnych repozytoriów GitHub?\n\n{0}\n\nBez nich gra używa własnego skalowania, bez DLSS i FSR oraz bez generowania klatek. Można je pobrać później ze strony głównej.
+ru Скачать сейчас библиотеки апскейлинга NVIDIA и AMD из их собственных репозиториев GitHub?\n\n{0}\n\nБез них игра использует свой апскейлер, без DLSS и FSR и без генерации кадров. Их можно скачать позже на главной странице.
+uk Завантажити зараз бібліотеки апскейлінгу NVIDIA та AMD з їхніх власних репозиторіїв GitHub?\n\n{0}\n\nБез них гра використовує свій апскейлер, без DLSS і FSR та без генерації кадрів. Їх можна завантажити пізніше на головній сторінці.
+tr NVIDIA ve AMD'nin ölçekleme kütüphaneleri şimdi kendi GitHub depolarından indirilsin mi?\n\n{0}\n\nBunlar olmadan oyun kendi ölçekleyicisini kullanır; DLSS, FSR ve kare oluşturma olmaz. Daha sonra ana sayfadan indirilebilirler.
+nl De upscalingbibliotheken van NVIDIA en AMD nu downloaden, uit hun eigen GitHub-repository's?\n\n{0}\n\nZonder deze gebruikt het spel zijn eigen upscaler, zonder DLSS of FSR en zonder framegeneratie. Ze kunnen later via de startpagina worden gedownload.
+ja NVIDIA と AMD のアップスケーリング ライブラリを、それぞれの GitHub リポジトリから今ダウンロードしますか?\n\n{0}\n\nなしの場合、ゲームは独自のアップスケーラーを使い、DLSS や FSR、フレーム生成は使えません。後でホーム画面からダウンロードできます。
+ko NVIDIA와 AMD의 업스케일링 라이브러리를 각자의 GitHub 저장소에서 지금 다운로드할까요?\n\n{0}\n\n없으면 게임 자체 업스케일러를 쓰며 DLSS, FSR, 프레임 생성을 사용할 수 없습니다. 나중에 홈 화면에서 다운로드할 수 있습니다.
+zh 现在从 NVIDIA 和 AMD 各自的 GitHub 仓库下载它们的超分辨率库吗？\n\n{0}\n\n没有它们，游戏会使用自己的超分辨率，无法使用 DLSS、FSR 和帧生成。之后也可以在主页下载。
+
+= Yotikz needs one setting in NVIDIA's driver for its program: a larger heap for shaders.\n\nOnly an administrator can write it, so Windows asks for administrator rights for this one step. Once written it stays with the driver.\n\nWrite it now?
+fr Yotikz a besoin d'un réglage dans le pilote NVIDIA pour son programme : un tas plus grand pour les shaders.\n\nSeul un administrateur peut l'écrire, Windows demande donc les droits d'administrateur pour cette seule étape. Une fois écrit, il reste dans le pilote.\n\nL'écrire maintenant ?
+de Yotikz braucht für sein Programm eine Einstellung im NVIDIA-Treiber: einen größeren Heap für Shader.\n\nNur ein Administrator kann sie schreiben, daher fragt Windows für diesen einen Schritt nach Administratorrechten. Einmal geschrieben, bleibt sie im Treiber.\n\nJetzt schreiben?
+es Yotikz necesita un ajuste en el controlador de NVIDIA para su programa: un montón más grande para los shaders.\n\nSolo un administrador puede escribirlo, así que Windows pide permisos de administrador para este único paso. Una vez escrito, se queda en el controlador.\n\n¿Escribirlo ahora?
+it Yotikz ha bisogno di un'impostazione nel driver NVIDIA per il suo programma: un heap più grande per gli shader.\n\nSolo un amministratore può scriverla, quindi Windows chiede i diritti di amministratore per questo solo passaggio. Una volta scritta, resta nel driver.\n\nScriverla ora?
+pt O Yotikz precisa de um ajuste no driver da NVIDIA para o programa dele: um heap maior para shaders.\n\nSó um administrador pode gravá-lo, então o Windows pede permissão de administrador só para esta etapa. Depois de gravado, fica no driver.\n\nGravar agora?
+pl Yotikz potrzebuje jednego ustawienia w sterowniku NVIDIA dla swojego programu: większej sterty na shadery.\n\nTylko administrator może je zapisać, więc Windows poprosi o uprawnienia administratora tylko na ten krok. Raz zapisane zostaje w sterowniku.\n\nZapisać teraz?
+ru Yotikz нужна одна настройка драйвера NVIDIA для его программы: большая куча для шейдеров.\n\nЗаписать её может только администратор, поэтому Windows попросит права администратора на этот шаг. После записи она остаётся в драйвере.\n\nЗаписать сейчас?
+uk Yotikz потрібне одне налаштування драйвера NVIDIA для його програми: більша купа для шейдерів.\n\nЗаписати його може лише адміністратор, тож Windows попросить права адміністратора на цей крок. Після запису воно залишається в драйвері.\n\nЗаписати зараз?
+tr Yotikz'in programı için NVIDIA sürücüsünde bir ayar gerekiyor: gölgelendiriciler için daha büyük bir yığın.\n\nBunu yalnızca bir yönetici yazabilir; bu yüzden Windows yalnızca bu adım için yönetici izni ister. Bir kez yazıldığında sürücüde kalır.\n\nŞimdi yazılsın mı?
+nl Yotikz heeft voor zijn programma één instelling in het NVIDIA-stuurprogramma nodig: een grotere heap voor shaders.\n\nAlleen een beheerder kan die schrijven, dus Windows vraagt voor deze ene stap om beheerdersrechten. Eenmaal geschreven blijft die in het stuurprogramma.\n\nNu schrijven?
+ja Yotikz のプログラムには NVIDIA ドライバーの設定が 1 つ必要です: シェーダー用の大きなヒープです。\n\n書き込めるのは管理者だけなので、この手順のみ Windows が管理者権限を求めます。一度書き込めばドライバーに残ります。\n\n今書き込みますか?
+ko Yotikz 프로그램에는 NVIDIA 드라이버 설정이 하나 필요합니다: 셰이더용 더 큰 힙입니다.\n\n관리자만 쓸 수 있어서 이 단계에서만 Windows가 관리자 권한을 요청합니다. 한 번 쓰면 드라이버에 남습니다.\n\n지금 쓸까요?
+zh Yotikz 的程序需要 NVIDIA 驱动中的一项设置：更大的着色器堆。\n\n只有管理员才能写入，所以 Windows 仅在这一步请求管理员权限。写入后会一直保留在驱动中。\n\n现在写入吗？
+
+= NVIDIA DLSS 310.9.16 (upscaling on RTX cards)
+fr NVIDIA DLSS 310.9.16 (upscaling sur les cartes RTX)
+de NVIDIA DLSS 310.9.16 (Upscaling auf RTX-Karten)
+es NVIDIA DLSS 310.9.16 (reescalado en tarjetas RTX)
+it NVIDIA DLSS 310.9.16 (upscaling sulle schede RTX)
+pt NVIDIA DLSS 310.9.16 (upscaling em placas RTX)
+pl NVIDIA DLSS 310.9.16 (skalowanie na kartach RTX)
+ru NVIDIA DLSS 310.9.16 (апскейлинг на картах RTX)
+uk NVIDIA DLSS 310.9.16 (апскейлінг на картах RTX)
+tr NVIDIA DLSS 310.9.16 (RTX kartlarda ölçekleme)
+nl NVIDIA DLSS 310.9.16 (upscaling op RTX-kaarten)
+ja NVIDIA DLSS 310.9.16 (RTX カードでのアップスケーリング)
+ko NVIDIA DLSS 310.9.16 (RTX 카드 업스케일링)
+zh NVIDIA DLSS 310.9.16（RTX 显卡超分辨率）
+
+= NVIDIA Streamline 2.14.16 (DLSS frame generation on RTX 40 and 50 cards)
+fr NVIDIA Streamline 2.14.16 (génération d'images DLSS sur les cartes RTX 40 et 50)
+de NVIDIA Streamline 2.14.16 (DLSS-Bildgenerierung auf RTX-40- und -50-Karten)
+es NVIDIA Streamline 2.14.16 (generación de fotogramas DLSS en tarjetas RTX 40 y 50)
+it NVIDIA Streamline 2.14.16 (generazione di fotogrammi DLSS sulle schede RTX 40 e 50)
+pt NVIDIA Streamline 2.14.16 (geração de quadros DLSS em placas RTX 40 e 50)
+pl NVIDIA Streamline 2.14.16 (generowanie klatek DLSS na kartach RTX 40 i 50)
+ru NVIDIA Streamline 2.14.16 (генерация кадров DLSS на картах RTX 40 и 50)
+uk NVIDIA Streamline 2.14.16 (генерація кадрів DLSS на картах RTX 40 і 50)
+tr NVIDIA Streamline 2.14.16 (RTX 40 ve 50 kartlarda DLSS kare oluşturma)
+nl NVIDIA Streamline 2.14.16 (DLSS-framegeneratie op RTX 40- en 50-kaarten)
+ja NVIDIA Streamline 2.14.16 (RTX 40/50 カードでの DLSS フレーム生成)
+ko NVIDIA Streamline 2.14.16 (RTX 40·50 카드 DLSS 프레임 생성)
+zh NVIDIA Streamline 2.14.16（RTX 40 和 50 显卡上的 DLSS 帧生成）
+
+= AMD FidelityFX 2.4.0 (FSR upscaling and frame generation on any card)
+fr AMD FidelityFX 2.4.0 (upscaling et génération d'images FSR sur toute carte)
+de AMD FidelityFX 2.4.0 (FSR-Upscaling und Bildgenerierung auf jeder Karte)
+es AMD FidelityFX 2.4.0 (reescalado y generación de fotogramas FSR en cualquier tarjeta)
+it AMD FidelityFX 2.4.0 (upscaling e generazione di fotogrammi FSR su qualsiasi scheda)
+pt AMD FidelityFX 2.4.0 (upscaling e geração de quadros FSR em qualquer placa)
+pl AMD FidelityFX 2.4.0 (skalowanie i generowanie klatek FSR na każdej karcie)
+ru AMD FidelityFX 2.4.0 (апскейлинг и генерация кадров FSR на любой карте)
+uk AMD FidelityFX 2.4.0 (апскейлінг і генерація кадрів FSR на будь-якій карті)
+tr AMD FidelityFX 2.4.0 (her kartta FSR ölçekleme ve kare oluşturma)
+nl AMD FidelityFX 2.4.0 (FSR-upscaling en framegeneratie op elke kaart)
+ja AMD FidelityFX 2.4.0 (あらゆるカードでの FSR アップスケーリングとフレーム生成)
+ko AMD FidelityFX 2.4.0 (모든 카드에서 FSR 업스케일링과 프레임 생성)
+zh AMD FidelityFX 2.4.0（任何显卡均可用的 FSR 超分辨率与帧生成）

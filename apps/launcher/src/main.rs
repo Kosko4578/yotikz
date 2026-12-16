@@ -26,6 +26,7 @@
 mod check;
 mod find;
 mod intro;
+mod lang;
 mod libraries;
 mod motion;
 mod options;
@@ -38,6 +39,7 @@ mod system;
 mod transfer;
 mod ui;
 
+use lang::{t, tf};
 use options::{ADDONS, FRAME_RATES, Options, RESOLUTIONS, STREAM_BUDGETS};
 use play::Layout;
 use std::path::{Path, PathBuf};
@@ -95,13 +97,6 @@ enum Note {
     Done,
     Info,
     Warn,
-}
-
-impl Note {
-    /// The kind of a note made from what others said, by its words.
-    fn of(text: &str) -> Note {
-        if ["could not", "cannot", "Nothing", "failed", "not found"].iter().any(|w| text.contains(w)) { Note::Warn } else { Note::Done }
-    }
 }
 
 /// A settings value's menu ([`page`]): its row, since when it is open, since when it closes.
@@ -196,6 +191,8 @@ struct App {
     /// Until when the pages move: the window's loop draws them at each refresh of the screen
     /// until then ([`window`]).
     moving_until: Instant,
+    /// The launcher's language chosen ([`lang`]); `None`: Windows'.
+    language: Option<usize>,
     /// The launcher's appearance chosen ([`prefs`]), whether it is dark now, and since when (the
     /// colours go from the other theme to this one).
     appearance: prefs::Appearance,
@@ -261,7 +258,7 @@ impl App {
         let text = self.options.write_into(&self.options_text);
         match std::fs::write(self.layout.options(), &text) {
             Ok(()) => self.options_text = text,
-            Err(e) => self.tell(Note::Warn, format!("options.ini could not be written: {e}")),
+            Err(e) => self.tell(Note::Warn, tf("options.ini could not be written: {0}", &[&e])),
         }
     }
 
@@ -323,7 +320,8 @@ fn start() -> Result<(), String> {
     let options = Options::parse(&options_text).map_err(|why| {
         format!("{}: {why}\n\nCorrect that line, or delete the file to start from the defaults.", layout.options().display())
     })?;
-    let appearance = prefs::read(&layout.here).appearance;
+    let prefs::Prefs { appearance, language } = prefs::read(&layout.here);
+    lang::set(language.unwrap_or_else(lang::windows));
     let mut state = App {
         layout,
         options,
@@ -345,6 +343,7 @@ fn start() -> Result<(), String> {
         tab_from: View::Home,
         tab_since: Instant::now(),
         moving_until: Instant::now(),
+        language,
         appearance,
         dark: appearance.dark(),
         theme_since: Instant::now().checked_sub(Duration::from_secs(5)).unwrap_or_else(Instant::now),
@@ -462,7 +461,7 @@ fn download_all() {
             a.downloading = None;
             a.absent_now();
             if failed.is_empty() {
-                a.tell(Note::Done, "DLSS, Streamline and FSR are ready.");
+                a.tell(Note::Done, t("DLSS, Streamline and FSR are ready."));
             } else {
                 a.tell(Note::Warn, failed.join("; "));
             }
@@ -480,11 +479,11 @@ fn set_driver() {
             Ok(d) => {
                 a.driver = Some(d);
                 match d {
-                    Driver::Set => a.tell(Note::Done, "NVIDIA's driver setting is set."),
-                    _ => a.tell(Note::Warn, "NVIDIA's driver setting was not written."),
+                    Driver::Set => a.tell(Note::Done, t("NVIDIA's driver setting is set.")),
+                    _ => a.tell(Note::Warn, t("NVIDIA's driver setting was not written.")),
                 }
             }
-            Err(e) => a.tell(Note::Warn, format!("NVIDIA's driver setting: {e}")),
+            Err(e) => a.tell(Note::Warn, tf("NVIDIA's driver setting: {0}", &[&e])),
         });
         repaint();
     });
@@ -495,14 +494,14 @@ fn set_driver() {
 fn import_saves() {
     let search = app(|a| {
         if a.running {
-            a.tell(Note::Warn, "Close the game first: its saves are in use while it runs.");
+            a.tell(Note::Warn, t("Close the game first: its saves are in use while it runs."));
             return None;
         }
         if a.looking_for_saves {
             return None;
         }
         a.looking_for_saves = true;
-        a.tell(Note::Info, "Looking for an earlier Yotikz and other launchers' saves on this PC.");
+        a.tell(Note::Info, t("Looking for an earlier Yotikz and other launchers' saves on this PC."));
         let id = a.title();
         Some((a.layout.here.clone(), saves::ours(&a.layout.data(), id), saves::configuration(id)))
     });
@@ -536,15 +535,11 @@ fn offer_saves(hwnd: HWND) {
         Some(f) => {
             let others = match found.len() {
                 1 => String::new(),
-                n => format!("\n({} other launchers' saves were found; these are the newest.)", n - 1),
+                n => format!("\n{}", tf("({0} other launchers' saves were found; these are the newest.)", &[&(n - 1)])),
             };
-            let ask = format!(
-                "Saves of another launcher:\n\n{}\nlast saved {}, {} save files{others}\n\n\
-                 Copy them into Yotikz, so the game goes on where you stopped? Yotikz's own saves are \
-                 kept aside first.\n\nYes: copy them.   No: choose another folder.   Cancel: nothing.",
-                f.install().display(),
-                saves::age(f.newest),
-                f.containers,
+            let ask = tf(
+                "Saves of another launcher:\n\n{0}\nlast saved {1}, {2} save files{3}\n\nCopy them into Yotikz, so the game goes on where you stopped? Yotikz's own saves are kept aside first.\n\nYes: copy them.   No: choose another folder.   Cancel: nothing.",
+                &[&f.install().display(), &saves::age(f.newest), &f.containers, &others],
             );
             match ask_three(hwnd, &ask) {
                 IDYES => Some(f.clone()),
@@ -553,23 +548,20 @@ fn offer_saves(hwnd: HWND) {
             }
         }
         None => {
-            let ask = "No saves of another launcher were found on this PC.\n\nChoose that launcher's folder?";
+            let ask = t("No saves of another launcher were found on this PC.\n\nChoose that launcher's folder?");
             if message(hwnd, ask, MB_ICONQUESTION) == IDYES { pick_saves(hwnd, &configuration) } else { None }
         }
     };
-    let note = match chosen {
-        None => String::new(),
-        Some(from) => match saves::import(&from, &ours, &saves::stamp()) {
-            Ok(done) => format!(
-                "{} saves imported from {}: the game goes on from there.{}",
-                done.containers,
-                from.install().display(),
-                done.aside.map_or_else(String::new, |d| format!(" Yotikz's own are in data\\{}.", relative(&d))),
-            ),
-            Err(e) => format!("The saves could not be imported: {e}"),
-        },
+    let Some(from) = chosen else { return };
+    let (kind, note) = match saves::import(&from, &ours, &saves::stamp()) {
+        Ok(done) => (
+            Note::Done,
+            tf("{0} saves imported from {1}: the game goes on from there.", &[&done.containers, &from.install().display()])
+                + &done.aside.map_or_else(String::new, |d| format!(" {}", tf("Yotikz's own are in data\\{0}.", &[&relative(&d)]))),
+        ),
+        Err(e) => (Note::Warn, tf("The saves could not be imported: {0}", &[&e])),
     };
-    app(|a| a.tell(Note::of(&note), note));
+    app(|a| a.tell(kind, note));
 }
 
 /// Offers to bring everything from the earlier install of `earlier` last used: `Some(true)` if it
@@ -578,28 +570,21 @@ fn offer_saves(hwnd: HWND) {
 fn offer_transfer(hwnd: HWND, earlier: &[transfer::Earlier], saves_too: bool) -> Option<bool> {
     let Some(e) = earlier.first() else { return Some(false) };
     let ask = if saves_too {
-        format!(
-            "An earlier Yotikz is at:\n\n{}\nlast used {}.\n\nBring everything from it into this one: its options, saves and \
-             game settings, key bindings, background, DLSS and FSR, and its caches (moved, so the first start is short)? \
-             This install's own saves are kept aside first.\n\nYes: bring everything.   No: only saves, from another \
-             launcher.   Cancel: nothing.",
-            e.dir.display(),
-            saves::age(e.used),
+        tf(
+            "An earlier Yotikz is at:\n\n{0}\nlast used {1}.\n\nBring everything from it into this one: its options, saves and game settings, key bindings, background, DLSS and FSR, and its caches (moved, so the first start is short)? This install's own saves are kept aside first.\n\nYes: bring everything.   No: only saves, from another launcher.   Cancel: nothing.",
+            &[&e.dir.display(), &saves::age(e.used)],
         )
     } else {
-        format!(
-            "Update from your earlier Yotikz?\n\n{}\nlast used {}.\n\nEverything it kept comes into this new version: its \
-             options, saves and game settings, key bindings, background, DLSS and FSR (copied), and its caches (moved, so \
-             the shaders are not prepared again).",
-            e.dir.display(),
-            saves::age(e.used),
+        tf(
+            "Update from your earlier Yotikz?\n\n{0}\nlast used {1}.\n\nEverything it kept comes into this new version: its options, saves and game settings, key bindings, background, DLSS and FSR (copied), and its caches (moved, so the shaders are not prepared again).",
+            &[&e.dir.display(), &saves::age(e.used)],
         )
     };
     let answer = if saves_too { ask_three(hwnd, &ask) } else { message(hwnd, &ask, MB_ICONQUESTION) };
     match answer {
         IDYES => {
-            let note = do_transfer(&e.dir);
-            app(|a| a.tell(Note::of(&note), note));
+            let (kind, note) = do_transfer(&e.dir);
+            app(|a| a.tell(kind, note));
             Some(true)
         }
         IDNO => Some(false),
@@ -610,11 +595,11 @@ fn offer_transfer(hwnd: HWND, earlier: &[transfer::Earlier], saves_too: bool) ->
 
 /// Brings everything from the install at `from` ([`transfer`]) and takes it up: the options read
 /// again, the libraries and the check seen again, the background shown. The note to show.
-fn do_transfer(from: &Path) -> String {
+fn do_transfer(from: &Path) -> (Note, String) {
     let here = app(|a| a.layout.here.clone());
     let done = match transfer::transfer(from, &here, &saves::stamp()) {
         Ok(done) => done,
-        Err(e) => return format!("Nothing could be brought from {}: {e}", from.display()),
+        Err(e) => return (Note::Warn, tf("Nothing could be brought from {0}: {1}", &[&from.display(), &e])),
     };
     app(|a| {
         if done.options
@@ -643,10 +628,10 @@ fn do_transfer(from: &Path) -> String {
     }
     let mut brought: Vec<String> = Vec::new();
     for (yes, what) in [
-        (done.options, "options"),
-        (done.data, "saves and game settings"),
-        (done.bindings, "key bindings"),
-        (done.background, "background"),
+        (done.options, t("options")),
+        (done.data, t("saves and game settings")),
+        (done.bindings, t("key bindings")),
+        (done.background, t("background")),
     ] {
         if yes {
             brought.push(what.to_owned());
@@ -656,12 +641,13 @@ fn do_transfer(from: &Path) -> String {
         brought.push(done.libraries.join(", "));
     }
     match done.cache {
-        transfer::Cache::Moved => brought.push("caches (moved)".to_owned()),
-        transfer::Cache::OtherDrive => brought.push("not the caches (another drive)".to_owned()),
+        transfer::Cache::Moved => brought.push(t("caches (moved)").to_owned()),
+        transfer::Cache::OtherDrive => brought.push(t("not the caches (another drive)").to_owned()),
         transfer::Cache::KeptOurs | transfer::Cache::None => {}
     }
-    let skipped = if done.skipped.is_empty() { String::new() } else { format!(" Not brought: {}.", done.skipped.join("; ")) };
-    format!("Brought from {}: {}.{skipped}", from.display(), brought.join(", "))
+    let skipped =
+        if done.skipped.is_empty() { String::new() } else { format!(" {}", tf("Not brought: {0}.", &[&done.skipped.join("; ")])) };
+    (Note::Done, tf("Brought from {0}: {1}.", &[&from.display(), &brought.join(", ")]) + &skipped)
 }
 
 /// `path` from the title's data folder on (`<title>\saves-before-import-...`).
@@ -672,16 +658,14 @@ fn relative(path: &Path) -> String {
 
 /// Asks for another launcher's folder: the saves in it, once the user agrees to them.
 fn pick_saves(hwnd: HWND, configuration: &str) -> Option<saves::Found> {
-    let picked = pick_folder(hwnd, "Choose the other launcher's folder (the one with its data folder):")?;
+    let picked = pick_folder(hwnd, t("Choose the other launcher's folder (the one with its data folder):"))?;
     let Some(found) = saves::in_folder(&picked, configuration) else {
-        message(hwnd, &format!("No saves of the game were found in {}.", picked.display()), MB_ICONERROR);
+        message(hwnd, &tf("No saves of the game were found in {0}.", &[&picked.display()]), MB_ICONERROR);
         return None;
     };
-    let ask = format!(
-        "Saves found in {}:\nlast saved {}, {} save files.\n\nCopy them into Yotikz? Yotikz's own saves are kept aside first.",
-        found.install().display(),
-        saves::age(found.newest),
-        found.containers,
+    let ask = tf(
+        "Saves found in {0}:\nlast saved {1}, {2} save files.\n\nCopy them into Yotikz? Yotikz's own saves are kept aside first.",
+        &[&found.install().display(), &saves::age(found.newest), &found.containers],
     );
     (message(hwnd, &ask, MB_ICONQUESTION) == IDYES).then_some(found)
 }
@@ -733,12 +717,12 @@ fn play(hwnd: HWND) {
         a.check_now();
         let blocking: Vec<&str> = a.checks.iter().flatten().filter(|p| p.blocking).map(|p| p.text.as_str()).collect();
         if !blocking.is_empty() {
-            return Some(Err(format!("The game cannot start:\n\n{}", blocking.join("\n\n"))));
+            return Some(Err(tf("The game cannot start:\n\n{0}", &[&blocking.join("\n\n")])));
         }
         a.seed_now();
         Some(start_game(a).inspect(|_| {
             a.running = true;
-            a.tell(Note::Info, "The game is running. In the game: F9 performance, F10 settings.");
+            a.tell(Note::Info, t("The game is running. In the game: F9 performance, F10 settings."));
         }))
     });
     match started {
@@ -767,8 +751,9 @@ fn play(hwnd: HWND) {
                             start_game(a).inspect(|_| {
                                 a.tell(
                                     Note::Warn,
-                                    format!(
-                                        "The graphics driver crashed on one of the game's shaders: started again without it ({restarts} of {DRIVER_RESTARTS})."
+                                    tf(
+                                        "The graphics driver crashed on one of the game's shaders: started again without it ({0} of {1}).",
+                                        &[&restarts, &DRIVER_RESTARTS],
                                     ),
                                 );
                             })
@@ -784,13 +769,11 @@ fn play(hwnd: HWND) {
                         a.running = false;
                         a.check_now();
                         let text = if failed && restarts == DRIVER_RESTARTS {
-                            format!(
-                                "The graphics driver crashed on the game's shaders {DRIVER_RESTARTS} times: update it, then PLAY goes on."
-                            )
+                            tf("The graphics driver crashed on the game's shaders {0} times: update it, then PLAY goes on.", &[&DRIVER_RESTARTS])
                         } else if quick {
-                            format!("The game stopped as it started (exit code {:#x}): see the log.", code as u32)
+                            tf("The game stopped as it started (exit code {0}): see the log.", &[&format!("{:#x}", code as u32)])
                         } else {
-                            "The game ended.".to_owned()
+                            t("The game ended.").to_owned()
                         };
                         a.tell(if failed && (restarts == DRIVER_RESTARTS || quick) { Note::Warn } else { Note::Info }, text);
                     });
@@ -881,10 +864,24 @@ fn set_appearance(hwnd: HWND, chosen: prefs::Appearance) {
         a.appearance = chosen;
         a.layout.here.clone()
     });
-    if let Err(e) = prefs::write(&here, &prefs::Prefs { appearance: chosen }) {
+    if let Err(e) = prefs::write(&here, &prefs::Prefs { appearance: chosen, language: app(|a| a.language) }) {
         app(|a| a.tell(Note::Warn, e));
     }
     follow_appearance(hwnd);
+}
+
+/// Makes the launcher's language `chosen` (`None`: Windows'), kept in `launcher.ini`: every text
+/// changes, and the check is made again in it.
+fn set_language(chosen: Option<usize>) {
+    lang::set(chosen.unwrap_or_else(lang::windows));
+    let (here, appearance) = app(|a| {
+        a.language = chosen;
+        a.check_now();
+        (a.layout.here.clone(), a.appearance)
+    });
+    if let Err(e) = prefs::write(&here, &prefs::Prefs { appearance, language: chosen }) {
+        app(|a| a.tell(Note::Warn, e));
+    }
 }
 
 /// Closes the settings value's menu open: it goes back into its value.
@@ -971,14 +968,69 @@ fn settle(hwnd: HWND) {
     }
 }
 
-/// Opens a new issue on Yotikz's GitHub in the browser, already written ([`report_body`]), and the
-/// logs' folder, to drag the whole log into it.
+/// Opens a new issue on Yotikz's GitHub in the browser, already written ([`report_body`]), with the
+/// whole last log copied, to paste into it.
 fn report(hwnd: HWND) {
-    let (body, logs) = app(|a| (report_body(a), a.layout.logs()));
+    let (body, log) = app(|a| (report_body(a), a.layout.log()));
     let url = format!("{}/issues/new?body={}", page::REPOSITORY, encoded(&body));
     open(hwnd, Path::new(&url), None);
-    let _ = std::fs::create_dir_all(&logs);
-    open(hwnd, &logs, None);
+    let copied = std::fs::read_to_string(&log).ok().filter(|l| !l.is_empty()).is_some_and(|l| {
+        // As much of its end as a GitHub comment takes, the user's folder taken out of its paths.
+        let profile = std::env::var("USERPROFILE").unwrap_or_default();
+        let lines: Vec<String> = l.lines().map(|line| without(line, &profile, "%USERPROFILE%")).collect();
+        let mut text = format!("```\n{}\n```\n", lines.join("\n"));
+        if text.len() > LOG_MOST {
+            let mut cut = text.len() - LOG_MOST;
+            while !text.is_char_boundary(cut) {
+                cut += 1;
+            }
+            text = format!("```\n(...)\n{}", &text[cut..]);
+        }
+        copy(hwnd, &text)
+    });
+    app(|a| {
+        if copied {
+            a.tell(Note::Done, t("The issue opens in your browser, and the whole log is copied: paste it into the issue."));
+        } else {
+            a.tell(Note::Info, t("The issue opens in your browser. There is no log yet: play once, then report."));
+        }
+    });
+}
+
+/// The most of a log copied for an issue: a GitHub comment takes 65,536 characters.
+const LOG_MOST: usize = 60_000;
+
+/// Puts `text` on the clipboard: whether it could.
+fn copy(hwnd: HWND, text: &str) -> bool {
+    use windows_sys::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
+    use windows_sys::Win32::Foundation::GlobalFree;
+    use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
+    /// The clipboard's format for UTF-16 text.
+    const CF_UNICODETEXT: u32 = 13;
+    let wide: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
+    // SAFETY: the clipboard opened by our window and closed after; the memory handed to it is
+    // filled while locked, and freed by us only if the clipboard did not take it.
+    unsafe {
+        if OpenClipboard(hwnd) == 0 {
+            return false;
+        }
+        EmptyClipboard();
+        let memory = GlobalAlloc(GMEM_MOVEABLE, wide.len() * 2);
+        let mut done = false;
+        if !memory.is_null() {
+            let at = GlobalLock(memory).cast::<u16>();
+            if !at.is_null() {
+                std::ptr::copy_nonoverlapping(wide.as_ptr(), at, wide.len());
+                GlobalUnlock(memory);
+                done = !SetClipboardData(CF_UNICODETEXT, memory).is_null();
+            }
+            if !done {
+                GlobalFree(memory);
+            }
+        }
+        CloseClipboard();
+        done
+    }
 }
 
 /// How long an issue's text may be once encoded into its address: browsers and GitHub take
@@ -1122,14 +1174,14 @@ fn pick_file(hwnd: HWND, filter: &str, title: &str) -> Option<PathBuf> {
 
 /// Asks where the game is, showing only its program. Its folder.
 fn pick_game(hwnd: HWND) -> Option<PathBuf> {
-    let picked = pick_file(hwnd, &format!("Game ({0})\0{0}\0", find::GAME_EXE), "Where is the game?")?;
+    let picked = pick_file(hwnd, &format!("{} ({1})\0{1}\0", t("Game"), find::GAME_EXE), t("Where is the game?"))?;
     picked.parent().filter(|d| find::holds_game(d)).map(Path::to_path_buf)
 }
 
 /// Asks for a background picture.
 fn pick_background(hwnd: HWND) -> Option<PathBuf> {
     let patterns: Vec<String> = picture::EXTENSIONS.iter().map(|e| format!("*.{e}")).collect();
-    pick_file(hwnd, &format!("Pictures\0{}\0", patterns.join(";")), "Choose a background picture")
+    pick_file(hwnd, &format!("{}\0{}\0", t("Pictures"), patterns.join(";")), t("Choose a background picture"))
 }
 
 /// Makes `chosen` the background (copied beside the app) and shows it, on a thread of its own.
@@ -1141,7 +1193,7 @@ fn set_background(chosen: PathBuf) {
             Ok(p) => {
                 a.background = Some(std::sync::Arc::new(p));
                 a.background_number += 1;
-                a.tell(Note::Done, "Background set.");
+                a.tell(Note::Done, t("Background set."));
             }
             Err(e) => a.tell(Note::Warn, e),
         });
@@ -1204,21 +1256,19 @@ fn more_first_questions(hwnd: HWND) {
     let (absent, driver) = app(|a| (a.absent.clone(), a.driver));
     if !absent.is_empty() {
         let sizes: Vec<String> =
-            libraries::SETS.iter().filter(|s| absent.contains(&s.name)).map(|s| format!("  - {} ({})", s.what, s.size)).collect();
-        let ask = format!(
-            "Download NVIDIA's and AMD's upscaling libraries now, from their own GitHub repositories?\n\n{}\n\n\
-             Without them the game uses its own upscaler, with no DLSS or FSR and no frame generation. \
-             They can be downloaded later from the home page.",
-            sizes.join("\n")
+            libraries::SETS.iter().filter(|s| absent.contains(&s.name)).map(|s| format!("  - {} ({})", t(s.what), s.size)).collect();
+        let ask = tf(
+            "Download NVIDIA's and AMD's upscaling libraries now, from their own GitHub repositories?\n\n{0}\n\nWithout them the game uses its own upscaler, with no DLSS or FSR and no frame generation. They can be downloaded later from the home page.",
+            &[&sizes.join("\n")],
         );
         if message(hwnd, &ask, MB_ICONQUESTION) == IDYES {
             download_all();
         }
     }
     if driver == Some(Driver::NeedsAdmin) {
-        let ask = "Yotikz needs one setting in NVIDIA's driver for its program: a larger heap for shaders.\n\n\
-                   Only an administrator can write it, so Windows asks for administrator rights for this one step. \
-                   Once written it stays with the driver.\n\nWrite it now?";
+        let ask = t(
+            "Yotikz needs one setting in NVIDIA's driver for its program: a larger heap for shaders.\n\nOnly an administrator can write it, so Windows asks for administrator rights for this one step. Once written it stays with the driver.\n\nWrite it now?",
+        );
         if message(hwnd, ask, MB_ICONQUESTION) == IDYES {
             set_driver();
         }
@@ -1273,12 +1323,19 @@ fn click(hwnd: HWND, hit: Hit) {
             picture::clear(&a.layout.here);
             a.background = None;
             a.background_number += 1;
-            a.tell(Note::Done, "Background removed.");
+            a.tell(Note::Done, t("Background removed."));
         }),
         Hit::Row(page::APPEARANCE_ROW, back) => {
             let all = prefs::Appearance::ALL;
             let now = app(|a| all.iter().position(|&x| x == a.appearance).unwrap_or(0));
             set_appearance(hwnd, all[if back { (now + all.len() - 1) % all.len() } else { (now + 1) % all.len() }]);
+        }
+        Hit::Row(page::LANGUAGE_ROW, back) => {
+            // Windows', then each language.
+            let n = lang::LANGUAGES.len() + 1;
+            let now = app(|a| a.language.map_or(0, |i| i + 1));
+            let next = if back { (now + n - 1) % n } else { (now + 1) % n };
+            set_language(next.checked_sub(1));
         }
         Hit::Menu(row) => {
             app(|a| a.menu = Some(Menu { row, opened: Instant::now(), closing: None }));
@@ -1287,6 +1344,7 @@ fn click(hwnd: HWND, hit: Hit) {
         Hit::Pick(k) => {
             match app(|a| a.menu.as_ref().map(|m| m.row)) {
                 Some(page::APPEARANCE_ROW) => set_appearance(hwnd, prefs::Appearance::ALL[k.min(2)]),
+                Some(page::LANGUAGE_ROW) => set_language(k.checked_sub(1).filter(|&i| i < lang::LANGUAGES.len())),
                 Some(row) => app(|a| {
                     if let Some(o) = choices(&a.options, row).into_iter().nth(k) {
                         a.options = o;
@@ -1316,10 +1374,10 @@ fn click(hwnd: HWND, hit: Hit) {
         Hit::CheckList => {
             let checks = app(|a| a.checks.clone().unwrap_or_default());
             if checks.is_empty() {
-                message(hwnd, "No problem found: the files the game needs are there, the folder can be written, and this PC has the memory the game asks for.", MB_ICONINFORMATION);
+                message(hwnd, t("No problem found: the files the game needs are there, the folder can be written, and this PC has the memory the game asks for."), MB_ICONINFORMATION);
             } else {
                 let list: Vec<String> =
-                    checks.iter().map(|p| format!("{} {}", if p.blocking { "[stops the game]" } else { "-" }, p.text)).collect();
+                    checks.iter().map(|p| format!("{} {}", if p.blocking { t("[stops the game]") } else { "-" }, p.text)).collect();
                 message(hwnd, &list.join("\n\n"), MB_ICONINFORMATION);
             }
         }
@@ -1425,7 +1483,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                 if lparam == 1 {
                     ShowWindow(hwnd, SW_RESTORE);
                     SetForegroundWindow(hwnd);
-                    let ask = format!("The game stopped as it started (exit code {:#x}).\n\nOpen its log?", wparam as u32);
+                    let ask = tf("The game stopped as it started (exit code {0}).\n\nOpen its log?", &[&format!("{:#x}", wparam as u32)]);
                     if message(hwnd, &ask, MB_ICONQUESTION) == IDYES {
                         let log = app(|a| a.layout.log());
                         open(hwnd, &log, Some("notepad.exe"));

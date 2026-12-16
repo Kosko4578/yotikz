@@ -1,4 +1,5 @@
-//! The launcher's own preferences, in `launcher.ini` beside it: how it looks. Kept apart from
+//! The launcher's own preferences, in `launcher.ini` beside it: how it looks and its language
+//! ([`crate::lang`]). Kept apart from
 //! `options.ini`, which says how the game starts and which an earlier launcher reads strictly (a
 //! key it does not know stops it); here a key not known is passed over, a later launcher's.
 
@@ -37,6 +38,8 @@ impl Appearance {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Prefs {
     pub appearance: Appearance,
+    /// The language chosen ([`crate::lang::LANGUAGES`]); `None`: Windows'.
+    pub language: Option<usize>,
 }
 
 /// The file, in the launcher's folder `here`.
@@ -54,10 +57,13 @@ pub fn parse(text: &str) -> Prefs {
         }
         let Some((key, value)) = t.split_once('=') else { continue };
         let value = value.trim().to_ascii_lowercase();
-        if key.trim().eq_ignore_ascii_case("appearance")
+        let key = key.trim();
+        if key.eq_ignore_ascii_case("appearance")
             && let Some(a) = Appearance::ALL.into_iter().find(|a| a.key() == value)
         {
             p.appearance = a;
+        } else if key.eq_ignore_ascii_case("language") {
+            p.language = crate::lang::by_code(&value);
         }
     }
     p
@@ -73,9 +79,12 @@ pub fn write(here: &Path, p: &Prefs) -> Result<(), String> {
     let path = file(here);
     let mut text = std::fs::read_to_string(&path).unwrap_or_default();
     if text.trim().is_empty() {
-        text = "; The launcher's own preferences (how it looks); the game's options are in options.ini.\n".to_owned();
+        text = "; The launcher's own preferences (how it looks, its language: auto or a code as fr); the game's options \
+                are in options.ini.\n"
+            .to_owned();
     }
-    let text = crate::options::set(&text, "appearance", p.appearance.key());
+    let language = p.language.map_or("auto", |i| crate::lang::LANGUAGES[i].0);
+    let text = crate::options::set(&crate::options::set(&text, "appearance", p.appearance.key()), "language", language);
     std::fs::write(&path, text).map_err(|e| format!("launcher.ini could not be written: {e}"))
 }
 
@@ -108,7 +117,8 @@ mod tests {
 
     #[test]
     fn appearance_is_read_and_unknown_keys_passed_over() {
-        assert_eq!(parse("appearance = Light\nlanguage = fr\n").appearance, Appearance::Light);
+        assert_eq!(parse("appearance = Light\nlanguage = fr\n"), Prefs { appearance: Appearance::Light, language: Some(1) });
+        assert_eq!(parse("language = auto").language, None);
         assert_eq!(parse("appearance = purple").appearance, Appearance::System);
         assert_eq!(parse("").appearance, Appearance::System);
     }
@@ -117,11 +127,12 @@ mod tests {
     fn written_preferences_are_read_back() {
         let dir = std::env::temp_dir().join(format!("yotikz-prefs-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(file(&dir), "; mine\nlanguage = fr\n").unwrap();
-        write(&dir, &Prefs { appearance: Appearance::Dark }).unwrap();
+        std::fs::write(file(&dir), "; mine\nfuture = kept\n").unwrap();
+        let p = Prefs { appearance: Appearance::Dark, language: Some(13) };
+        write(&dir, &p).unwrap();
         let text = std::fs::read_to_string(file(&dir)).unwrap();
-        assert!(text.contains("; mine") && text.contains("language = fr"), "{text}");
-        assert_eq!(read(&dir).appearance, Appearance::Dark);
+        assert!(text.contains("; mine") && text.contains("future = kept") && text.contains("language = zh"), "{text}");
+        assert_eq!(read(&dir), p);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

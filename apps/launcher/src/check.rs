@@ -3,6 +3,7 @@
 //! folders and this PC's sizes are looked at, in a moment; nothing is changed but a file made and
 //! removed in `logs\` to see that the folder can be written.
 
+use crate::lang::{t, tf};
 use crate::play::Layout;
 use crate::system::Pc;
 use std::path::Path;
@@ -34,7 +35,7 @@ pub fn run(l: &Layout, pc: Option<&Pc>) -> Vec<Problem> {
     if !has_avx2() {
         found.push(problem(
             true,
-            "This processor lacks AVX2, which the layer is built for (Intel since 2013, AMD since Ryzen): it cannot run here."
+            t(t("This processor lacks AVX2, which the layer is built for (Intel since 2013, AMD since Ryzen): it cannot run here."))
                 .to_owned(),
         ));
     }
@@ -42,14 +43,14 @@ pub fn run(l: &Layout, pc: Option<&Pc>) -> Vec<Problem> {
         if !l.bin.join(file).is_file() {
             found.push(problem(
                 true,
-                format!("bin\\{file} is missing: unpack the whole package again (an antivirus may have taken it)."),
+                tf("bin\\{0} is missing: unpack the whole package again (an antivirus may have taken it).", &[&file]),
             ));
         }
     }
     if let Err(e) = writable(&l.logs()) {
         found.push(problem(
             true,
-            format!("Yotikz's folder cannot be written ({e}): move it out of Program Files, to a folder of yours."),
+            tf("Yotikz's folder cannot be written ({0}): move it out of Program Files, to a folder of yours.", &[&e]),
         ));
     }
     if let Some(gb) = free_gb(&l.here)
@@ -57,7 +58,7 @@ pub fn run(l: &Layout, pc: Option<&Pc>) -> Vec<Problem> {
     {
         found.push(problem(
             false,
-            format!("Only {gb} GB free on this drive: the game's caches grow to several GB; keep {LEAST_FREE_GB} GB free."),
+            tf("Only {0} GB free on this drive: the game's caches grow to several GB; keep {1} GB free.", &[&gb, &LEAST_FREE_GB]),
         ));
     }
     if let Some(pc) = pc {
@@ -65,13 +66,13 @@ pub fn run(l: &Layout, pc: Option<&Pc>) -> Vec<Problem> {
         if pc.vram_mb > 0 && pc.vram_mb < 7 * 1024 {
             found.push(problem(
                 false,
-                format!("The graphics card has {:.0} GB of its own: the game needs 8 GB.", pc.vram_mb as f64 / 1024.0),
+                tf("The graphics card has {0} GB of its own: the game needs 8 GB.", &[&format!("{:.0}", pc.vram_mb as f64 / 1024.0)]),
             ));
         }
         if pc.ram_mb > 0 && pc.ram_mb < 15 * 1024 {
             found.push(problem(
                 false,
-                format!("This PC has {:.0} GB of RAM: the game needs 16 GB. Close other programs.", pc.ram_mb as f64 / 1024.0),
+                tf("This PC has {0} GB of RAM: the game needs 16 GB. Close other programs.", &[&format!("{:.0}", pc.ram_mb as f64 / 1024.0)]),
             ));
         }
     }

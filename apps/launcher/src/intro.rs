@@ -12,7 +12,7 @@ use std::path::Path;
 use std::time::Duration;
 
 /// The version whose news [`NEWS`] tells. Changed with the news, at each release.
-pub const RELEASE: &str = "2.9";
+pub const RELEASE: &str = "2.10";
 
 /// How long the card takes to go once closed.
 pub const OUT: Duration = Duration::from_millis(400);
@@ -42,12 +42,12 @@ const WELCOME: [Item; 6] = [
 ];
 
 const NEWS: [Item; 6] = [
-    Item { title: "More fps in town", line: "about 10% more: the game's data goes straight to the card" },
-    Item { title: "No coloured outlines at night", line: "on plants and docks, with 8 GB graphics cards" },
-    Item { title: "AMD graphics cards", line: "a safety net against the card stopping in town" },
-    Item { title: "Still stopping on AMD?", line: "frame generation off; else ray_tracing = off in options.ini" },
-    Item { title: "Busy processor?", line: "frame generation off, and the memory profile on (DOCP/XMP)" },
-    Item { title: "Resizable BAR", line: "on in the BIOS: Yotikz feeds the card without copies" },
+    Item { title: "A new launcher", line: "tabs, a dark and a light look, and 14 languages" },
+    Item { title: "Steadier sound", line: "decoded on threads of its own, for busy processors" },
+    Item { title: "Steadier on 8 GB cards", line: "the texture budget follows the card's free memory" },
+    Item { title: "Lighter on the processor", line: "draw lists reused, threads sized to the processor" },
+    Item { title: "FSR frame generation", line: "its frames paced evenly (thanks to Skywind)" },
+    Item { title: "Report an issue", line: "a GitHub issue written for you, with the end of the log" },
 ];
 
 /// The card's small line on top, its title and the line under it, and its lines.

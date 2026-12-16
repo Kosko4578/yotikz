@@ -10,6 +10,7 @@
 
 use std::time::Instant;
 
+use crate::lang::{LANGUAGES, t, tf};
 use crate::motion::{self, ease_back, progress};
 use crate::options::{ADDONS, Options};
 use crate::prefs::Appearance;
@@ -257,15 +258,17 @@ pub(crate) struct SettingsPage {
     pub(crate) value: (i32, i32),
 }
 
-pub(crate) const ROWS: usize = 13;
+pub(crate) const ROWS: usize = 14;
 /// The settings row of the launcher's appearance ([`crate::prefs`]), not an option of the game.
 pub(crate) const APPEARANCE_ROW: usize = 12;
+/// The settings row of the launcher's language ([`crate::lang`]).
+pub(crate) const LANGUAGE_ROW: usize = 13;
 /// How long a settings value's menu takes to open out of it and to close back, and its values'
 /// height.
 pub(crate) const MENU_MS: f32 = 280.0;
 pub(crate) const MENU_CLOSE_MS: f32 = 200.0;
 const MENU_ITEM: f32 = 32.0;
-const ROW_H: i32 = 34;
+const ROW_H: i32 = 32;
 
 pub(crate) fn settings_page(w: i32) -> SettingsPage {
     let (x, x1) = content(w);
@@ -423,19 +426,20 @@ pub(crate) fn hit_at(a: &App, x: i32, y: i32) -> Option<Hit> {
 /// A settings row: its name, its value, and what it does.
 fn row(a: &App, i: usize) -> (&'static str, String, &'static str) {
     let (name, what) = match i {
-        0 => ("Console the game sees", "Series S takes less memory"),
-        1 => ("Output size", "smaller costs the card less; the wide ones for ultrawide screens"),
-        2 => ("Frame-rate cap", "30 is the game's own"),
-        3 => ("Texture budget", "auto keeps an 8 GB card under its budget"),
-        4 => ("Frame generation", "F10 turns it on or off in the game"),
-        5 => ("Intro video", ""),
-        6 => ("Mouse and keyboard", ""),
-        7 => ("Add-ons you own", "only those on your own account"),
-        8 => ("Display", "Alt+Enter switches in the game"),
-        9 => ("Key bindings", "bindings.ini, in Notepad"),
-        10 => ("Game folder", ""),
-        11 => ("Background picture", "or drop a picture on the window"),
-        _ => ("Appearance", "the launcher's colours"),
+        0 => (t("Console the game sees"), t("Series S takes less memory")),
+        1 => (t("Output size"), t("smaller costs the card less; the wide ones for ultrawide screens")),
+        2 => (t("Frame-rate cap"), t("30 is the game's own")),
+        3 => (t("Texture budget"), t("auto keeps an 8 GB card under its budget")),
+        4 => (t("Frame generation"), t("F10 turns it on or off in the game")),
+        5 => (t("Intro video"), ""),
+        6 => (t("Mouse and keyboard"), ""),
+        7 => (t("Add-ons you own"), t("only those on your own account")),
+        8 => (t("Display"), t("Alt+Enter switches in the game")),
+        9 => (t("Key bindings"), t("bindings.ini, in Notepad")),
+        10 => (t("Game folder"), ""),
+        11 => (t("Background picture"), t("or drop a picture on the window")),
+        APPEARANCE_ROW => (t("Appearance"), t("the launcher's colours")),
+        _ => (t("Language"), ""),
     };
     (name, value(a, &a.options, i), what)
 }
@@ -445,29 +449,33 @@ fn value(a: &App, o: &Options, i: usize) -> String {
     let vram = a.pc.as_ref().map(|p| p.vram_mb);
     match i {
         0 => if o.series_s { "Series S" } else { "Series X" }.to_owned(),
-        1 => o.resolution.clone().unwrap_or_else(|| "Game's own".to_owned()),
+        1 => o.resolution.clone().unwrap_or_else(|| t("Game's own").to_owned()),
         2 => format!("{} fps", o.frame_rate),
         3 => match (o.stream_budget, play::stream_budget(o, vram, o.frame_generation)) {
             (Some(mb), _) => format!("{mb} MB"),
-            (None, Some(mb)) => format!("Auto ({mb} MB)"),
-            (None, None) => "Game's own".to_owned(),
+            (None, Some(mb)) => tf("Auto ({0} MB)", &[&mb]),
+            (None, None) => t("Game's own").to_owned(),
         },
-        4 => if o.frame_generation { "On at start" } else { "Off" }.to_owned(),
-        5 => if o.intro { "Play" } else { "Skip" }.to_owned(),
-        6 => if o.mouse_keyboard { "On" } else { "Off (pads only)" }.to_owned(),
+        4 => if o.frame_generation { t("On at start") } else { t("Off") }.to_owned(),
+        5 => if o.intro { t("Play") } else { t("Skip") }.to_owned(),
+        6 => if o.mouse_keyboard { t("On") } else { t("Off (pads only)") }.to_owned(),
         7 => match o.licenses.len() {
-            0 => "None".to_owned(),
-            n if n == ADDONS.len() => "All".to_owned(),
+            0 => t("None").to_owned(),
+            n if n == ADDONS.len() => t("All").to_owned(),
             _ => o.licenses.join(", "),
         },
-        8 => if o.fullscreen { "Full screen" } else { "Window" }.to_owned(),
-        9 => "Edit".to_owned(),
-        10 => if o.game_dir.is_empty() { "Choose".to_owned() } else { o.game_dir.clone() },
-        11 => if a.background.is_some() { "Change".to_owned() } else { "Choose".to_owned() },
-        _ => match a.appearance {
-            Appearance::System => format!("As Windows ({})", if a.dark { "dark" } else { "light" }),
-            Appearance::Dark => "Dark".to_owned(),
-            Appearance::Light => "Light".to_owned(),
+        8 => if o.fullscreen { t("Full screen") } else { t("Window") }.to_owned(),
+        9 => t("Edit").to_owned(),
+        10 => if o.game_dir.is_empty() { t("Choose").to_owned() } else { o.game_dir.clone() },
+        11 => if a.background.is_some() { t("Change").to_owned() } else { t("Choose").to_owned() },
+        APPEARANCE_ROW => match a.appearance {
+            Appearance::System => tf("As Windows ({0})", &[&if a.dark { t("dark") } else { t("light") }]),
+            Appearance::Dark => t("Dark").to_owned(),
+            Appearance::Light => t("Light").to_owned(),
+        },
+        _ => match a.language {
+            None => tf("As Windows ({0})", &[&LANGUAGES[crate::lang::windows()].1]),
+            Some(i) => LANGUAGES[i].1.to_owned(),
         },
     }
 }
@@ -475,8 +483,12 @@ fn value(a: &App, o: &Options, i: usize) -> String {
 /// The values settings row `row` takes, for its menu, and which of them it has.
 fn values(a: &App, row: usize) -> (Vec<String>, usize) {
     if row == APPEARANCE_ROW {
-        let names = ["As Windows", "Dark", "Light"].map(str::to_owned).to_vec();
+        let names = [t("As Windows"), t("Dark"), t("Light")].map(str::to_owned).to_vec();
         return (names, Appearance::ALL.iter().position(|&x| x == a.appearance).unwrap_or(0));
+    }
+    if row == LANGUAGE_ROW {
+        let names = std::iter::once(t("As Windows")).chain(LANGUAGES.iter().map(|(_, name)| *name)).map(str::to_owned).collect();
+        return (names, a.language.map_or(0, |i| i + 1));
     }
     let all = crate::choices(&a.options, row);
     let at = all.iter().position(|o| *o == a.options).unwrap_or(0);
@@ -681,13 +693,13 @@ fn sidebar(c: &mut Canvas, a: &App) {
     c.fill([24.0, 30.0, 52.0, 58.0], th.accent, 1.0, 8.0);
     c.polygon(&[(34.5, 37.5), (44.5, 44.0), (34.5, 50.5)], th.on_accent, 1.0, 0.0);
     c.text("YOTIKZ", [64.0, 28.0, side - 12.0, 48.0], 18.0, 900, th.text, 1.0, Align::Left);
-    c.text(&format!("version {}", intro::RELEASE), [64.0, 46.0, side - 12.0, 62.0], 12.0, 400, th.dim, 1.0, Align::Left);
+    c.text(&tf("version {0}", &[&intro::RELEASE]), [64.0, 46.0, side - 12.0, 62.0], 12.0, 400, th.dim, 1.0, Align::Left);
 
     // The chosen tab's mark slides from the tab before: its leading edge ahead of its trailing
     // one, so it stretches on its way and settles.
-    let t = ms_since(a.tab_since) / TAB_MS;
+    let way = ms_since(a.tab_since) / TAB_MS;
     let (from, to) = (f(tab(tab_index(a.tab_from))), f(tab(tab_index(a.view))));
-    let (lead, lag) = (ease_out(t * 1.7), ease_out(t));
+    let (lead, lag) = (ease_out(way * 1.7), ease_out(way));
     let (top_k, bottom_k) = if to[1] >= from[1] { (lag, lead) } else { (lead, lag) };
     let (top, bottom) = (lerp(from[1], to[1], top_k), lerp(from[3], to[3], bottom_k));
     c.fill([from[0], top, from[2], bottom], th.text, 0.08, 10.0);
@@ -702,7 +714,7 @@ fn sidebar(c: &mut Canvas, a: &App) {
         let mid = (r[1] + r[3]) / 2.0;
         icon(c, *v, r[0] + 24.0, mid, if chosen { th.accent } else { th.soft }, if chosen { 1.0 } else { 0.85 });
         let colour = if chosen { th.text } else { th.soft };
-        c.text(name, [r[0] + 46.0, r[1], r[2] - 8.0, r[3]], 14.0, if chosen { 700 } else { 500 }, colour, 1.0, Align::Left);
+        c.text(t(name), [r[0] + 46.0, r[1], r[2] - 8.0, r[3]], 14.0, if chosen { 700 } else { 500 }, colour, 1.0, Align::Left);
         // The problems the check found, in a badge that pops in as their number changes.
         if *v == View::Check
             && let Some(problems) = a.checks.as_ref().filter(|p| !p.is_empty())
@@ -743,7 +755,7 @@ fn sidebar(c: &mut Canvas, a: &App) {
     c.outline([x - 5.0, y - 7.0, x + 5.0, y + 7.0], colour, 1.0, 2.0, 1.4);
     c.line((x - 2.0, y - 2.0), (x + 2.0, y - 2.0), colour, 1.0, 1.2);
     c.line((x - 2.0, y + 1.5), (x + 2.0, y + 1.5), colour, 1.0, 1.2);
-    c.text("Open logs", [logs[0] + 22.0, logs[1], logs[2], logs[3]], 13.0, 600, colour, 1.0, Align::Left);
+    c.text(t("Open logs"), [logs[0] + 22.0, logs[1], logs[2], logs[3]], 13.0, 600, colour, 1.0, Align::Left);
 }
 
 /// A sun around `(x, y)`, `scale` of its size, its rays turned by `turn` (radians).
@@ -871,16 +883,16 @@ fn paint_home(c: &mut Canvas, a: &App) {
     let hover = a.hover;
     let g = home(a.size.0, a.size.1);
     c.text("YOTIKZ", f(g.title), 64.0, 900, th.text, 1.0, Align::Left);
-    c.text("Compatibility layer, made for average PCs", f(g.subtitle), 16.0, 400, th.soft, 1.0, Align::Left);
+    c.text(t("Compatibility layer, made for average PCs"), f(g.subtitle), 16.0, 400, th.soft, 1.0, Align::Left);
     let (label, ready) = if a.running {
-        ("RUNNING", false)
+        (t("RUNNING"), false)
     } else if a.downloading.is_some() {
-        ("DOWNLOADING...", false)
+        (t("DOWNLOADING..."), false)
     } else {
         match a.game {
-            GameState::Searching => ("SEARCHING...", false),
-            GameState::NotFound => ("GAME NOT FOUND", false),
-            GameState::Found => ("PLAY", true),
+            GameState::Searching => (t("SEARCHING..."), false),
+            GameState::NotFound => (t("GAME NOT FOUND"), false),
+            GameState::Found => (t("PLAY"), true),
         }
     };
     let play = f(g.play);
@@ -896,9 +908,9 @@ fn paint_home(c: &mut Canvas, a: &App) {
         state_text(c, &th, ("play", 0), label, play, 22.0, 800, th.soft, Align::Center);
     }
     let note = if a.running {
-        "The game is running. In the game: F9 performance, F10 settings."
+        t("The game is running. In the game: F9 performance, F10 settings.")
     } else if ready {
-        "Ready. The first start prepares the game's shaders while it loads; later starts reuse them."
+        t("Ready. The first start prepares the game's shaders while it loads; later starts reuse them.")
     } else {
         ""
     };
@@ -909,26 +921,26 @@ fn paint_home(c: &mut Canvas, a: &App) {
     let pc = a.pc.as_ref();
     let rows: [(&str, String, u32, Option<Hit>); 5] = [
         (
-            "Game",
+            t("Game"),
             match a.game {
-                GameState::Searching => "Looking for the game on this PC...".to_owned(),
+                GameState::Searching => t("Looking for the game on this PC...").to_owned(),
                 GameState::Found => a.options.game_dir.clone(),
-                GameState::NotFound => "Not found: click to choose its program".to_owned(),
+                GameState::NotFound => t("Not found: click to choose its program").to_owned(),
             },
             if a.game == GameState::NotFound { th.warn } else { th.text },
             Some(Hit::PickGame),
         ),
         (
-            "This PC",
+            t("This PC"),
             pc.map_or_else(
-                || "Reading the graphics card...".to_owned(),
+                || t("Reading the graphics card...").to_owned(),
                 |p| {
                     format!(
                         "{} \u{b7} {:.0} GB \u{b7} {:.0} GB RAM \u{b7} {}",
                         short_card(&p.card),
                         p.vram_mb as f64 / 1024.0,
                         p.ram_mb as f64 / 1024.0,
-                        a.preset.name()
+                        t(a.preset.name())
                     )
                 },
             ),
@@ -936,14 +948,14 @@ fn paint_home(c: &mut Canvas, a: &App) {
             None,
         ),
         ("DLSS / FSR", libraries_line(a), if a.absent.is_empty() { th.text } else { th.warn }, Some(Hit::Download)),
-        ("Driver", driver_line(a), driver_colour(a), Some(Hit::SetDriver)),
+        (t("Driver"), driver_line(a), driver_colour(a), Some(Hit::SetDriver)),
         (
-            "Check",
+            t("Check"),
             match a.checks.as_deref() {
-                None => "Checking the install...".to_owned(),
-                Some([]) => "No problem found".to_owned(),
+                None => t("Checking the install...").to_owned(),
+                Some([]) => t("No problem found").to_owned(),
                 Some([one]) => one.text.clone(),
-                Some([first, rest @ ..]) => format!("{}  (+{} more: click)", first.text, rest.len()),
+                Some([first, rest @ ..]) => tf("{0}  (+{1} more: click)", &[&first.text, &rest.len()]),
             },
             if a.checks.as_ref().is_some_and(|c| !c.is_empty()) { th.warn } else { th.text },
             Some(Hit::Check),
@@ -963,27 +975,27 @@ fn short_card(card: &str) -> &str {
     ["NVIDIA GeForce ", "NVIDIA ", "AMD Radeon ", "AMD ", "Intel(R) "]
         .iter()
         .find_map(|maker| card.strip_prefix(maker))
-        .unwrap_or(if card.is_empty() { "Graphics card" } else { card })
+        .unwrap_or(if card.is_empty() { t("Graphics card") } else { card })
 }
 
 fn libraries_line(a: &App) -> String {
     match (&a.downloading, a.absent.is_empty()) {
-        (Some(p), _) => format!("Downloading {p}"),
-        (None, true) => "DLSS, Streamline and FSR ready".to_owned(),
-        (None, false) => format!("Missing: {}  -  click to download", a.absent.join(", ")),
+        (Some(p), _) => tf("Downloading {0}", &[p]),
+        (None, true) => t("DLSS, Streamline and FSR ready").to_owned(),
+        (None, false) => tf("Missing: {0}  -  click to download", &[&a.absent.join(", ")]),
     }
 }
 
 fn driver_line(a: &App) -> String {
     match a.driver {
-        None => "Checking...".to_owned(),
-        Some(Driver::Set) => "NVIDIA shader heap setting set".to_owned(),
-        Some(Driver::NeedsAdmin) => "Setting needed: click to set it (administrator)".to_owned(),
-        Some(Driver::Failed) => "Setting not read: click to try as administrator".to_owned(),
+        None => t("Checking...").to_owned(),
+        Some(Driver::Set) => t("NVIDIA shader heap setting set").to_owned(),
+        Some(Driver::NeedsAdmin) => t("Setting needed: click to set it (administrator)").to_owned(),
+        Some(Driver::Failed) => t("Setting not read: click to try as administrator").to_owned(),
         Some(Driver::NotNvidia) => match a.pc.as_ref() {
-            Some(p) if p.amd && a.options.amd_compatibility => "AMD card: shaders made as on NVIDIA's, which its driver takes".to_owned(),
-            Some(p) if p.amd => "AMD card: AMD's own waves (amd_compatibility off)".to_owned(),
-            _ => "Not an NVIDIA card: nothing to set".to_owned(),
+            Some(p) if p.amd && a.options.amd_compatibility => t("AMD card: shaders made as on NVIDIA's, which its driver takes").to_owned(),
+            Some(p) if p.amd => t("AMD card: AMD's own waves (amd_compatibility off)").to_owned(),
+            _ => t("Not an NVIDIA card: nothing to set").to_owned(),
         },
     }
 }
@@ -997,7 +1009,7 @@ fn paint_settings(c: &mut Canvas, a: &App) {
     let th = theme(a);
     let hover = a.hover;
     let g = settings_page(a.size.0);
-    page_heading(c, a, "Settings", "Saved at once, used at the next PLAY.");
+    page_heading(c, a, t("Settings"), t("Saved at once, used at the next PLAY."));
     card(c, &th, g.panel);
     let p = f(g.panel);
     let (v0, v1) = (g.value.0 as f32, g.value.1 as f32);
@@ -1014,7 +1026,7 @@ fn paint_settings(c: &mut Canvas, a: &App) {
         c.text(name, [r[0], r[1], r[0] + 210.0, r[3]], 14.0, 600, th.text, 1.0, Align::Left);
         c.text(what, [r[0] + 214.0, r[1], v0 - 8.0, r[3]], 12.0, 400, th.dim, 1.0, Align::Left);
         match i {
-            0..=8 | APPEARANCE_ROW => {
+            0..=8 | APPEARANCE_ROW | LANGUAGE_ROW => {
                 let side = |back: bool| matches!(hover, Some(Hit::Row(n, b)) if n == i && b == back);
                 c.text("\u{2039}", [v0, r[1], v0 + 20.0, r[3]], 20.0, 700, if side(true) { th.accent } else { th.dim }, 1.0, Align::Left);
                 c.text("\u{203a}", [v1 - 20.0, r[1], v1, r[3]], 20.0, 700, if side(false) { th.accent } else { th.dim }, 1.0, Align::Right);
@@ -1030,7 +1042,7 @@ fn paint_settings(c: &mut Canvas, a: &App) {
                 let mid = (v0 + v1) / 2.0;
                 if a.background.is_some() {
                     let colour = if hover == Some(Hit::ClearBackground) { th.warn } else { th.dim };
-                    c.text("Remove", [v0, r[1], mid, r[3]], 13.0, 600, colour, 1.0, Align::Left);
+                    c.text(t("Remove"), [v0, r[1], mid, r[3]], 13.0, 600, colour, 1.0, Align::Left);
                 }
                 c.text(&value, [mid, r[1], v1, r[3]], 13.0, 600, th.accent, 1.0, Align::Right);
             }
@@ -1038,7 +1050,7 @@ fn paint_settings(c: &mut Canvas, a: &App) {
         }
     }
     c.text(
-        "The upscaler, its mode, Reflex and the rest of the game's graphics are in its own menu: F10.",
+        t("The upscaler, its mode, Reflex and the rest of the game's graphics are in its own menu: F10."),
         [p[0] + 24.0, p[3] - 44.0, p[2] - 24.0, p[3] - 14.0],
         12.0,
         400,
@@ -1051,40 +1063,40 @@ fn paint_settings(c: &mut Canvas, a: &App) {
 fn paint_saves(c: &mut Canvas, a: &App) {
     let th = theme(a);
     let hover = a.hover;
-    page_heading(c, a, "Saves", "Your progress, where it comes from, and the picture behind these pages.");
+    page_heading(c, a, t("Saves"), t("Your progress, where it comes from, and the picture behind these pages."));
     let [import, folder, background] = saves_page(a.size.0);
     card(c, &th, import);
     card_text(c, &th, import,
-        "Bring your saves",
-        "From an earlier Yotikz (everything it kept: options, saves, key bindings, DLSS and FSR, caches) or from another launcher on this PC.",
+        t("Bring your saves"),
+        t("From an earlier Yotikz (everything it kept: options, saves, key bindings, DLSS and FSR, caches) or from another launcher on this PC."),
         200,
     );
-    let label = if a.looking_for_saves { "Looking..." } else { "Import" };
+    let label = if a.looking_for_saves { t("Looking...") } else { t("Import") };
     button(c, &th, card_button(import, 0, None), label, hover == Some(Hit::ImportSaves), true);
 
     card(c, &th, folder);
     let data = a.layout.data();
-    card_text(c, &th, folder, "Yotikz's saves", &data.to_string_lossy(), 200);
-    button(c, &th, card_button(folder, 0, None), "Open folder", hover == Some(Hit::OpenSaves), false);
+    card_text(c, &th, folder, t("Yotikz's saves"), &data.to_string_lossy(), 200);
+    button(c, &th, card_button(folder, 0, None), t("Open folder"), hover == Some(Hit::OpenSaves), false);
 
     card(c, &th, background);
     let line = if a.background.is_some() {
-        "Behind every page. Drop another picture on the window to change it."
+        t("Behind every page. Drop another picture on the window to change it.")
     } else {
-        "None yet: choose one, or drop a picture on the window."
+        t("None yet: choose one, or drop a picture on the window.")
     };
-    card_text(c, &th, background, "Background picture", line, 360);
-    let choose = if a.background.is_some() { "Change" } else { "Choose" };
+    card_text(c, &th, background, t("Background picture"), line, 360);
+    let choose = if a.background.is_some() { t("Change") } else { t("Choose") };
     button(c, &th, card_button(background, 0, None), choose, hover == Some(Hit::Background), false);
     if a.background.is_some() {
-        button(c, &th, card_button(background, 1, None), "Remove", hover == Some(Hit::ClearBackground), false);
+        button(c, &th, card_button(background, 1, None), t("Remove"), hover == Some(Hit::ClearBackground), false);
     }
 }
 
 fn paint_check(c: &mut Canvas, a: &App) {
     let th = theme(a);
     let hover = a.hover;
-    page_heading(c, a, "Check", "The install and this PC, looked at at the start and before each PLAY.");
+    page_heading(c, a, t("Check"), t("The install and this PC, looked at at the start and before each PLAY."));
     let problems = a.checks.as_deref().unwrap_or(&[]);
     let shown = problems.len().min(problems_room(a.size.1));
     let (summary, pc) = check_page(a.size.0, shown);
@@ -1114,20 +1126,20 @@ fn paint_check(c: &mut Canvas, a: &App) {
         }
     }
     let title = match (&a.checks, problems.len()) {
-        (None, _) => "Checking...".to_owned(),
-        (Some(_), 0) => "No problem found".to_owned(),
-        _ if blocking > 0 => format!("The game cannot start: {blocking} to fix"),
-        (Some(_), 1) => "One thing to look at".to_owned(),
-        (Some(_), n) => format!("{n} things to look at"),
+        (None, _) => t("Checking...").to_owned(),
+        (Some(_), 0) => t("No problem found").to_owned(),
+        _ if blocking > 0 => tf("The game cannot start: {0} to fix", &[&blocking]),
+        (Some(_), 1) => t("One thing to look at").to_owned(),
+        (Some(_), n) => tf("{0} things to look at", &[&n]),
     };
     let line = if problems.is_empty() {
-        "The files the game needs are there, the folder can be written, and this PC has the memory the game asks for."
+        t("The files the game needs are there, the folder can be written, and this PC has the memory the game asks for.")
     } else {
-        "Each below, the ones that stop the game first."
+        t("Each below, the ones that stop the game first.")
     };
     state_text(c, &th, ("check", 0), &title, [s[0] + 84.0, s[1] + 22.0, s[2] - 190.0, s[1] + 48.0], 17.0, 700, th.text, Align::Left);
     c.text(line, [s[0] + 84.0, s[1] + 48.0, s[2] - 190.0, s[1] + 70.0], 13.0, 400, th.soft, 1.0, Align::Left);
-    button(c, &th, card_button(summary, 0, Some(46)), "Check again", hover == Some(Hit::Check), false);
+    button(c, &th, card_button(summary, 0, Some(46)), t("Check again"), hover == Some(Hit::Check), false);
     let mut ordered: Vec<&crate::check::Problem> = problems.iter().collect();
     ordered.sort_by_key(|p| !p.blocking);
     let more = problems.len() - shown;
@@ -1135,7 +1147,7 @@ fn paint_check(c: &mut Canvas, a: &App) {
         let top = s[1] + 86.0 + (i as i32 * PROBLEM_ROW) as f32;
         let last = i + 1 == shown && more > 0;
         c.disc(s[0] + 46.0, top + 13.0, 3.5, if p.blocking { th.danger } else { th.warn }, 1.0);
-        let text = if last { format!("{} more: click to see them all", more + 1) } else { p.text.clone() };
+        let text = if last { tf("{0} more: click to see them all", &[&(more + 1)]) } else { p.text.clone() };
         let ink = if last && hover == Some(Hit::CheckList) { th.accent } else { th.soft };
         c.text(&text, [s[0] + 60.0, top, s[2] - 24.0, top + 26.0], 13.0, 400, ink, 1.0, Align::Left);
     }
@@ -1145,11 +1157,11 @@ fn paint_check(c: &mut Canvas, a: &App) {
     let info = a.pc.as_ref();
     let gb = |mb: u64| format!("{:.0} GB", mb as f64 / 1024.0);
     let rows: [(&str, String, u32, Option<Hit>); 6] = [
-        ("Graphics card", info.map_or_else(|| "Reading...".to_owned(), |p| p.card.clone()), th.text, None),
-        ("Video memory", info.map_or_else(String::new, |p| gb(p.vram_mb)), th.text, None),
-        ("Memory", info.map_or_else(String::new, |p| gb(p.ram_mb)), th.text, None),
-        ("Settings made for", a.preset.name().to_owned(), th.text, None),
-        ("Driver", driver_line(a), driver_colour(a), Some(Hit::SetDriver)),
+        (t("Graphics card"), info.map_or_else(|| t("Reading...").to_owned(), |p| p.card.clone()), th.text, None),
+        (t("Video memory"), info.map_or_else(String::new, |p| gb(p.vram_mb)), th.text, None),
+        (t("Memory"), info.map_or_else(String::new, |p| gb(p.ram_mb)), th.text, None),
+        (t("Settings made for"), t(a.preset.name()).to_owned(), th.text, None),
+        (t("Driver"), driver_line(a), driver_colour(a), Some(Hit::SetDriver)),
         ("DLSS / FSR", libraries_line(a), if a.absent.is_empty() { th.text } else { th.warn }, Some(Hit::Download)),
     ];
     for (i, (label, value, colour, hit)) in rows.iter().enumerate() {
@@ -1167,7 +1179,7 @@ fn paint_check(c: &mut Canvas, a: &App) {
 
 fn paint_multiplayer(c: &mut Canvas, a: &App) {
     let th = theme(a);
-    page_heading(c, a, "Multiplayer", "Play with others, through ReVIved-MP.");
+    page_heading(c, a, t("Multiplayer"), t("Play with others, through ReVIved-MP."));
     let r = single_card(a.size.0, 236);
     card(c, &th, r);
     let (x, top) = (r[0] as f32, r[1] as f32);
@@ -1175,12 +1187,10 @@ fn paint_multiplayer(c: &mut Canvas, a: &App) {
     // Its state, in a pill.
     let pill = [x + 150.0, top + 22.0, x + 262.0, top + 44.0];
     c.fill(pill, th.warn, 0.14, 11.0);
-    c.text("Not installed", pill, 12.0, 700, th.warn, 1.0, Align::Center);
-    button(c, &th, card_button(r, 0, Some(44)), "Open its page", a.hover == Some(Hit::Link(REVIVED)), false);
+    c.text(t("Not installed"), pill, 12.0, 700, th.warn, 1.0, Align::Center);
+    button(c, &th, card_button(r, 0, Some(44)), t("Open its page"), a.hover == Some(Hit::Link(REVIVED)), false);
     c.text_in(
-        "A community multiplayer project, free software (GPL-3.0), made by its own team. It is a mod for the game's PC \
-         launcher, with its own servers and accounts.\n\nYotikz cannot load mods yet, so installing it now would not do \
-         anything. This tab will install and set it up once Yotikz's engine can run it without risk to the rest.",
+        t("A community multiplayer project, free software (GPL-3.0), made by its own team. It is a mod for the game's PC launcher, with its own servers and accounts.\n\nYotikz cannot load mods yet, so installing it now would not do anything. This tab will install and set it up once Yotikz's engine can run it without risk to the rest."),
         [x + 24.0, top + 66.0, r[2] as f32 - 24.0, r[3] as f32 - 16.0],
         13.0,
         400,
@@ -1194,24 +1204,22 @@ fn paint_multiplayer(c: &mut Canvas, a: &App) {
 fn paint_report(c: &mut Canvas, a: &App) {
     let th = theme(a);
     let hover = a.hover;
-    page_heading(c, a, "Report an issue", "Something went wrong? Tell us on GitHub, with what we need to fix it.");
+    page_heading(c, a, t("Report an issue"), t("Something went wrong? Tell us on GitHub, with what we need to fix it."));
     let r = single_card(a.size.0, 196);
     card(c, &th, r);
     card_text(c, &th, r,
-        "A new issue on Yotikz's GitHub, already written",
-        "It opens in your browser with this PC, your settings and the end of the last log already in it, your user \
-         name taken out of the paths. Add what happened and send it. The logs folder opens too: drag play.log into \
-         the issue for the whole log.",
+        t("A new issue on Yotikz's GitHub, already written"),
+        t("It opens in your browser with this PC, your settings and the end of the last log already in it, your user name taken out of the paths. Add what happened and send it. The whole log is copied too: paste it into the issue."),
         24,
     );
-    button(c, &th, card_button(r, 1, Some(150)), "Report on GitHub", hover == Some(Hit::Report), true);
-    button(c, &th, card_button(r, 0, Some(150)), "Open logs", hover == Some(Hit::OpenLogs), false);
+    button(c, &th, card_button(r, 1, Some(150)), t("Report on GitHub"), hover == Some(Hit::Report), true);
+    button(c, &th, card_button(r, 0, Some(150)), t("Open logs"), hover == Some(Hit::OpenLogs), false);
 }
 
 fn paint_about(c: &mut Canvas, a: &App) {
     let th = theme(a);
     let hover = a.hover;
-    page_heading(c, a, "About", "");
+    page_heading(c, a, t("About"), "");
     let r = single_card(a.size.0, 208);
     card(c, &th, r);
     let (x, top) = (r[0] as f32, r[1] as f32);
@@ -1221,8 +1229,7 @@ fn paint_about(c: &mut Canvas, a: &App) {
         c.text(&title, [x + 24.0, top + 18.0, right, top + 50.0], 22.0, 800, th.text, 1.0, Align::Left);
     });
     c.text_in(
-        "A compatibility layer, made for average PCs: it translates the game's shaders for your graphics card and \
-         runs it on Windows. Free software, made by yotikz_0; its layer is built on larp and VIctory.",
+        t("A compatibility layer, made for average PCs: it translates the game's shaders for your graphics card and runs it on Windows. Free software, made by yotikz_0; its layer is built on larp and VIctory."),
         [x + 24.0, top + 54.0, r[2] as f32 - 24.0, top + 128.0],
         13.0,
         400,
@@ -1231,9 +1238,9 @@ fn paint_about(c: &mut Canvas, a: &App) {
         Align::Left,
         true,
     );
-    button(c, &th, card_button(r, 2, Some(162)), "What's new", hover == Some(Hit::WhatsNew), false);
+    button(c, &th, card_button(r, 2, Some(162)), t("What's new"), hover == Some(Hit::WhatsNew), false);
     button(c, &th, card_button(r, 1, Some(162)), "GitHub", hover == Some(Hit::Link(REPOSITORY)), false);
-    button(c, &th, card_button(r, 0, Some(162)), "Credits", hover == Some(Hit::Link(CREDITS)), false);
+    button(c, &th, card_button(r, 0, Some(162)), t("Credits"), hover == Some(Hit::Link(CREDITS)), false);
 }
 
 /// The height of a line of the animation's card.
@@ -1276,9 +1283,9 @@ fn paint_intro(c: &mut Canvas, a: &App, showing: &Showing) {
     // The heading settles 10 down into place.
     let lift = (1.0 - k.heading) * 10.0;
     let left = Align::Left;
-    c.text(kicker, [x + 32.0, y + 24.0 + lift, x + w - 32.0, y + 42.0 + lift], 12.0, 800, ink(th.accent, k.heading), 1.0, left);
-    c.text(title, [x + 32.0, y + 44.0 + lift, x + w - 32.0, y + 80.0 + lift], 26.0, 800, ink(th.text, k.heading), 1.0, left);
-    c.text(subtitle, [x + 32.0, y + 82.0 + lift, x + w - 32.0, y + 102.0 + lift], 13.0, 400, ink(th.soft, k.heading), 1.0, left);
+    c.text(t(kicker), [x + 32.0, y + 24.0 + lift, x + w - 32.0, y + 42.0 + lift], 12.0, 800, ink(th.accent, k.heading), 1.0, left);
+    c.text(t(title), [x + 32.0, y + 44.0 + lift, x + w - 32.0, y + 80.0 + lift], 26.0, 800, ink(th.text, k.heading), 1.0, left);
+    c.text(t(subtitle), [x + 32.0, y + 82.0 + lift, x + w - 32.0, y + 102.0 + lift], 13.0, 400, ink(th.soft, k.heading), 1.0, left);
     for (i, (item, &share)) in items.iter().zip(&k.items).enumerate() {
         if share <= 0.0 {
             continue;
@@ -1287,16 +1294,16 @@ fn paint_intro(c: &mut Canvas, a: &App, showing: &Showing) {
         // Each line slides 18 in from the left as it comes.
         let dx = (1.0 - share) * 18.0;
         c.disc(x + 38.0 + dx, top + 15.0, 4.0, ink(th.accent, share), 1.0);
-        c.text(item.title, [x + 54.0 + dx, top, x + w - 32.0, top + 24.0], 15.0, 700, ink(th.text, share), 1.0, left);
-        c.text(item.line, [x + 54.0 + dx, top + 23.0, x + w - 32.0, top + 43.0], 13.0, 400, ink(th.soft, share), 1.0, left);
+        c.text(t(item.title), [x + 54.0 + dx, top, x + w - 32.0, top + 24.0], 15.0, 700, ink(th.text, share), 1.0, left);
+        c.text(t(item.line), [x + 54.0 + dx, top + 23.0, x + w - 32.0, top + 43.0], 13.0, 400, ink(th.soft, share), 1.0, left);
     }
     // The button that closes it, last, once the lines are in.
     if k.button > 0.0 {
         let hot = a.hover == Some(Hit::CloseIntro);
         c.fill(button, if hot { th.accent_hot } else { th.accent }, k.button, 10.0);
-        c.text("Continue", button, 16.0, 800, intro::mix(th.accent, th.on_accent, k.button), 1.0, Align::Center);
+        c.text(t("Continue"), button, 16.0, 800, intro::mix(th.accent, th.on_accent, k.button), 1.0, Align::Center);
         let hint = [x + 32.0, button[1], button[0] - 16.0, button[3]];
-        c.text("or press Enter", hint, 12.0, 400, ink(th.dim, k.button), 1.0, Align::Right);
+        c.text(t("or press Enter"), hint, 12.0, 400, ink(th.dim, k.button), 1.0, Align::Right);
     }
 }
 
