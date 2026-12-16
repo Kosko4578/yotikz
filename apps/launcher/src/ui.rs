@@ -267,14 +267,30 @@ impl Canvas {
         }
     }
 
-    /// A band of light across `r` for shimmering text: `at` (0 to 1) is where its middle is.
-    pub fn shine(&self, r: Rect, at: f32, rgb: u32, alpha: f32) {
-        let width = (r[2] - r[0]) * 0.35;
-        let mid = r[0] - width + (r[2] - r[0] + 2.0 * width) * at;
-        self.clip(r, || {
-            self.gradient([mid - width, r[1], mid, r[3]], (rgb, 0.0), (rgb, alpha), false, 0.0);
-            self.gradient([mid, r[1], mid + width, r[3]], (rgb, alpha), (rgb, 0.0), false, 0.0);
-        });
+    /// [`Canvas::text`] in `rgb` with a band of `bright` across it, its middle at `at` (0 to 1
+    /// from the left of `r` to its right): the text shimmers as `at` goes.
+    #[allow(clippy::too_many_arguments)]
+    pub fn shimmer_text(&mut self, what: &str, r: Rect, size: f32, weight: u32, rgb: u32, bright: u32, at: f32, align: Align) {
+        let Some(format) = self.format(size, weight, align, false) else { return };
+        let Some(t) = &self.target else { return };
+        let text: Vec<u16> = what.encode_utf16().collect();
+        let (width, band) = (r[2] - r[0], (r[2] - r[0]) * 0.22);
+        let mid = r[0] + width * at;
+        // SAFETY: a frame is being drawn; the brush is made for it.
+        unsafe {
+            let stops = [
+                D2D1_GRADIENT_STOP { position: 0.0, color: colour(rgb, 1.0) },
+                D2D1_GRADIENT_STOP { position: 0.5, color: colour(bright, 1.0) },
+                D2D1_GRADIENT_STOP { position: 1.0, color: colour(rgb, 1.0) },
+            ];
+            let Ok(collection) = t.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP) else { return };
+            let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                startPoint: Vector2 { X: mid - band, Y: r[1] },
+                endPoint: Vector2 { X: mid + band, Y: r[1] },
+            };
+            let Ok(brush) = t.CreateLinearGradientBrush(&props, None, &collection) else { return };
+            t.DrawText(&text, &format, &rect_f(r), &brush, D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
+        }
     }
 
     fn format(&mut self, size: f32, weight: u32, align: Align, wrap: bool) -> Option<IDWriteTextFormat> {
@@ -347,24 +363,29 @@ impl Canvas {
     }
 
     /// Draws with `draw` inside `r` only.
-    pub fn clip(&self, r: Rect, draw: impl FnOnce()) {
-        let Some(t) = &self.target else { return };
+    pub fn clip(&mut self, r: Rect, draw: impl FnOnce(&mut Canvas)) {
+        let Some(t) = self.target.clone() else { return };
         // SAFETY: a frame is being drawn; the clip is popped after.
         unsafe { t.PushAxisAlignedClip(&rect_f(r), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) };
-        draw();
+        draw(self);
         // SAFETY: as above.
         unsafe { t.PopAxisAlignedClip() };
     }
 
-    /// Draws with `draw` moved by `(dx, dy)` and scaled by `scale` around `(cx, cy)`.
+    /// Draws with `draw` moved by `(dx, dy)` and scaled by `scale` around `(cx, cy)`, within
+    /// whatever moves it already.
     pub fn moved(&mut self, dx: f32, dy: f32, scale: f32, (cx, cy): (f32, f32), draw: impl FnOnce(&mut Canvas)) {
         let Some(t) = self.target.clone() else { return };
         let m = Matrix3x2::scale_around(scale, scale, Vector2 { X: cx, Y: cy }) * Matrix3x2::translation(dx, dy);
+        let mut outer = Matrix3x2::identity();
         // SAFETY: a frame is being drawn; the transform is put back after.
-        unsafe { t.SetTransform(&m) };
+        unsafe {
+            t.GetTransform(&mut outer);
+            t.SetTransform(&(m * outer));
+        }
         draw(self);
         // SAFETY: as above.
-        unsafe { t.SetTransform(&Matrix3x2::identity()) };
+        unsafe { t.SetTransform(&outer) };
     }
 
     /// The background picture, number `key`, covering `r` at `alpha` (made into a bitmap of the

@@ -27,6 +27,7 @@ mod check;
 mod find;
 mod intro;
 mod libraries;
+mod motion;
 mod options;
 mod page;
 mod picture;
@@ -55,7 +56,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     AdjustWindowRect, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
     GetMessageW, GetSystemMetrics, IDC_ARROW, IDC_HAND, IDNO, IDYES, LoadCursorW, LoadIconW, MB_ICONERROR, MB_ICONINFORMATION,
     MB_ICONQUESTION, MB_OK, MB_YESNO, MB_YESNOCANCEL,
-    KillTimer, MINMAXINFO, MSG, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW, SM_CXSCREEN, SM_CYSCREEN,
+    IsIconic, KillTimer, MINMAXINFO, MSG, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW, SM_CXSCREEN, SM_CYSCREEN,
     SW_MINIMIZE, SW_RESTORE, SW_SHOW, SetCursor, SetForegroundWindow, SetProcessDPIAware, SetTimer, ShowWindow,
     TranslateMessage, WM_APP, WM_CLOSE, WM_DESTROY, WM_DROPFILES, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONUP,
     WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_SETTINGCHANGE, WM_SIZE, WM_TIMER, WNDCLASSEXW, WS_EX_ACCEPTFILES, WS_OVERLAPPEDWINDOW,
@@ -90,6 +91,29 @@ enum GameState {
     Searching,
     Found,
     NotFound,
+}
+
+/// What kind of note the app has: something done, something to know, or something wrong (its
+/// toast's mark, [`motion::toast`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Note {
+    Done,
+    Info,
+    Warn,
+}
+
+impl Note {
+    /// The kind of a note made from what others said, by its words.
+    fn of(text: &str) -> Note {
+        if ["could not", "cannot", "Nothing", "failed", "not found"].iter().any(|w| text.contains(w)) { Note::Warn } else { Note::Done }
+    }
+}
+
+/// A settings value's menu ([`page`]): its row, since when it is open, since when it closes.
+struct Menu {
+    row: usize,
+    opened: Instant,
+    closing: Option<Instant>,
 }
 
 /// The tabs' pages ([`page::TABS`]).
@@ -129,6 +153,16 @@ enum Hit {
     Link(&'static str),
     /// A new issue on GitHub ([`report`]).
     Report,
+    /// A settings row's value: its menu opens.
+    Menu(usize),
+    /// A value of the menu open.
+    Pick(usize),
+    /// Anywhere but on the menu open: it closes.
+    CloseMenu,
+    /// The toast: it closes.
+    Toast,
+    /// The sidebar's button that makes the launcher dark or light.
+    Theme,
     /// The animation of what is new in this version, again.
     WhatsNew,
     /// A settings row, and whether the click goes back a value.
@@ -153,7 +187,12 @@ struct App {
     downloading: Option<String>,
     driver: Option<Driver>,
     running: bool,
+    /// The last note, its kind, and a number for each (the same note again is a new toast).
     note: String,
+    note_kind: Note,
+    note_number: u64,
+    /// A settings value's menu, while open.
+    menu: Option<Menu>,
     view: View,
     /// The tab before, and since when the page is this one: the tab's mark slides from the one
     /// before, and the page comes in ([`page`]).
@@ -173,8 +212,9 @@ struct App {
     /// is made again when it changes).
     background: Option<std::sync::Arc<picture::Picture>>,
     background_number: u64,
-    /// What the last check found; `None` before the first.
+    /// What the last check found, and when; `None` before the first.
     checks: Option<Vec<check::Problem>>,
+    checked_at: Instant,
     looking_for_saves: bool,
     /// Other launchers' saves the last search found, until the window offers them.
     saves_found: Option<Vec<saves::Found>>,
@@ -225,7 +265,7 @@ impl App {
         let text = self.options.write_into(&self.options_text);
         match std::fs::write(self.layout.options(), &text) {
             Ok(()) => self.options_text = text,
-            Err(e) => self.note = format!("options.ini could not be written: {e}"),
+            Err(e) => self.tell(Note::Warn, format!("options.ini could not be written: {e}")),
         }
     }
 
@@ -239,6 +279,14 @@ impl App {
 
     fn check_now(&mut self) {
         self.checks = Some(check::run(&self.layout, self.pc.as_ref()));
+        self.checked_at = Instant::now();
+    }
+
+    /// A note, shown as a toast.
+    fn tell(&mut self, kind: Note, text: impl Into<String>) {
+        self.note = text.into();
+        self.note_kind = kind;
+        self.note_number += 1;
     }
 
     /// The game's title id: its folder's, else this game's.
@@ -253,7 +301,7 @@ impl App {
         {
             self.seed = None;
             if let Err(e) = system::seed_title_settings(&self.layout.data(), Path::new(&self.options.game_dir), seed) {
-                self.note = e;
+                self.tell(Note::Warn, e);
             }
         }
     }
@@ -294,6 +342,9 @@ fn start() -> Result<(), String> {
         driver: None,
         running: false,
         note: String::new(),
+        note_kind: Note::Info,
+        note_number: 0,
+        menu: None,
         view: View::Home,
         tab_from: View::Home,
         tab_since: Instant::now(),
@@ -306,6 +357,7 @@ fn start() -> Result<(), String> {
         background: None,
         background_number: 0,
         checks: None,
+        checked_at: Instant::now(),
         looking_for_saves: false,
         saves_found: None,
         earlier_found: None,
@@ -355,7 +407,7 @@ fn start() -> Result<(), String> {
                     a.background = Some(std::sync::Arc::new(p));
                     a.background_number += 1;
                 }
-                Err(e) => a.note = e,
+                Err(e) => a.tell(Note::Warn, e),
             });
             repaint();
         }
@@ -413,7 +465,11 @@ fn download_all() {
         app(|a| {
             a.downloading = None;
             a.absent_now();
-            a.note = if failed.is_empty() { "DLSS, Streamline and FSR are ready.".to_owned() } else { failed.join("; ") };
+            if failed.is_empty() {
+                a.tell(Note::Done, "DLSS, Streamline and FSR are ready.");
+            } else {
+                a.tell(Note::Warn, failed.join("; "));
+            }
         });
         repaint();
     });
@@ -427,12 +483,12 @@ fn set_driver() {
         app(|a| match result {
             Ok(d) => {
                 a.driver = Some(d);
-                a.note = match d {
-                    Driver::Set => "NVIDIA's driver setting is set.".to_owned(),
-                    _ => "NVIDIA's driver setting was not written.".to_owned(),
-                };
+                match d {
+                    Driver::Set => a.tell(Note::Done, "NVIDIA's driver setting is set."),
+                    _ => a.tell(Note::Warn, "NVIDIA's driver setting was not written."),
+                }
             }
-            Err(e) => a.note = format!("NVIDIA's driver setting: {e}"),
+            Err(e) => a.tell(Note::Warn, format!("NVIDIA's driver setting: {e}")),
         });
         repaint();
     });
@@ -443,14 +499,14 @@ fn set_driver() {
 fn import_saves() {
     let search = app(|a| {
         if a.running {
-            a.note = "Close the game first: its saves are in use while it runs.".to_owned();
+            a.tell(Note::Warn, "Close the game first: its saves are in use while it runs.");
             return None;
         }
         if a.looking_for_saves {
             return None;
         }
         a.looking_for_saves = true;
-        a.note = "Looking for an earlier Yotikz and other launchers' saves on this PC...".to_owned();
+        a.tell(Note::Info, "Looking for an earlier Yotikz and other launchers' saves on this PC.");
         let id = a.title();
         Some((a.layout.here.clone(), saves::ours(&a.layout.data(), id), saves::configuration(id)))
     });
@@ -517,7 +573,7 @@ fn offer_saves(hwnd: HWND) {
             Err(e) => format!("The saves could not be imported: {e}"),
         },
     };
-    app(|a| a.note = note);
+    app(|a| a.tell(Note::of(&note), note));
 }
 
 /// Offers to bring everything from the earlier install of `earlier` last used: `Some(true)` if it
@@ -547,7 +603,7 @@ fn offer_transfer(hwnd: HWND, earlier: &[transfer::Earlier], saves_too: bool) ->
     match answer {
         IDYES => {
             let note = do_transfer(&e.dir);
-            app(|a| a.note = note);
+            app(|a| a.tell(Note::of(&note), note));
             Some(true)
         }
         IDNO => Some(false),
@@ -686,7 +742,7 @@ fn play(hwnd: HWND) {
         a.seed_now();
         Some(start_game(a).inspect(|_| {
             a.running = true;
-            a.note = "The game is running. In the game: F9 performance, F10 settings.".to_owned();
+            a.tell(Note::Info, "The game is running. In the game: F9 performance, F10 settings.");
         }))
     });
     match started {
@@ -713,8 +769,11 @@ fn play(hwnd: HWND) {
                         let again = app(|a| {
                             let _ = std::fs::copy(a.layout.log(), a.layout.logs().join("play-driver-crash.log"));
                             start_game(a).inspect(|_| {
-                                a.note = format!(
-                                    "The graphics driver crashed on one of the game's shaders: started again without it ({restarts} of {DRIVER_RESTARTS})."
+                                a.tell(
+                                    Note::Warn,
+                                    format!(
+                                        "The graphics driver crashed on one of the game's shaders: started again without it ({restarts} of {DRIVER_RESTARTS})."
+                                    ),
                                 );
                             })
                         });
@@ -728,7 +787,7 @@ fn play(hwnd: HWND) {
                     app(|a| {
                         a.running = false;
                         a.check_now();
-                        a.note = if failed && restarts == DRIVER_RESTARTS {
+                        let text = if failed && restarts == DRIVER_RESTARTS {
                             format!(
                                 "The graphics driver crashed on the game's shaders {DRIVER_RESTARTS} times: update it, then PLAY goes on."
                             )
@@ -737,6 +796,7 @@ fn play(hwnd: HWND) {
                         } else {
                             "The game ended.".to_owned()
                         };
+                        a.tell(if failed && (restarts == DRIVER_RESTARTS || quick) { Note::Warn } else { Note::Info }, text);
                     });
                     post(GAME_ENDED, code as u32 as usize, isize::from(quick));
                     break;
@@ -777,38 +837,70 @@ fn unscaled(v: i32) -> i32 {
     v * 96 / dpi()
 }
 
-/// The next (or, `back`, the previous) value of settings row `i`.
-fn step(o: &mut Options, i: usize, back: bool) {
-    fn cycle<T: PartialEq + Clone>(values: &[T], now: &T, back: bool) -> T {
-        let at = values.iter().position(|v| v == now).unwrap_or(0);
-        let n = values.len();
-        values[if back { (at + n - 1) % n } else { (at + 1) % n }].clone()
-    }
+/// The values settings row `i` takes, as the options with each of them (the rows of the game's
+/// options; the others have none): its menu lists them, and a step goes to the next.
+fn choices(o: &Options, i: usize) -> Vec<Options> {
+    let with = |set: &dyn Fn(&mut Options)| {
+        let mut c = o.clone();
+        set(&mut c);
+        c
+    };
+    let flags = |set: fn(&mut Options, bool), first: bool| vec![with(&|c| set(c, first)), with(&|c| set(c, !first))];
     match i {
-        0 => o.series_s = !o.series_s,
-        1 => {
-            let mut sizes: Vec<Option<String>> = vec![None];
-            sizes.extend(RESOLUTIONS.iter().map(|s| Some((*s).to_owned())));
-            o.resolution = cycle(&sizes, &o.resolution, back);
-        }
-        2 => o.frame_rate = cycle(&FRAME_RATES, &o.frame_rate, back),
-        3 => {
-            let mut budgets: Vec<Option<u64>> = vec![None];
-            budgets.extend(STREAM_BUDGETS.iter().map(|&mb| Some(mb)));
-            o.stream_budget = cycle(&budgets, &o.stream_budget, back);
-        }
-        4 => o.frame_generation = !o.frame_generation,
-        5 => o.intro = !o.intro,
-        6 => o.mouse_keyboard = !o.mouse_keyboard,
+        0 => flags(|c, v| c.series_s = v, false),
+        1 => std::iter::once(None)
+            .chain(RESOLUTIONS.iter().map(|s| Some((*s).to_owned())))
+            .map(|r| with(&|c| c.resolution = r.clone()))
+            .collect(),
+        2 => FRAME_RATES.iter().map(|&fps| with(&|c| c.frame_rate = fps)).collect(),
+        3 => std::iter::once(None).chain(STREAM_BUDGETS.iter().map(|&mb| Some(mb))).map(|b| with(&|c| c.stream_budget = b)).collect(),
+        4 => flags(|c, v| c.frame_generation = v, false),
+        5 => flags(|c, v| c.intro = v, false),
+        6 => flags(|c, v| c.mouse_keyboard = v, true),
         7 => {
             let mut sets: Vec<Vec<String>> = vec![Vec::new()];
             sets.extend(ADDONS.iter().map(|(n, _, _)| vec![(*n).to_owned()]));
             sets.push(ADDONS.iter().map(|(n, _, _)| (*n).to_owned()).collect());
-            o.licenses = cycle(&sets, &o.licenses, back);
+            sets.into_iter().map(|s| with(&|c| c.licenses = s.clone())).collect()
         }
-        8 => o.fullscreen = !o.fullscreen,
-        _ => {}
+        8 => flags(|c, v| c.fullscreen = v, true),
+        _ => Vec::new(),
     }
+}
+
+/// The next (or, `back`, the previous) value of settings row `i`.
+fn step(o: &mut Options, i: usize, back: bool) {
+    let all = choices(o, i);
+    let n = all.len();
+    if n == 0 {
+        return;
+    }
+    let at = all.iter().position(|c| c == o).unwrap_or(0);
+    *o = all[if back { (at + n - 1) % n } else { (at + 1) % n }].clone();
+}
+
+/// Makes the launcher's appearance `chosen`, kept in `launcher.ini`.
+fn set_appearance(hwnd: HWND, chosen: prefs::Appearance) {
+    let here = app(|a| {
+        a.appearance = chosen;
+        a.layout.here.clone()
+    });
+    if let Err(e) = prefs::write(&here, &prefs::Prefs { appearance: chosen }) {
+        app(|a| a.tell(Note::Warn, e));
+    }
+    follow_appearance(hwnd);
+}
+
+/// Closes the settings value's menu open: it goes back into its value.
+fn close_menu(hwnd: HWND) {
+    app(|a| {
+        if let Some(m) = a.menu.as_mut()
+            && m.closing.is_none()
+        {
+            m.closing = Some(Instant::now());
+        }
+    });
+    moving(hwnd, Duration::from_millis(page::MENU_CLOSE_MS as u64 + 40));
 }
 
 /// Shows tab `view`'s page: the tab's mark slides to it and the page comes in.
@@ -1031,9 +1123,9 @@ fn set_background(chosen: PathBuf) {
             Ok(p) => {
                 a.background = Some(std::sync::Arc::new(p));
                 a.background_number += 1;
-                a.note = "Background set.".to_owned();
+                a.tell(Note::Done, "Background set.");
             }
-            Err(e) => a.note = e,
+            Err(e) => a.tell(Note::Warn, e),
         });
         repaint();
     });
@@ -1171,19 +1263,35 @@ fn click(hwnd: HWND, hit: Hit) {
             picture::clear(&a.layout.here);
             a.background = None;
             a.background_number += 1;
-            a.note = "Background removed.".to_owned();
+            a.tell(Note::Done, "Background removed.");
         }),
         Hit::Row(page::APPEARANCE_ROW, back) => {
             let all = prefs::Appearance::ALL;
-            let (here, chosen) = app(|a| {
-                let at = all.iter().position(|&x| x == a.appearance).unwrap_or(0);
-                a.appearance = all[if back { (at + all.len() - 1) % all.len() } else { (at + 1) % all.len() }];
-                (a.layout.here.clone(), a.appearance)
-            });
-            if let Err(e) = prefs::write(&here, &prefs::Prefs { appearance: chosen }) {
-                app(|a| a.note = e);
+            let now = app(|a| all.iter().position(|&x| x == a.appearance).unwrap_or(0));
+            set_appearance(hwnd, all[if back { (now + all.len() - 1) % all.len() } else { (now + 1) % all.len() }]);
+        }
+        Hit::Menu(row) => {
+            app(|a| a.menu = Some(Menu { row, opened: Instant::now(), closing: None }));
+            moving(hwnd, Duration::from_millis(page::MENU_MS as u64 + 40));
+        }
+        Hit::Pick(k) => {
+            match app(|a| a.menu.as_ref().map(|m| m.row)) {
+                Some(page::APPEARANCE_ROW) => set_appearance(hwnd, prefs::Appearance::ALL[k.min(2)]),
+                Some(row) => app(|a| {
+                    if let Some(o) = choices(&a.options, row).into_iter().nth(k) {
+                        a.options = o;
+                        a.save();
+                    }
+                }),
+                None => {}
             }
-            follow_appearance(hwnd);
+            close_menu(hwnd);
+        }
+        Hit::CloseMenu => close_menu(hwnd),
+        Hit::Toast => motion::dismiss(),
+        Hit::Theme => {
+            let dark = app(|a| a.dark);
+            set_appearance(hwnd, if dark { prefs::Appearance::Light } else { prefs::Appearance::Dark });
         }
         Hit::Row(i, back) => app(|a| {
             step(&mut a.options, i, back);
@@ -1246,6 +1354,9 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                     }
                 });
                 EndPaint(hwnd, &ps);
+                if motion::wanted() {
+                    moving(hwnd, Duration::from_millis(50));
+                }
                 return 0;
             }
             WM_SIZE => {
@@ -1300,11 +1411,22 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                 return 0;
             }
             WM_TIMER if wparam == MOVE_TIMER => {
-                // One last paint once still.
-                if app(|a| Instant::now() >= a.moving_until) {
+                app(|a| {
+                    let closed = Duration::from_millis(page::MENU_CLOSE_MS as u64);
+                    if a.menu.as_ref().is_some_and(|m| m.closing.is_some_and(|t| t.elapsed() >= closed)) {
+                        a.menu = None;
+                    }
+                });
+                // One last paint once still; none while minimized.
+                if IsIconic(hwnd) != 0 || app(|a| Instant::now() >= a.moving_until) {
                     KillTimer(hwnd, MOVE_TIMER);
                 }
                 InvalidateRect(hwnd, std::ptr::null(), 0);
+                return 0;
+            }
+            // Escape closes a settings value's menu.
+            WM_KEYDOWN if wparam == 0x1B && app(|a| a.menu.as_ref().is_some_and(|m| m.closing.is_none())) => {
+                close_menu(hwnd);
                 return 0;
             }
             // Enter, Space or Escape close the animation as its button does.
@@ -1350,7 +1472,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
             }
             WM_SETCURSOR => {
                 // Over the client area (HTCLIENT) and something a click acts on: a hand.
-                if (lparam & 0xFFFF) == 1 && app(|a| a.hover.is_some()) {
+                if (lparam & 0xFFFF) == 1 && app(|a| a.hover.is_some_and(|h| h != Hit::CloseMenu)) {
                     SetCursor(LoadCursorW(std::ptr::null_mut(), IDC_HAND));
                     return 1;
                 }

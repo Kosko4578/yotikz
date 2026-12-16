@@ -3,16 +3,19 @@
 //! tab's page at the right. Every place is worked out from the window's size at 96 dots an inch
 //! (`App::size`), so the window can be resized and maximized.
 //!
-//! What moves: the colours from one theme to the other, the tab's mark slides to the tab chosen and stretches on its way, and a page comes
-//! in from clear and a little below; the animation over the page ([`intro`]) is drawn last.
+//! What moves: the colours from one theme to the other; the tab's mark slides to the tab chosen
+//! and stretches on its way; a page comes in from clear and a little below; text that changes
+//! rolls over ([`motion`]), waits shimmer, numbers pop in, a settings value opens a menu out of
+//! itself, notes open as toasts; the animation over the page ([`intro`]) is drawn last.
 
 use std::time::Instant;
 
-use crate::options::ADDONS;
+use crate::motion::{self, ease_back, progress};
+use crate::options::{ADDONS, Options};
 use crate::prefs::Appearance;
 use crate::system::Driver;
 use crate::ui::{Align, Canvas, Rect};
-use crate::{App, GameState, Hit, Showing, View, intro, play};
+use crate::{App, GameState, Hit, Note, Showing, View, intro, play};
 
 /// The window's client area at its first showing, and the least it can be made, at 96 dots an
 /// inch.
@@ -163,9 +166,14 @@ fn tab(i: usize) -> [i32; 4] {
     [12, y, SIDE - 12, y + 38]
 }
 
-/// The sidebar's link to the logs, at its foot.
+/// The sidebar's link to the logs, at its foot, and the button beside it that turns the
+/// launcher dark or light.
 fn logs_link(h: i32) -> [i32; 4] {
-    [24, h - 50, SIDE - 24, h - 26]
+    [24, h - 50, SIDE - 64, h - 26]
+}
+
+fn theme_button(h: i32) -> [i32; 4] {
+    [SIDE - 58, h - 54, SIDE - 26, h - 22]
 }
 
 fn f(r: [i32; 4]) -> Rect {
@@ -252,6 +260,11 @@ pub(crate) struct SettingsPage {
 pub(crate) const ROWS: usize = 13;
 /// The settings row of the launcher's appearance ([`crate::prefs`]), not an option of the game.
 pub(crate) const APPEARANCE_ROW: usize = 12;
+/// How long a settings value's menu takes to open out of it and to close back, and its values'
+/// height.
+pub(crate) const MENU_MS: f32 = 280.0;
+pub(crate) const MENU_CLOSE_MS: f32 = 200.0;
+const MENU_ITEM: f32 = 32.0;
 const ROW_H: i32 = 34;
 
 pub(crate) fn settings_page(w: i32) -> SettingsPage {
@@ -298,8 +311,20 @@ fn single_card(w: i32, height: i32) -> [i32; 4] {
 /// Where each thing a click acts on is, on the page shown.
 pub(crate) fn targets(a: &App) -> Vec<(Hit, [i32; 4])> {
     let (w, h) = a.size;
-    let mut t: Vec<(Hit, [i32; 4])> = TABS.iter().enumerate().map(|(i, (v, _))| (Hit::Tab(*v), tab(i))).collect();
+    // An open menu takes every click: on one of its values, or anywhere else to close it.
+    if let Some(m) = a.menu.as_ref().filter(|m| m.closing.is_none()) {
+        let (_, place, items, _) = menu_layout(a, m.row);
+        let mut t: Vec<(Hit, [i32; 4])> = (0..items.len()).map(|k| (Hit::Pick(k), menu_item(place, k).map(|v| v as i32))).collect();
+        t.push((Hit::CloseMenu, [0, 0, w, h]));
+        return t;
+    }
+    let mut t: Vec<(Hit, [i32; 4])> = Vec::new();
+    if let Some(r) = motion::toast_place() {
+        t.push((Hit::Toast, r.map(|v| v as i32)));
+    }
+    t.extend(TABS.iter().enumerate().map(|(i, (v, _))| (Hit::Tab(*v), tab(i))));
     t.push((Hit::OpenLogs, logs_link(h)));
+    t.push((Hit::Theme, theme_button(h)));
     match a.view {
         View::Home => {
             let g = home(w, h);
@@ -331,8 +356,10 @@ pub(crate) fn targets(a: &App) -> Vec<(Hit, [i32; 4])> {
                         t.push((Hit::Background, [mid, r[1], r[2], r[3]]));
                     }
                     _ => {
-                        t.push((Hit::Row(i, true), [r[0], r[1], mid, r[3]]));
-                        t.push((Hit::Row(i, false), [mid, r[1], r[2], r[3]]));
+                        // The arrows step; the rest of the row opens the value's menu.
+                        t.push((Hit::Row(i, true), [g.value.0, r[1], g.value.0 + 28, r[3]]));
+                        t.push((Hit::Row(i, false), [g.value.1 - 28, r[1], g.value.1, r[3]]));
+                        t.push((Hit::Menu(i), *r));
                     }
                 }
             }
@@ -395,55 +422,87 @@ pub(crate) fn hit_at(a: &App, x: i32, y: i32) -> Option<Hit> {
 
 /// A settings row: its name, its value, and what it does.
 fn row(a: &App, i: usize) -> (&'static str, String, &'static str) {
-    let o = &a.options;
+    let (name, what) = match i {
+        0 => ("Console the game sees", "Series S takes less memory"),
+        1 => ("Output size", "smaller costs the card less; the wide ones for ultrawide screens"),
+        2 => ("Frame-rate cap", "30 is the game's own"),
+        3 => ("Texture budget", "auto keeps an 8 GB card under its budget"),
+        4 => ("Frame generation", "F10 turns it on or off in the game"),
+        5 => ("Intro video", ""),
+        6 => ("Mouse and keyboard", ""),
+        7 => ("Add-ons you own", "only those on your own account"),
+        8 => ("Display", "Alt+Enter switches in the game"),
+        9 => ("Key bindings", "bindings.ini, in Notepad"),
+        10 => ("Game folder", ""),
+        11 => ("Background picture", "or drop a picture on the window"),
+        _ => ("Appearance", "the launcher's colours"),
+    };
+    (name, value(a, &a.options, i), what)
+}
+
+/// Settings row `i`'s value with the options `o`.
+fn value(a: &App, o: &Options, i: usize) -> String {
     let vram = a.pc.as_ref().map(|p| p.vram_mb);
     match i {
-        0 => ("Console the game sees", if o.series_s { "Series S" } else { "Series X" }.to_owned(), "Series S takes less memory"),
-        1 => (
-            "Output size",
-            o.resolution.clone().unwrap_or_else(|| "Game's own".to_owned()),
-            "smaller costs the card less; the wide ones for ultrawide screens",
-        ),
-        2 => ("Frame-rate cap", format!("{} fps", o.frame_rate), "30 is the game's own"),
-        3 => (
-            "Texture budget",
-            match (o.stream_budget, play::stream_budget(o, vram, o.frame_generation)) {
-                (Some(mb), _) => format!("{mb} MB"),
-                (None, Some(mb)) => format!("Auto ({mb} MB)"),
-                (None, None) => "Game's own".to_owned(),
-            },
-            "auto keeps an 8 GB card under its budget",
-        ),
-        4 => ("Frame generation", if o.frame_generation { "On at start" } else { "Off" }.to_owned(), "F10 turns it on or off in the game"),
-        5 => ("Intro video", if o.intro { "Play" } else { "Skip" }.to_owned(), ""),
-        6 => ("Mouse and keyboard", if o.mouse_keyboard { "On" } else { "Off (pads only)" }.to_owned(), ""),
-        7 => (
-            "Add-ons you own",
-            match o.licenses.len() {
-                0 => "None".to_owned(),
-                n if n == ADDONS.len() => "All".to_owned(),
-                _ => o.licenses.join(", "),
-            },
-            "only those on your own account",
-        ),
-        8 => ("Display", if o.fullscreen { "Full screen" } else { "Window" }.to_owned(), "Alt+Enter switches in the game"),
-        9 => ("Key bindings", "Edit".to_owned(), "bindings.ini, in Notepad"),
-        10 => ("Game folder", if o.game_dir.is_empty() { "Choose".to_owned() } else { o.game_dir.clone() }, ""),
-        11 => (
-            "Background picture",
-            if a.background.is_some() { "Change".to_owned() } else { "Choose".to_owned() },
-            "or drop a picture on the window",
-        ),
-        _ => (
-            "Appearance",
-            match a.appearance {
-                Appearance::System => format!("As Windows ({})", if a.dark { "dark" } else { "light" }),
-                Appearance::Dark => "Dark".to_owned(),
-                Appearance::Light => "Light".to_owned(),
-            },
-            "the launcher's colours",
-        ),
+        0 => if o.series_s { "Series S" } else { "Series X" }.to_owned(),
+        1 => o.resolution.clone().unwrap_or_else(|| "Game's own".to_owned()),
+        2 => format!("{} fps", o.frame_rate),
+        3 => match (o.stream_budget, play::stream_budget(o, vram, o.frame_generation)) {
+            (Some(mb), _) => format!("{mb} MB"),
+            (None, Some(mb)) => format!("Auto ({mb} MB)"),
+            (None, None) => "Game's own".to_owned(),
+        },
+        4 => if o.frame_generation { "On at start" } else { "Off" }.to_owned(),
+        5 => if o.intro { "Play" } else { "Skip" }.to_owned(),
+        6 => if o.mouse_keyboard { "On" } else { "Off (pads only)" }.to_owned(),
+        7 => match o.licenses.len() {
+            0 => "None".to_owned(),
+            n if n == ADDONS.len() => "All".to_owned(),
+            _ => o.licenses.join(", "),
+        },
+        8 => if o.fullscreen { "Full screen" } else { "Window" }.to_owned(),
+        9 => "Edit".to_owned(),
+        10 => if o.game_dir.is_empty() { "Choose".to_owned() } else { o.game_dir.clone() },
+        11 => if a.background.is_some() { "Change".to_owned() } else { "Choose".to_owned() },
+        _ => match a.appearance {
+            Appearance::System => format!("As Windows ({})", if a.dark { "dark" } else { "light" }),
+            Appearance::Dark => "Dark".to_owned(),
+            Appearance::Light => "Light".to_owned(),
+        },
     }
+}
+
+/// The values settings row `row` takes, for its menu, and which of them it has.
+fn values(a: &App, row: usize) -> (Vec<String>, usize) {
+    if row == APPEARANCE_ROW {
+        let names = ["As Windows", "Dark", "Light"].map(str::to_owned).to_vec();
+        return (names, Appearance::ALL.iter().position(|&x| x == a.appearance).unwrap_or(0));
+    }
+    let all = crate::choices(&a.options, row);
+    let at = all.iter().position(|o| *o == a.options).unwrap_or(0);
+    (all.iter().map(|o| value(a, o, row)).collect(), at)
+}
+
+/// An open menu's places: the value it opens out of, the menu (its value chosen over that
+/// value, as Apple's menus stand), its values and which is chosen.
+fn menu_layout(a: &App, row: usize) -> (Rect, Rect, Vec<String>, usize) {
+    let h = a.size.1 as f32;
+    let g = settings_page(a.size.0);
+    let r = f(g.rows[row.min(ROWS - 1)]);
+    let (v0, v1) = (g.value.0 as f32, g.value.1 as f32);
+    let anchor = [v0 + 20.0, r[1], v1 - 20.0, r[3]];
+    let (items, at) = values(a, row);
+    let width = (anchor[2] - anchor[0]).min(300.0);
+    let height = items.len() as f32 * MENU_ITEM + 12.0;
+    let middle = (anchor[0] + anchor[2]) / 2.0;
+    let top = (r[1] + (r[3] - r[1] - MENU_ITEM) / 2.0 - 6.0 - at as f32 * MENU_ITEM).clamp(16.0, (h - 16.0 - height).max(16.0));
+    (anchor, [middle - width / 2.0, top, middle + width / 2.0, top + height], items, at)
+}
+
+/// Value `k`'s place in a menu at `place`.
+fn menu_item(place: Rect, k: usize) -> Rect {
+    let y = place[1] + 6.0 + k as f32 * MENU_ITEM;
+    [place[0] + 6.0, y, place[2] - 6.0, y + MENU_ITEM]
 }
 
 // --- Drawing -------------------------------------------------------------------------------
@@ -468,9 +527,127 @@ pub(crate) fn paint(c: &mut Canvas, a: &App) {
             View::About => paint_about(c, a),
         });
     });
+    motion::note(a.note_number, &a.note, a.note_kind);
+    paint_toast(c, a);
+    paint_menu(c, a);
     if let Some(showing) = &a.intro {
         paint_intro(c, a, showing);
     }
+}
+
+/// Text that changes as [`motion::swap_text`], which shimmers while it is a wait (it ends with
+/// "...").
+#[allow(clippy::too_many_arguments)]
+fn state_text(c: &mut Canvas, th: &Theme, key: (&'static str, usize), text: &str, r: Rect, size: f32, weight: u32, rgb: u32, align: Align) {
+    let (since, _) = motion::changed(key, text, false);
+    let ms = ms_since(since);
+    if text.ends_with("...") && ms > 300.0 {
+        motion::again();
+        let at = (ms % 1500.0) / 1500.0 * 1.8 - 0.4;
+        c.shimmer_text(text, r, size, weight, rgb, th.text, at, align);
+    } else {
+        motion::swap_text(c, key, text, r, size, weight, rgb, align);
+    }
+}
+
+/// A green ring drawn round `(x, y)` and its tick after it, `k` (0 to 1) of the way.
+fn success_check(c: &mut Canvas, th: &Theme, x: f32, y: f32, r: f32, k: f32) {
+    c.disc(x, y, r, th.success, 0.16 * k);
+    let ring: Vec<(f32, f32)> = (0..=48)
+        .map(|i| {
+            let angle = -std::f32::consts::FRAC_PI_2 + i as f32 / 48.0 * std::f32::consts::TAU;
+            (x + r * angle.cos(), y + r * angle.sin())
+        })
+        .collect();
+    let width = r * 0.13 + 0.8;
+    c.polyline(&ring, motion::ease_out(k / 0.6), th.success, 1.0, width);
+    let s = r / 18.0;
+    let tick = [(x - 8.0 * s, y + 0.5 * s), (x - 2.5 * s, y + 6.0 * s), (x + 8.5 * s, y - 6.0 * s)];
+    c.polyline(&tick, motion::ease_out((k - 0.45) / 0.55), th.success, 1.0, width + 0.4);
+}
+
+/// A triangle with an exclamation mark, `size` from its middle to its corners.
+fn warning(c: &mut Canvas, colour: u32, x: f32, y: f32, size: f32) {
+    let triangle = [(x, y - size), (x + size * 1.06, y + size * 0.82), (x - size * 1.06, y + size * 0.82)];
+    let width = size * 0.14 + 0.6;
+    c.polygon(&triangle, colour, 0.16, 0.0);
+    c.polygon(&triangle, colour, 1.0, width);
+    c.line((x, y - size * 0.35), (x, y + size * 0.18), colour, 1.0, width);
+    c.disc(x, y + size * 0.5, width * 0.65, colour, 1.0);
+}
+
+/// The note as a toast at the foot of the page: it opens out of a dot into a pill with its
+/// text, and closes back into the dot.
+fn paint_toast(c: &mut Canvas, a: &App) {
+    let Some((text, kind, open, close)) = motion::toast() else {
+        return motion::set_toast_place(None);
+    };
+    let th = theme(a);
+    let (w, h) = (a.size.0 as f32, a.size.1 as f32);
+    let height = 44.0;
+    let full = (c.text_width(&text, 13.0, 600) + 72.0).clamp(height, w - (SIDE + 2 * PAD) as f32);
+    let appear = ease_back((open / 0.45).min(1.0)) * (1.0 - motion::ease_out((close - 0.45) / 0.55));
+    let widen = motion::ease_out((open - 0.25) / 0.75) * (1.0 - motion::ease_out(close / 0.6));
+    let width = lerp(height, full, widen);
+    let (middle, bottom) = ((SIDE as f32 + w) / 2.0, h - 28.0);
+    let r = [middle - width / 2.0, bottom - height, middle + width / 2.0, bottom];
+    motion::set_toast_place(Some(r));
+    let round = height / 2.0;
+    c.faded(appear.clamp(0.0, 1.0), |c| {
+        c.moved(0.0, 0.0, appear.max(0.01), (middle, bottom - round), |c| {
+            c.fill([r[0], r[1] + 4.0, r[2], r[3] + 6.0], 0x000000, 0.16, round + 2.0);
+            c.fill(r, th.intro, 0.98, round);
+            c.outline(r, th.text, 0.08, round, 1.0);
+            let (x, y) = (r[0] + 22.0, (r[1] + r[3]) / 2.0);
+            match kind {
+                Note::Done => success_check(c, &th, x, y, 10.0, ((open - 0.3) / 0.6).clamp(0.0, 1.0)),
+                Note::Info => {
+                    c.ring(x, y, 9.0, th.accent, 1.0, 1.8);
+                    c.line((x, y - 0.5), (x, y + 4.0), th.accent, 1.0, 1.8);
+                    c.disc(x, y - 4.0, 1.2, th.accent, 1.0);
+                }
+                Note::Warn => warning(c, th.warn, x, y, 9.5),
+            }
+            let alpha = ((widen - 0.6) / 0.4).clamp(0.0, 1.0);
+            if alpha > 0.0 {
+                c.clip(r, |c| c.text(&text, [r[0] + 42.0, r[1], r[2] - 18.0, r[3]], 13.0, 600, th.text, alpha, Align::Left));
+            }
+        });
+    });
+}
+
+/// A settings value's menu: it opens out of the value, growing into its place as its values
+/// come in, and closes back into it.
+fn paint_menu(c: &mut Canvas, a: &App) {
+    let Some(m) = &a.menu else { return };
+    let th = theme(a);
+    let (anchor, place, items, at) = menu_layout(a, m.row);
+    let open = motion::ease_out(progress(m.opened, 0.0, MENU_MS));
+    let k = open * m.closing.map_or(1.0, |t| 1.0 - motion::ease_out(progress(t, 0.0, MENU_CLOSE_MS)));
+    if k <= 0.0 {
+        return;
+    }
+    let r: Rect = std::array::from_fn(|i| lerp(anchor[i], place[i], k));
+    let round = lerp(8.0, 12.0, k);
+    c.fill([r[0], r[1] + 6.0, r[2], r[3] + 10.0], 0x000000, 0.2 * k, round + 4.0);
+    c.fill(r, th.intro, (k * 1.5).min(0.98), round);
+    c.outline(r, th.text, 0.1 * k, round, 1.0);
+    let alpha = ((k - 0.35) / 0.65).clamp(0.0, 1.0);
+    c.clip(r, |c| {
+        for (j, label) in items.iter().enumerate() {
+            let it = menu_item(place, j);
+            if a.hover == Some(Hit::Pick(j)) {
+                c.fill(it, th.text, 0.08 * alpha, 8.0);
+            }
+            let chosen = j == at;
+            if chosen {
+                let tick = [(it[0] + 12.0, it[1] + 16.5), (it[0] + 16.0, it[1] + 20.5), (it[0] + 23.0, it[1] + 12.0)];
+                c.polyline(&tick, 1.0, th.accent, alpha, 2.0);
+            }
+            let (weight, colour) = if chosen { (600, th.accent) } else { (400, th.text) };
+            c.text(label, [it[0] + 32.0, it[1], it[2] - 12.0, it[3]], 14.0, weight, colour, alpha, Align::Left);
+        }
+    });
 }
 
 /// The picture (or the gradient) over the whole window, with shades where text stands.
@@ -526,7 +703,38 @@ fn sidebar(c: &mut Canvas, a: &App) {
         icon(c, *v, r[0] + 24.0, mid, if chosen { th.accent } else { th.soft }, if chosen { 1.0 } else { 0.85 });
         let colour = if chosen { th.text } else { th.soft };
         c.text(name, [r[0] + 46.0, r[1], r[2] - 8.0, r[3]], 14.0, if chosen { 700 } else { 500 }, colour, 1.0, Align::Left);
+        // The problems the check found, in a badge that pops in as their number changes.
+        if *v == View::Check
+            && let Some(problems) = a.checks.as_ref().filter(|p| !p.is_empty())
+        {
+            let n = problems.len().to_string();
+            let colour = if problems.iter().any(|p| p.blocking) { th.danger } else { th.warn };
+            let (since, _) = motion::changed(("badge", 0), &n, true);
+            let b = [r[2] - 38.0, mid - 10.0, r[2] - 12.0, mid + 10.0];
+            motion::pop(c, since, 0.0, ((b[0] + b[2]) / 2.0, mid), |c| {
+                c.fill(b, colour, 1.0, 10.0);
+                c.text(&n, b, 12.0, 700, 0xFFFFFF, 1.0, Align::Center);
+            });
+        }
     }
+
+    // The sun shows while dark (a click makes the launcher light), the moon while light; one
+    // turns out as the other turns in.
+    let button = f(theme_button(a.size.1));
+    let (x, y) = ((button[0] + button[2]) / 2.0, (button[1] + button[3]) / 2.0);
+    let hot = a.hover == Some(Hit::Theme);
+    if hot {
+        c.disc(x, y, 16.0, th.text, 0.08);
+    }
+    let colour = if hot { th.accent } else { th.dim };
+    let k = motion::ease_out(progress(a.theme_since, 0.0, THEME_MS));
+    let draw = |c: &mut Canvas, sun: bool, scale: f32, turn: f32| {
+        if scale > 0.01 {
+            if sun { sun_icon(c, x, y, scale, turn, colour) } else { moon_icon(c, x, y, scale, turn, colour) }
+        }
+    };
+    draw(c, !a.dark, 1.0 - k, -1.2 * k);
+    draw(c, a.dark, k, 1.2 * (1.0 - k));
 
     let logs = f(logs_link(a.size.1));
     let colour = if a.hover == Some(Hit::OpenLogs) { th.accent } else { th.dim };
@@ -536,6 +744,47 @@ fn sidebar(c: &mut Canvas, a: &App) {
     c.line((x - 2.0, y - 2.0), (x + 2.0, y - 2.0), colour, 1.0, 1.2);
     c.line((x - 2.0, y + 1.5), (x + 2.0, y + 1.5), colour, 1.0, 1.2);
     c.text("Open logs", [logs[0] + 22.0, logs[1], logs[2], logs[3]], 13.0, 600, colour, 1.0, Align::Left);
+}
+
+/// A sun around `(x, y)`, `scale` of its size, its rays turned by `turn` (radians).
+fn sun_icon(c: &mut Canvas, x: f32, y: f32, scale: f32, turn: f32, rgb: u32) {
+    c.disc(x, y, 3.6 * scale, rgb, 1.0);
+    for k in 0..8 {
+        let angle = turn + k as f32 * std::f32::consts::FRAC_PI_4;
+        let (cos, sin) = (angle.cos(), angle.sin());
+        c.line((x + cos * 6.2 * scale, y + sin * 6.2 * scale), (x + cos * 8.4 * scale, y + sin * 8.4 * scale), rgb, 1.0, 1.8 * scale);
+    }
+}
+
+/// A crescent moon around `(x, y)`, `scale` of its size, turned by `turn` (radians): a disc less
+/// a disc beside it.
+fn moon_icon(c: &mut Canvas, x: f32, y: f32, scale: f32, turn: f32, rgb: u32) {
+    let r = 7.0 * scale;
+    let (cos, sin) = ((turn - 0.7).cos(), (turn - 0.7).sin());
+    let (bx, by, br) = (x + cos * r * 0.62, y + sin * r * 0.62, r * 0.8);
+    let n = 64;
+    let circle = |cx: f32, cy: f32, rr: f32, i: usize| {
+        let angle = i as f32 / n as f32 * std::f32::consts::TAU;
+        (cx + rr * angle.cos(), cy + rr * angle.sin())
+    };
+    let in_bite = |p: (f32, f32)| (p.0 - bx).hypot(p.1 - by) < br;
+    let in_disc = |p: (f32, f32)| (p.0 - x).hypot(p.1 - y) < r;
+    // The disc's edge out of the bite, from where it leaves it round to where it meets it again.
+    let outer: Vec<(f32, f32)> = (0..n).map(|i| circle(x, y, r, i)).collect();
+    let Some(start) = (0..n).find(|&i| !in_bite(outer[i]) && in_bite(outer[(i + n - 1) % n])) else { return };
+    let mut points: Vec<(f32, f32)> = (0..n).map(|k| outer[(start + k) % n]).take_while(|&p| !in_bite(p)).collect();
+    // Back along the bite's edge inside the disc, from the end nearer where the edge stopped.
+    let inner: Vec<(f32, f32)> = (0..n).map(|i| circle(bx, by, br, i)).collect();
+    let Some(first) = (0..n).find(|&i| in_disc(inner[i]) && !in_disc(inner[(i + n - 1) % n])) else { return };
+    let arc: Vec<(f32, f32)> = (0..n).map(|k| inner[(first + k) % n]).take_while(|&p| in_disc(p)).collect();
+    let last = *points.last().unwrap_or(&(x, y));
+    let near = |p: Option<&(f32, f32)>| p.map_or(f32::MAX, |p| (p.0 - last.0).hypot(p.1 - last.1));
+    if near(arc.first()) <= near(arc.last()) {
+        points.extend(arc);
+    } else {
+        points.extend(arc.into_iter().rev());
+    }
+    c.polygon(&points, rgb, 1.0, 0.0);
 }
 
 /// The tabs' small pictures, drawn around `(x, y)`, about 18 across.
@@ -581,14 +830,16 @@ fn icon(c: &mut Canvas, v: View, x: f32, y: f32, rgb: u32, alpha: f32) {
 
 /// A button: PLAY's green (`primary`), or see-through.
 fn button(c: &mut Canvas, th: &Theme, r: [i32; 4], label: &str, hot: bool, primary: bool) {
+    // A button is told by its place, for its label's changes.
+    let key = ("button", (r[0].max(0) as usize) << 16 | r[1].max(0) as usize);
     let r = f(r);
     if primary {
         c.fill(r, if hot { th.accent_hot } else { th.accent }, 1.0, 10.0);
-        c.text(label, r, 14.0, 700, th.on_accent, 1.0, Align::Center);
+        state_text(c, th, key, label, r, 14.0, 700, th.on_accent, Align::Center);
     } else {
         c.fill(r, th.text, if hot { 0.16 } else { 0.08 }, 10.0);
         c.outline(r, th.text, 0.1, 10.0, 1.0);
-        c.text(label, r, 14.0, 600, th.text, 1.0, Align::Center);
+        state_text(c, th, key, label, r, 14.0, 600, th.text, Align::Center);
     }
 }
 
@@ -639,13 +890,13 @@ fn paint_home(c: &mut Canvas, a: &App) {
             c.fill([play[0] - 6.0, play[1] - 6.0, play[2] + 6.0, play[3] + 6.0], th.accent, 0.18, 18.0);
         }
         c.fill(play, if hot { th.accent_hot } else { th.accent }, 1.0, 14.0);
-        c.text(label, play, 28.0, 800, th.on_accent, 1.0, Align::Center);
+        state_text(c, &th, ("play", 0), label, play, 28.0, 800, th.on_accent, Align::Center);
     } else {
         c.fill(play, th.disabled, 0.78, 14.0);
-        c.text(label, play, 22.0, 800, th.soft, 1.0, Align::Center);
+        state_text(c, &th, ("play", 0), label, play, 22.0, 800, th.soft, Align::Center);
     }
-    let note = if !a.note.is_empty() {
-        a.note.as_str()
+    let note = if a.running {
+        "The game is running. In the game: F9 performance, F10 settings."
     } else if ready {
         "Ready. The first start prepares the game's shaders while it loads; later starts reuse them."
     } else {
@@ -703,7 +954,7 @@ fn paint_home(c: &mut Canvas, a: &App) {
         let over = hit.is_some() && hover == *hit;
         c.text(label, [r[0], r[1], r[0] + 96.0, r[3]], 12.0, 700, th.dim, 1.0, Align::Left);
         let colour = if over { th.accent } else { *colour };
-        c.text(value, [r[0] + 100.0, r[1], r[2], r[3]], 13.0, if over { 700 } else { 400 }, colour, 1.0, Align::Left);
+        state_text(c, &th, ("home", i), value, [r[0] + 100.0, r[1], r[2], r[3]], 13.0, if over { 700 } else { 400 }, colour, Align::Left);
     }
 }
 
@@ -753,7 +1004,7 @@ fn paint_settings(c: &mut Canvas, a: &App) {
     for (i, &r) in g.rows.iter().enumerate() {
         let r = f(r);
         let (name, value, what) = row(a, i);
-        let over = matches!(hover, Some(Hit::Row(n, _)) if n == i)
+        let over = matches!(hover, Some(Hit::Row(n, _) | Hit::Menu(n)) if n == i)
             || (i == 9 && hover == Some(Hit::EditBindings))
             || (i == 10 && hover == Some(Hit::PickGame))
             || (i == 11 && matches!(hover, Some(Hit::Background | Hit::ClearBackground)));
@@ -767,7 +1018,13 @@ fn paint_settings(c: &mut Canvas, a: &App) {
                 let side = |back: bool| matches!(hover, Some(Hit::Row(n, b)) if n == i && b == back);
                 c.text("\u{2039}", [v0, r[1], v0 + 20.0, r[3]], 20.0, 700, if side(true) { th.accent } else { th.dim }, 1.0, Align::Left);
                 c.text("\u{203a}", [v1 - 20.0, r[1], v1, r[3]], 20.0, 700, if side(false) { th.accent } else { th.dim }, 1.0, Align::Right);
-                c.text(&value, [v0 + 20.0, r[1], v1 - 20.0, r[3]], 14.0, 600, th.accent, 1.0, Align::Center);
+                let place = [v0 + 20.0, r[1], v1 - 20.0, r[3]];
+                motion::swap_text(c, ("row", i), &value, place, 14.0, 600, th.accent, Align::Center);
+                // Up and down chevrons after the value: it opens a menu.
+                let width = c.text_width(&value, 14.0, 600).min(place[2] - place[0]);
+                let (x, y) = ((place[0] + place[2] + width) / 2.0 + 10.0, (r[1] + r[3]) / 2.0);
+                c.polyline(&[(x - 3.0, y - 1.8), (x, y - 4.8), (x + 3.0, y - 1.8)], 1.0, th.accent, 0.8, 1.4);
+                c.polyline(&[(x - 3.0, y + 1.8), (x, y + 4.8), (x + 3.0, y + 1.8)], 1.0, th.accent, 0.8, 1.4);
             }
             11 => {
                 let mid = (v0 + v1) / 2.0;
@@ -836,20 +1093,24 @@ fn paint_check(c: &mut Canvas, a: &App) {
     // A green ring with its tick when all is well; else a triangle, red if the game cannot start.
     let blocking = problems.iter().filter(|p| p.blocking).count();
     let (x, y) = (s[0] + 46.0, s[1] + 46.0);
+    let since = a.tab_since.max(a.checked_at);
     match (&a.checks, problems.is_empty()) {
-        (None, _) => c.ring(x, y, 16.0, th.dim, 1.0, 2.5),
-        (Some(_), true) => {
-            c.disc(x, y, 18.0, th.success, 0.16);
-            c.ring(x, y, 18.0, th.success, 1.0, 2.5);
-            c.polyline(&[(x - 8.0, y + 0.5), (x - 2.5, y + 6.0), (x + 8.5, y - 6.0)], 1.0, th.success, 1.0, 3.0);
+        (None, _) => {
+            // A turning arc while it checks.
+            motion::again();
+            let turn = ms_since(since) / 1000.0 * std::f32::consts::TAU;
+            let arc: Vec<(f32, f32)> = (0..=16)
+                .map(|i| {
+                    let angle = turn + i as f32 / 16.0 * 4.2;
+                    (x + 16.0 * angle.cos(), y + 16.0 * angle.sin())
+                })
+                .collect();
+            c.polyline(&arc, 1.0, th.dim, 1.0, 2.5);
         }
+        (Some(_), true) => success_check(c, &th, x, y, 18.0, progress(since, 120.0, 760.0)),
         (Some(_), false) => {
             let colour = if blocking > 0 { th.danger } else { th.warn };
-            let triangle = [(x, y - 17.0), (x + 18.0, y + 14.0), (x - 18.0, y + 14.0)];
-            c.polygon(&triangle, colour, 0.16, 0.0);
-            c.polygon(&triangle, colour, 1.0, 2.5);
-            c.line((x, y - 6.0), (x, y + 3.0), colour, 1.0, 2.5);
-            c.disc(x, y + 8.5, 1.6, colour, 1.0);
+            motion::pop(c, since, 80.0, (x, y), |c| warning(c, colour, x, y + 1.0, 17.0));
         }
     }
     let title = match (&a.checks, problems.len()) {
@@ -864,7 +1125,7 @@ fn paint_check(c: &mut Canvas, a: &App) {
     } else {
         "Each below, the ones that stop the game first."
     };
-    c.text(&title, [s[0] + 84.0, s[1] + 22.0, s[2] - 190.0, s[1] + 48.0], 17.0, 700, th.text, 1.0, Align::Left);
+    state_text(c, &th, ("check", 0), &title, [s[0] + 84.0, s[1] + 22.0, s[2] - 190.0, s[1] + 48.0], 17.0, 700, th.text, Align::Left);
     c.text(line, [s[0] + 84.0, s[1] + 48.0, s[2] - 190.0, s[1] + 70.0], 13.0, 400, th.soft, 1.0, Align::Left);
     button(c, &th, card_button(summary, 0, Some(46)), "Check again", hover == Some(Hit::Check), false);
     let mut ordered: Vec<&crate::check::Problem> = problems.iter().collect();
@@ -896,7 +1157,11 @@ fn paint_check(c: &mut Canvas, a: &App) {
         let over = hit.is_some() && hover == *hit;
         c.text(label, [p[0] + 24.0, top, p[0] + 180.0, top + 32.0], 12.0, 700, th.dim, 1.0, Align::Left);
         let colour = if over { th.accent } else { *colour };
-        c.text(value, [p[0] + 184.0, top, p[2] - 24.0, top + 32.0], 13.0, if over { 700 } else { 400 }, colour, 1.0, Align::Left);
+        let weight = if over { 700 } else { 400 };
+        // The numbers pop in one after the other as the page comes, and after each check.
+        motion::pop(c, since, 160.0 + i as f32 * 60.0, (p[0] + 204.0, top + 16.0), |c| {
+            c.text(value, [p[0] + 184.0, top, p[2] - 24.0, top + 32.0], 13.0, weight, colour, 1.0, Align::Left);
+        });
     }
 }
 
@@ -951,7 +1216,10 @@ fn paint_about(c: &mut Canvas, a: &App) {
     card(c, &th, r);
     let (x, top) = (r[0] as f32, r[1] as f32);
     let title = format!("Yotikz {}", intro::RELEASE);
-    c.text(&title, [x + 24.0, top + 18.0, r[2] as f32 - 24.0, top + 50.0], 22.0, 800, th.text, 1.0, Align::Left);
+    let right = r[2] as f32 - 24.0;
+    motion::pop(c, a.tab_since, 120.0, (x + 90.0, top + 34.0), |c| {
+        c.text(&title, [x + 24.0, top + 18.0, right, top + 50.0], 22.0, 800, th.text, 1.0, Align::Left);
+    });
     c.text_in(
         "A compatibility layer, made for average PCs: it translates the game's shaders for your graphics card and \
          runs it on Windows. Free software, made by yotikz_0; its layer is built on larp and VIctory.",
@@ -1060,6 +1328,7 @@ mod tests {
                 assert!(inside(single_card(w, height), w, h));
             }
             assert!(tab(TABS.len() - 1)[3] < logs_link(h)[1], "the tabs above the logs' link at {w}x{h}");
+            assert!(logs_link(h)[2] <= theme_button(h)[0], "the logs' link beside the theme's button");
         }
     }
 
