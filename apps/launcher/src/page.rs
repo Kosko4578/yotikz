@@ -39,9 +39,8 @@ pub(crate) const REVIVED: &str = "https://github.com/ReVIvedMP/ReVIved-MP";
 /// what is well, to look at, or wrong.
 #[derive(Clone, Copy)]
 pub(crate) struct Theme {
-    /// The window's gradient where there is no picture.
-    back_top: u32,
-    back_bottom: u32,
+    /// The window's colour where there is no picture.
+    back: u32,
     /// The colour of the shades over the picture where text stands, and how strong they are.
     shade: u32,
     shade_alpha: f32,
@@ -65,11 +64,10 @@ pub(crate) struct Theme {
 }
 
 const DARK: Theme = Theme {
-    back_top: 0x2A2A2E,
-    back_bottom: 0x18181B,
+    back: 0x1C1C1E,
     shade: 0x141416,
     shade_alpha: 0.8,
-    side: 0x1C1C1E,
+    side: 0x262628,
     side_alpha: 0.84,
     card: 0x2C2C2E,
     card_alpha: 0.74,
@@ -88,8 +86,7 @@ const DARK: Theme = Theme {
 };
 
 const LIGHT: Theme = Theme {
-    back_top: 0xF2F2F7,
-    back_bottom: 0xE3E3E8,
+    back: 0xF2F2F7,
     shade: 0xF2F2F7,
     shade_alpha: 0.85,
     side: 0xFFFFFF,
@@ -123,8 +120,7 @@ fn theme(a: &App) -> Theme {
     let c = |x: u32, y: u32| intro::mix(x, y, k);
     let l = |x: f32, y: f32| lerp(x, y, k);
     Theme {
-        back_top: c(from.back_top, to.back_top),
-        back_bottom: c(from.back_bottom, to.back_bottom),
+        back: c(from.back, to.back),
         shade: c(from.shade, to.shade),
         shade_alpha: l(from.shade_alpha, to.shade_alpha),
         side: c(from.side, to.side),
@@ -520,7 +516,7 @@ fn menu_item(place: Rect, k: usize) -> Rect {
 // --- Drawing -------------------------------------------------------------------------------
 
 /// The window's colour under everything.
-pub(crate) const BACK: u32 = DARK.back_bottom;
+pub(crate) const BACK: u32 = DARK.back;
 
 /// Draws the window as `a` is now.
 pub(crate) fn paint(c: &mut Canvas, a: &App) {
@@ -662,19 +658,16 @@ fn paint_menu(c: &mut Canvas, a: &App) {
     });
 }
 
-/// The picture (or the gradient) over the whole window, with shades where text stands.
+/// The picture over the whole window, with shades where text stands; or, with none, the theme's
+/// plain colour (gradients that faint step in bands, which crossed show as a grid of squares).
 fn backdrop(c: &mut Canvas, a: &App) {
     let th = theme(a);
     let (w, h) = (a.size.0 as f32, a.size.1 as f32);
     let all = [0.0, 0.0, w, h];
-    match &a.background {
-        Some(p) => c.picture(a.background_number, p, all, 1.0),
-        None => {
-            c.gradient(all, (th.back_top, 1.0), (th.back_bottom, 1.0), true, 0.0);
-            // A faint light from the top, in the colour of what is clicked.
-            c.gradient([0.0, 0.0, w, h * 0.55], (th.accent, 0.05), (th.accent, 0.0), true, 0.0);
-        }
-    }
+    let Some(p) = &a.background else {
+        return c.fill(all, th.back, 1.0, 0.0);
+    };
+    c.picture(a.background_number, p, all, 1.0);
     let side = SIDE as f32;
     let s = th.shade_alpha;
     c.gradient([side, 0.0, w, 140.0], (th.shade, 0.55 * s), (th.shade, 0.0), true, 0.0);
