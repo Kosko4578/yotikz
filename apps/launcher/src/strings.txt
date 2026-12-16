@@ -1889,6 +1889,36 @@ ja グラフィックカードの専用メモリは {0} GB です。ゲームに
 ko 그래픽 카드 전용 메모리가 {0}GB입니다. 게임에는 8GB가 필요합니다.
 zh 显卡自带显存为 {0} GB：游戏需要 8 GB。
 
+= Resizable BAR is off on this PC: the game runs slower without it. Turn it on in the BIOS (Re-Size BAR or Smart Access Memory, with Above 4G Decoding); the board maker's guide says where.
+fr Resizable BAR est désactivé sur ce PC : le jeu tourne moins vite sans lui. Activez-le dans le BIOS (Re-Size BAR ou Smart Access Memory, avec Above 4G Decoding) ; le guide de la carte mère indique où.
+de Resizable BAR ist auf diesem PC aus: Das Spiel läuft ohne es langsamer. Schalten Sie es im BIOS ein (Re-Size BAR oder Smart Access Memory, mit Above 4G Decoding); die Anleitung des Mainboard-Herstellers sagt, wo.
+es Resizable BAR está desactivado en este PC: el juego va más lento sin él. Actívalo en la BIOS (Re-Size BAR o Smart Access Memory, con Above 4G Decoding); la guía del fabricante de la placa indica dónde.
+it Resizable BAR è disattivato su questo PC: il gioco è più lento senza. Attivalo nel BIOS (Re-Size BAR o Smart Access Memory, con Above 4G Decoding); la guida del produttore della scheda madre dice dove.
+pt O Resizable BAR está desligado neste PC: o jogo fica mais lento sem ele. Ative-o na BIOS (Re-Size BAR ou Smart Access Memory, com Above 4G Decoding); o guia do fabricante da placa-mãe diz onde.
+pl Resizable BAR jest wyłączony na tym PC: bez niego gra działa wolniej. Włącz go w BIOS-ie (Re-Size BAR lub Smart Access Memory, z Above 4G Decoding); instrukcja producenta płyty głównej mówi gdzie.
+ru Resizable BAR на этом ПК выключен: без него игра работает медленнее. Включите его в BIOS (Re-Size BAR или Smart Access Memory, вместе с Above 4G Decoding); где именно — в руководстве к материнской плате.
+uk Resizable BAR на цьому ПК вимкнено: без нього гра працює повільніше. Увімкніть його в BIOS (Re-Size BAR або Smart Access Memory, разом з Above 4G Decoding); де саме — у посібнику до материнської плати.
+tr Bu bilgisayarda Resizable BAR kapalı: oyun onsuz daha yavaş çalışır. BIOS'ta açın (Re-Size BAR veya Smart Access Memory, Above 4G Decoding ile birlikte); yerini anakart üreticisinin kılavuzu söyler.
+nl Resizable BAR staat uit op deze pc: het spel loopt er trager zonder. Zet het aan in het BIOS (Re-Size BAR of Smart Access Memory, met Above 4G Decoding); de handleiding van het moederbord zegt waar.
+ja この PC では Resizable BAR がオフです。オフのままではゲームが遅くなります。BIOS でオンにしてください(Re-Size BAR または Smart Access Memory、Above 4G Decoding と一緒に)。場所はマザーボードの説明書に書かれています。
+ko 이 PC는 Resizable BAR가 꺼져 있습니다. 꺼져 있으면 게임이 느려집니다. BIOS에서 켜세요(Re-Size BAR 또는 Smart Access Memory, Above 4G Decoding과 함께). 위치는 메인보드 설명서에 나와 있습니다.
+zh 此电脑的 Resizable BAR 已关闭：没有它游戏会变慢。请在 BIOS 中开启（Re-Size BAR 或 Smart Access Memory，并开启 Above 4G Decoding）；具体位置见主板厂商的说明书。
+
+= In the last game other programs took {0} GB of the graphics card's memory, which the game then lacked: close browsers, Discord and recording overlays before playing.
+fr Pendant la dernière partie, d'autres programmes ont pris {0} Go de la mémoire de la carte graphique, qui ont manqué au jeu : fermez navigateurs, Discord et overlays d'enregistrement avant de jouer.
+de Im letzten Spiel haben andere Programme {0} GB des Grafikspeichers belegt, die dem Spiel dann fehlten: Schließen Sie vor dem Spielen Browser, Discord und Aufnahme-Overlays.
+es En la última partida otros programas ocuparon {0} GB de la memoria de la tarjeta gráfica, que le faltaron al juego: cierra navegadores, Discord y overlays de grabación antes de jugar.
+it Nell'ultima partita altri programmi hanno occupato {0} GB della memoria della scheda video, che sono mancati al gioco: chiudi browser, Discord e overlay di registrazione prima di giocare.
+pt Na última partida outros programas ocuparam {0} GB da memória da placa de vídeo, que faltaram ao jogo: feche navegadores, Discord e overlays de gravação antes de jogar.
+pl W ostatniej grze inne programy zajęły {0} GB pamięci karty graficznej, których potem zabrakło grze: przed grą zamknij przeglądarki, Discorda i nakładki do nagrywania.
+ru В прошлой игре другие программы заняли {0} ГБ памяти видеокарты, которых затем не хватило игре: перед игрой закройте браузеры, Discord и оверлеи записи.
+uk Під час останньої гри інші програми зайняли {0} ГБ пам'яті відеокарти, яких потім забракло грі: перед грою закрийте браузери, Discord та оверлеї запису.
+tr Son oyunda başka programlar ekran kartı belleğinin {0} GB'ını aldı ve oyuna yetmedi: oynamadan önce tarayıcıları, Discord'u ve kayıt katmanlarını kapatın.
+nl In het laatste spel namen andere programma's {0} GB van het videogeheugen in, dat het spel toen miste: sluit browsers, Discord en opname-overlays voor het spelen.
+ja 前回のプレイ中、他のプログラムがグラフィックカードのメモリーを {0} GB 使い、ゲームに足りなくなりました。プレイ前にブラウザー、Discord、録画オーバーレイを閉じてください。
+ko 지난 게임 중 다른 프로그램이 그래픽 카드 메모리를 {0}GB 사용해 게임에 부족했습니다. 플레이 전에 브라우저, Discord, 녹화 오버레이를 닫으세요.
+zh 上次游戏时其他程序占用了 {0} GB 显存，导致游戏显存不足：游玩前请关闭浏览器、Discord 和录制叠加层。
+
 = This PC has {0} GB of RAM: the game needs 16 GB. Close other programs.
 fr Ce PC a {0} Go de RAM : le jeu demande 16 Go. Fermez les autres programmes.
 de Dieser PC hat {0} GB RAM: Das Spiel braucht 16 GB. Schließe andere Programme.

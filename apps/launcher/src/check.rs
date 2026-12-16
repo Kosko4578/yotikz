@@ -78,7 +78,59 @@ pub fn run(l: &Layout, pc: Option<&Pc>) -> Vec<Problem> {
             ));
         }
     }
+    if let Ok(log) = std::fs::read_to_string(l.log()) {
+        found.extend(from_last_log(&log));
+    }
     found.sort_by_key(|p| !p.blocking);
+    found
+}
+
+/// The least fall of the card's budget from the menu to the world that is told: the system
+/// lowers it as other programs take the card's memory (a player's 8 GB card, 7.47 GB at the menu
+/// and 5.9 GB in the world; ours kept 7.54 GB throughout).
+const BUDGET_FALL_GB: f64 = 1.0;
+
+/// What the last game's log tells of this PC that the launcher cannot see itself: Resizable BAR
+/// off (the layer feeds the title's heap by copies, slower), and the card's memory taken by other
+/// programs while the game ran.
+fn from_last_log(log: &str) -> Vec<Problem> {
+    let mut found = Vec::new();
+    if log.contains("the host has no card memory the CPU maps") {
+        found.push(problem(
+            false,
+            t("Resizable BAR is off on this PC: the game runs slower without it. Turn it on in the BIOS (Re-Size BAR or Smart Access Memory, with Above 4G Decoding); the board maker's guide says where.")
+                .to_owned(),
+        ));
+    }
+    // The frame lines: "... N draws/frame; ... video memory U of B GB; ...". The menu's budget is
+    // the largest; the world's the middle one of the lines where a frame draws a thousand or more.
+    let (mut menu, mut world) = (0.0f64, Vec::new());
+    for line in log.lines().filter(|l| l.contains(" fps, ")) {
+        let number_before = |end: &str| -> Option<f64> {
+            let head = &line[..line.find(end)?];
+            head.rsplit(' ').next()?.parse().ok()
+        };
+        let budget = line
+            .split_once("video memory ")
+            .and_then(|(_, rest)| rest.split_once(" of ")?.1.split(' ').next()?.parse::<f64>().ok());
+        let (Some(budget), Some(draws)) = (budget, number_before(" draws/frame")) else { continue };
+        menu = menu.max(budget);
+        if draws >= 1000.0 {
+            world.push(budget);
+        }
+    }
+    world.sort_by(f64::total_cmp);
+    if let Some(&world) = world.get(world.len() / 2)
+        && menu - world >= BUDGET_FALL_GB
+    {
+        found.push(problem(
+            false,
+            tf(
+                "In the last game other programs took {0} GB of the graphics card's memory, which the game then lacked: close browsers, Discord and recording overlays before playing.",
+                &[&format!("{:.1}", menu - world)],
+            ),
+        ));
+    }
     found
 }
 
@@ -147,6 +199,27 @@ mod tests {
         assert_eq!(found, []);
         assert!(!here.join("logs").join(".write-check").exists());
         let _ = std::fs::remove_dir_all(&here);
+    }
+
+    /// The last log's Resizable BAR line and a fall of the card's budget in the world are told;
+    /// a budget kept, as on our PC, is not.
+    #[test]
+    fn the_last_log_tells_resizable_bar_and_the_card_memory_taken() {
+        let frame = |draws: u32, budget: f64| {
+            format!(
+                "INFO yotikz_gpu::host: 19.1 fps, 52.3 ms/frame (2.4 ms preparing), {draws} draws/frame; card about 69% busy; video memory 5.67 of {budget:.2} GB; RAM 9.55 GB\n"
+            )
+        };
+        let menu = frame(11, 7.47);
+        let taken = format!("{menu}{}{}{}", frame(6615, 5.89), frame(4702, 5.90), frame(5000, 7.4));
+        let found = from_last_log(&taken);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].text.contains("took 1.6 GB"), "{found:?}");
+        let kept = format!("{}{}{}", frame(11, 7.54), frame(7000, 7.54), frame(9000, 7.53));
+        assert_eq!(from_last_log(&kept), []);
+        let bar = "WARN yotikz_gpu::shadow: the fed graphics heap: the host has no card memory the CPU maps (GPU upload heaps: Resizable BAR on); fed through the copy queue\n";
+        let found = from_last_log(&format!("{bar}{kept}"));
+        assert!(found.len() == 1 && found[0].text.contains("Resizable BAR"), "{found:?}");
     }
 
     /// A PC of 16 GB whose usable part is some 15 GB is not told it has too little; one of 12 GB is.

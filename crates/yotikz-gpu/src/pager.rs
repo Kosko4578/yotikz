@@ -241,13 +241,17 @@ static FOLLOWED: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex
 /// budget `system`, the use `used`, and the use the layer aims under,
 /// `target` (`crate::cardmem` `Figures::target`). The title's pool and
 /// category budgets follow it (`YOTIKZ_STREAM_FOLLOW=0` leaves them as
-/// [`lower_budget`] set them): lowered while the use is past the system's
-/// budget (where the system moves the card's memory into the PC's, which the
-/// card reads across the bus), 256 MB at most at a time and never under half
-/// the launch's budget (nor 1 GB), and given back 128 MB at a time while the
-/// use stays 768 MB under it, up to the launch's; at most one change in two
-/// seconds. (One of our own runs on an 8 GB card used 6.69 GB on average in
-/// town against a budget of 6.21 GB.)
+/// [`lower_budget`] set them): lowered while the use is past the target,
+/// 256 MB at most at a time and never under half the launch's budget (nor
+/// 1 GB), and given back 128 MB at a time while the use stays 768 MB under
+/// it, up to the launch's; at most one change in two seconds. The target and
+/// not the budget: past the budget the system moves the card's memory into
+/// the PC's, which the card reads across the bus, and a use held at the
+/// budget itself crosses it at every frame's transient memory. (One of our
+/// own runs on an 8 GB card used 6.69 GB on average in town against a
+/// budget of 6.21 GB; a player's RTX 5060 on a PCIe 4.0 board, budget 5.6
+/// GB, was held at 5.60-5.66 GB in use, the budget followed to the
+/// megabyte, at 13 to 20 fps.)
 ///
 /// The system lowers the budget as other programs take the card's memory:
 /// a player's run kept 7.47 GB at the menu and 5.9 GB from the world's
@@ -271,9 +275,9 @@ pub(crate) fn follow_card(system: u64, used: u64, target: u64) {
     }
     let now = NOW.load(Relaxed);
     let least = (full / 2).max(1 << 30).min(full);
-    let want = if used > system {
-        now.saturating_sub((used - system).min(256 << 20)).max(least)
-    } else if used + (768 << 20) < system && now < full {
+    let want = if used > target {
+        now.saturating_sub((used - target).min(256 << 20)).max(least)
+    } else if used + (768 << 20) < target && now < full {
         (now + (128 << 20)).min(full)
     } else {
         now
