@@ -9,8 +9,12 @@
 //! - Settings: every option of `options.ini` ([`options`]) on a row, changed with a click and
 //!   saved at once; the game's graphics (DLSS, FSR, frame generation, Reflex) are in its own menu,
 //!   F10, and the performance panel is F9.
-//! - The window is a launcher's: resizable and maximizable, a picture of the user's behind the home
-//!   page ([`picture`]: chosen, or dropped on the window), the title and PLAY over it.
+//! - The window is a launcher's ([`page`], drawn with Direct2D: [`ui`]): resizable and
+//!   maximizable, tabs down its left side (Play, Settings, Saves, Check, Multiplayer, Report an
+//!   issue, About), a picture of the user's behind every page ([`picture`]: chosen, or dropped on
+//!   the window).
+//! - Report an issue: a new issue on Yotikz's GitHub, written with this PC, the settings and the
+//!   end of the last log ([`report`]).
 //! - Import: everything an earlier Yotikz kept, in one click (options, saves, game settings, key
 //!   bindings, background, DLSS and FSR, caches: [`transfer`]), also offered at a first start; or
 //!   the game's saves another launcher kept, found on this PC or in a folder picked ([`saves`]).
@@ -24,11 +28,13 @@ mod find;
 mod intro;
 mod libraries;
 mod options;
+mod page;
 mod picture;
 mod play;
 mod saves;
 mod system;
 mod transfer;
+mod ui;
 
 use options::{ADDONS, FRAME_RATES, Options, RESOLUTIONS, STREAM_BUDGETS};
 use play::Layout;
@@ -38,13 +44,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use system::{Driver, Pc, Preset};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows_sys::Win32::Graphics::Gdi::{
-    AlphaBlend, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, BeginPaint, BitBlt, CreateCompatibleBitmap,
-    CreateCompatibleDC, CreateDIBSection, CreateFontW, CreateRoundRectRgn, CreateSolidBrush, DIB_RGB_COLORS, DeleteDC,
-    DeleteObject, DrawTextW, EndPaint, FillRect, GRADIENT_FILL_RECT_V, GRADIENT_RECT, GetStockObject, GradientFill, HALFTONE,
-    HBITMAP, HDC, InvalidateRect, NULL_PEN, PAINTSTRUCT, RoundRect, SRCCOPY, SelectClipRgn, SelectObject, SetBkMode,
-    SetBrushOrgEx, SetStretchBltMode, SetTextColor, StretchDIBits, TRIVERTEX,
-};
+use page::{FIRST_SIZE, LEAST_SIZE};
+use windows_sys::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows_sys::Win32::UI::HiDpi::GetDpiForSystem;
@@ -76,6 +77,8 @@ const FIRST_QUESTIONS: u32 = WM_APP + 1;
 /// The timer that moves the animation over the page ([`intro`]), about 60 times a second.
 const INTRO_TIMER: usize = 1;
 const INTRO_FRAME_MS: u32 = 15;
+/// The timer that moves the pages ([`page`]: a tab chosen, a page coming in) while they move.
+const MOVE_TIMER: usize = 2;
 /// The game ended: `wparam` its exit code, `lparam` 1 if it ended as it started.
 const GAME_ENDED: u32 = WM_APP + 2;
 /// The search for other launchers' saves is done (`App::saves_found`).
@@ -88,29 +91,45 @@ enum GameState {
     NotFound,
 }
 
+/// The tabs' pages ([`page::TABS`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum View {
     Home,
     Settings,
+    Saves,
+    Check,
+    Multiplayer,
+    Report,
+    About,
 }
 
 /// What the pointer is over: what a click there does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Hit {
     Play,
-    Settings,
-    Back,
+    /// A tab in the sidebar.
+    Tab(View),
     PickGame,
     Download,
     SetDriver,
     OpenLogs,
+    /// The folder of Yotikz's saves and the game's settings.
+    OpenSaves,
     EditBindings,
     /// Choose a background picture, or remove the one there is.
     Background,
     ClearBackground,
     ImportSaves,
-    /// The check's row: every problem found, in a message.
+    /// The check run again, on its page.
     Check,
+    /// Every problem the check found, in a message (more than its page has room for).
+    CheckList,
+    /// A page of the web.
+    Link(&'static str),
+    /// A new issue on GitHub ([`report`]).
+    Report,
+    /// The animation of what is new in this version, again.
+    WhatsNew,
     /// A settings row, and whether the click goes back a value.
     Row(usize, bool),
     /// The animation's button ([`intro`]): closes it.
@@ -135,6 +154,12 @@ struct App {
     running: bool,
     note: String,
     view: View,
+    /// The tab before, and since when the page is this one: the tab's mark slides from the one
+    /// before, and the page comes in ([`page`]).
+    tab_from: View,
+    tab_since: Instant,
+    /// Until when the pages move, with [`MOVE_TIMER`].
+    moving_until: Instant,
     hover: Option<Hit>,
     /// The window's client area, at 96 dots an inch.
     size: (i32, i32),
@@ -163,6 +188,11 @@ struct Showing {
 }
 
 static APP: Mutex<Option<App>> = Mutex::new(None);
+
+thread_local! {
+    /// The window's drawing, made at its first paint (on the window's thread).
+    static CANVAS: std::cell::RefCell<Option<ui::Canvas>> = const { std::cell::RefCell::new(None) };
+}
 static WINDOW: AtomicUsize = AtomicUsize::new(0);
 
 /// `f` on the app's state.
@@ -258,6 +288,9 @@ fn start() -> Result<(), String> {
         running: false,
         note: String::new(),
         view: View::Home,
+        tab_from: View::Home,
+        tab_since: Instant::now(),
+        moving_until: Instant::now(),
         hover: None,
         size: FIRST_SIZE,
         background: None,
@@ -710,48 +743,9 @@ fn start_game(a: &App) -> Result<std::process::Child, String> {
     play::start(&a.layout, &a.options, pc.map(|p| p.vram_mb), pc.is_some_and(|p| p.amd))
 }
 
-// --- Drawing -------------------------------------------------------------------------------
+// --- Places --------------------------------------------------------------------------------
 //
-// A launcher's page: the background picture over the whole window (the user's, cut to cover it,
-// or a dark gradient), shaded so text stays legible; a bar along the top with the name and the
-// buttons; the title, the green PLAY and the note at the bottom left; this PC's state on a
-// see-through card at the bottom right. Settings is a see-through panel over the same background.
-// Every place is worked out from the window's size (in pixels at 96 dots an inch, `App::size`), so
-// the window can be resized and maximized.
-
-/// The window's client area at its first showing, and the least it can be made, at 96 dots an
-/// inch.
-const FIRST_SIZE: (i32, i32) = (1120, 700);
-const LEAST_SIZE: (i32, i32) = (900, 600);
-/// Between the page's edges and what is on it.
-const EDGE: i32 = 48;
-/// The bar along the top.
-const BAR_H: i32 = 64;
-
-const fn rgb(r: u32, g: u32, b: u32) -> u32 {
-    r | g << 8 | b << 16
-}
-const BACK_TOP: [u16; 3] = [17, 23, 36];
-const BACK_BOTTOM: [u16; 3] = [5, 7, 11];
-const BLACK: u32 = rgb(0, 0, 0);
-const WHITE: u32 = rgb(240, 244, 250);
-const SOFT: u32 = rgb(190, 199, 214);
-const DIM: u32 = rgb(140, 150, 168);
-const GREEN: u32 = rgb(34, 197, 94);
-const GREEN_HOT: u32 = rgb(74, 222, 128);
-const GREY: u32 = rgb(70, 78, 92);
-const INK: u32 = rgb(5, 22, 12);
-const BLUE: u32 = rgb(96, 170, 245);
-const WARN: u32 = rgb(240, 182, 84);
-
-const DT_LEFT: u32 = 0x0;
-const DT_CENTER: u32 = 0x1;
-const DT_RIGHT: u32 = 0x2;
-const DT_VCENTER: u32 = 0x4;
-const DT_SINGLELINE: u32 = 0x20;
-const DT_NOPREFIX: u32 = 0x800;
-const DT_PATH_ELLIPSIS: u32 = 0x4000;
-const DT_END_ELLIPSIS: u32 = 0x8000;
+// The pages, where things are on them and their drawing are [`page`]'s, at 96 dots an inch.
 
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(Some(0)).collect()
@@ -771,400 +765,6 @@ fn scaled(v: i32) -> i32 {
 /// A length in the screen's pixels at 96 dots an inch.
 fn unscaled(v: i32) -> i32 {
     v * 96 / dpi()
-}
-
-fn rect(at: [i32; 4]) -> RECT {
-    RECT { left: scaled(at[0]), top: scaled(at[1]), right: scaled(at[2]), bottom: scaled(at[3]) }
-}
-
-/// # Safety
-/// `dc` is a device context to draw into.
-unsafe fn fill(dc: HDC, at: [i32; 4], colour: u32, round: i32) {
-    unsafe {
-        let r = rect(at);
-        let brush = CreateSolidBrush(colour);
-        if round == 0 {
-            FillRect(dc, &r, brush);
-        } else {
-            let old_brush = SelectObject(dc, brush);
-            let old_pen = SelectObject(dc, GetStockObject(NULL_PEN));
-            RoundRect(dc, r.left, r.top, r.right + 1, r.bottom + 1, scaled(round), scaled(round));
-            SelectObject(dc, old_pen);
-            SelectObject(dc, old_brush);
-        }
-        DeleteObject(brush);
-    }
-}
-
-/// A 32-bit picture `w` x `h` for [`AlphaBlend`] whose pixels `pixel` gives (premultiplied blue,
-/// green, red, alpha, by column and row), in a device context of its own: the context and the
-/// bitmap, to be deleted after.
-///
-/// # Safety
-/// `dc` is a device context to make a compatible one of.
-unsafe fn layer(dc: HDC, w: i32, h: i32, pixel: impl Fn(i32, i32) -> [u8; 4]) -> (HDC, HBITMAP) {
-    unsafe {
-        let info = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: w,
-                biHeight: -h,
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB,
-                ..std::mem::zeroed()
-            },
-            ..std::mem::zeroed()
-        };
-        let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
-        let bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, std::ptr::null_mut(), 0);
-        if !bits.is_null() {
-            let pixels = std::slice::from_raw_parts_mut(bits.cast::<[u8; 4]>(), (w * h) as usize);
-            for y in 0..h {
-                for x in 0..w {
-                    pixels[(y * w + x) as usize] = pixel(x, y);
-                }
-            }
-        }
-        let mem = CreateCompatibleDC(dc);
-        SelectObject(mem, bitmap);
-        (mem, bitmap)
-    }
-}
-
-/// How [`AlphaBlend`] lays a premultiplied picture over another.
-const OVER: BLENDFUNCTION = BLENDFUNCTION { BlendOp: 0, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: 1 };
-
-/// Lays `colour` over `r` (pixels) at `alpha` of 255, its corners rounded by `round` pixels.
-///
-/// # Safety
-/// `dc` is a device context to draw into.
-unsafe fn shade_px(dc: HDC, r: RECT, colour: u32, alpha: u8, round: i32) {
-    unsafe {
-        let a = u32::from(alpha);
-        let c = |shift: u32| ((colour >> shift & 0xFF) * a / 255) as u8;
-        let (src, bitmap) = layer(dc, 1, 1, |_, _| [c(16), c(8), c(0), alpha]);
-        let clip = (round > 0).then(|| {
-            let region = CreateRoundRectRgn(r.left, r.top, r.right + 1, r.bottom + 1, round, round);
-            SelectClipRgn(dc, region);
-            region
-        });
-        AlphaBlend(dc, r.left, r.top, r.right - r.left, r.bottom - r.top, src, 0, 0, 1, 1, OVER);
-        if let Some(region) = clip {
-            SelectClipRgn(dc, std::ptr::null_mut());
-            DeleteObject(region);
-        }
-        DeleteDC(src);
-        DeleteObject(bitmap);
-    }
-}
-
-/// [`shade_px`] at a place at 96 dots an inch.
-///
-/// # Safety
-/// `dc` is a device context to draw into.
-unsafe fn shade(dc: HDC, at: [i32; 4], colour: u32, alpha: u8, round: i32) {
-    unsafe { shade_px(dc, rect(at), colour, alpha, scaled(round)) };
-}
-
-/// Black over `r` (pixels), from `from` of 255 to `to` along it: top to bottom (`down`) or left to
-/// right.
-///
-/// # Safety
-/// `dc` is a device context to draw into.
-unsafe fn fade_px(dc: HDC, r: RECT, from: u8, to: u8, down: bool) {
-    unsafe {
-        let alpha = |i: i32| (i32::from(from) + (i32::from(to) - i32::from(from)) * i / 255) as u8;
-        let (w, h) = if down { (1, 256) } else { (256, 1) };
-        let (src, bitmap) = layer(dc, w, h, |x, y| [0, 0, 0, alpha(if down { y } else { x })]);
-        AlphaBlend(dc, r.left, r.top, r.right - r.left, r.bottom - r.top, src, 0, 0, w, h, OVER);
-        DeleteDC(src);
-        DeleteObject(bitmap);
-    }
-}
-
-/// # Safety
-/// `dc` is a device context to draw into.
-unsafe fn text(dc: HDC, what: &str, at: [i32; 4], size: i32, weight: i32, colour: u32, format: u32) {
-    unsafe {
-        let face = wide("Segoe UI");
-        let font = CreateFontW(-scaled(size), 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5, 0, face.as_ptr());
-        let old = SelectObject(dc, font);
-        SetTextColor(dc, colour);
-        let mut r = rect(at);
-        let w = wide(what);
-        DrawTextW(dc, w.as_ptr(), -1, &mut r, format | DT_SINGLELINE | DT_NOPREFIX | DT_VCENTER);
-        SelectObject(dc, old);
-        DeleteObject(font);
-    }
-}
-
-/// The background at one size, drawn once and copied at each paint: the picture (or the
-/// gradient) with its shades. Made again when the window's size or the picture changes.
-struct Backdrop {
-    key: (u64, i32, i32),
-    dc: HDC,
-    bitmap: HBITMAP,
-}
-
-thread_local! {
-    static BACKDROP: std::cell::RefCell<Option<Backdrop>> = const { std::cell::RefCell::new(None) };
-}
-
-/// Copies the background, `w` x `h` pixels, into `dc`, drawing it first if it is not drawn at
-/// this size with this picture.
-///
-/// # Safety
-/// `dc` is a device context at least `w` x `h`.
-unsafe fn backdrop(dc: HDC, w: i32, h: i32, a: &App) {
-    BACKDROP.with(|cell| {
-        let mut held = cell.borrow_mut();
-        let key = (a.background_number, w, h);
-        // SAFETY: the held context and bitmap are ours; the new ones are made for `dc`.
-        unsafe {
-            if held.as_ref().is_some_and(|b| b.key != key)
-                && let Some(old) = held.take()
-            {
-                DeleteDC(old.dc);
-                DeleteObject(old.bitmap);
-            }
-            if held.is_none() {
-                let mem = CreateCompatibleDC(dc);
-                let bitmap = CreateCompatibleBitmap(dc, w, h);
-                SelectObject(mem, bitmap);
-                draw_backdrop(mem, w, h, a.background.as_deref());
-                *held = Some(Backdrop { key, dc: mem, bitmap });
-            }
-            if let Some(b) = held.as_ref() {
-                BitBlt(dc, 0, 0, w, h, b.dc, 0, 0, SRCCOPY);
-            }
-        }
-    });
-}
-
-/// # Safety
-/// `dc` is a device context `w` x `h`.
-unsafe fn draw_backdrop(dc: HDC, w: i32, h: i32, picture: Option<&picture::Picture>) {
-    unsafe {
-        match picture {
-            Some(p) => {
-                let (x, y, cw, ch) = picture::cover(p.width, p.height, w as u32, h as u32);
-                let info = BITMAPINFO {
-                    bmiHeader: BITMAPINFOHEADER {
-                        biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                        biWidth: p.width as i32,
-                        biHeight: -(p.height as i32),
-                        biPlanes: 1,
-                        biBitCount: 32,
-                        biCompression: BI_RGB,
-                        ..std::mem::zeroed()
-                    },
-                    ..std::mem::zeroed()
-                };
-                SetStretchBltMode(dc, HALFTONE);
-                SetBrushOrgEx(dc, 0, 0, std::ptr::null_mut());
-                StretchDIBits(
-                    dc,
-                    0,
-                    0,
-                    w,
-                    h,
-                    x as i32,
-                    y as i32,
-                    cw as i32,
-                    ch as i32,
-                    p.bgra.as_ptr().cast(),
-                    &info,
-                    DIB_RGB_COLORS,
-                    SRCCOPY,
-                );
-            }
-            None => {
-                let vertex = |x: i32, y: i32, c: [u16; 3]| TRIVERTEX { x, y, Red: c[0] << 8, Green: c[1] << 8, Blue: c[2] << 8, Alpha: 0 };
-                let ends = [vertex(0, 0, BACK_TOP), vertex(w, h, BACK_BOTTOM)];
-                let mesh = GRADIENT_RECT { UpperLeft: 0, LowerRight: 1 };
-                GradientFill(dc, ends.as_ptr(), 2, std::ptr::from_ref(&mesh).cast(), 1, GRADIENT_FILL_RECT_V);
-            }
-        }
-        // Shades: the bar's along the top, the lower part darkening to the bottom, and the left
-        // side, where the title, PLAY and the note stand.
-        fade_px(dc, RECT { left: 0, top: 0, right: w, bottom: scaled(BAR_H) * 2 }, 170, 0, true);
-        fade_px(dc, RECT { left: 0, top: h * 2 / 5, right: w, bottom: h }, 0, 235, true);
-        fade_px(dc, RECT { left: 0, top: 0, right: w * 3 / 5, bottom: h }, 150, 0, false);
-    }
-}
-
-/// Where things are on the home page, at 96 dots an inch, for a page `w` x `h`.
-struct Home {
-    saves: [i32; 4],
-    background: [i32; 4],
-    settings: [i32; 4],
-    title: [i32; 4],
-    subtitle: [i32; 4],
-    play: [i32; 4],
-    note: [i32; 4],
-    card: [i32; 4],
-    rows: [[i32; 4]; 5],
-    logs: [i32; 4],
-}
-
-fn home(w: i32, h: i32) -> Home {
-    let bottom = h - 40;
-    let card_w = 460.min(w / 2 - EDGE);
-    let card = [w - EDGE - card_w, bottom - 232, w - EDGE, bottom - 24];
-    let rows = std::array::from_fn(|i| {
-        let y = card[1] + 14 + i as i32 * 36;
-        [card[0] + 20, y, card[2] - 20, y + 36]
-    });
-    let play = [EDGE, bottom - 112, EDGE + 300, bottom - 40];
-    Home {
-        saves: [w - EDGE - 464, 16, w - EDGE - 312, 48],
-        background: [w - EDGE - 300, 16, w - EDGE - 148, 48],
-        settings: [w - EDGE - 136, 16, w - EDGE, 48],
-        title: [EDGE - 4, play[1] - 170, card[0] - 16, play[1] - 82],
-        subtitle: [EDGE, play[1] - 82, card[0] - 16, play[1] - 50],
-        play,
-        note: [EDGE, bottom - 30, card[0] - 16, bottom],
-        card,
-        rows,
-        logs: [w - EDGE - 160, bottom - 16, w - EDGE, bottom + 8],
-    }
-}
-
-/// Where things are on the settings page, for a page `w` x `h`: the panel, the back button, and
-/// each row's place.
-struct SettingsPage {
-    panel: [i32; 4],
-    back: [i32; 4],
-    rows: Vec<[i32; 4]>,
-    /// Where a row's value is, across: its left and right.
-    value: (i32, i32),
-}
-
-const ROWS: usize = 12;
-const ROW_H: i32 = 34;
-
-fn settings_page(w: i32, h: i32) -> SettingsPage {
-    let pw = 880.min(w - 2 * EDGE);
-    let ph = 76 + ROWS as i32 * ROW_H + 44;
-    let x = (w - pw) / 2;
-    let y = (BAR_H + 8).max((h - ph) / 2);
-    let rows = (0..ROWS).map(|i| [x + 24, y + 70 + i as i32 * ROW_H, x + pw - 24, y + 70 + (i as i32 + 1) * ROW_H - 4]).collect();
-    SettingsPage {
-        panel: [x, y, x + pw, y + ph],
-        back: [w - EDGE - 136, 16, w - EDGE, 48],
-        rows,
-        value: (x + pw * 55 / 100, x + pw - 24),
-    }
-}
-
-/// Where each thing a click acts on is, on the view shown.
-fn targets(a: &App) -> Vec<(Hit, [i32; 4])> {
-    let (w, h) = a.size;
-    let mut t = Vec::new();
-    match a.view {
-        View::Home => {
-            let g = home(w, h);
-            t.push((Hit::Settings, g.settings));
-            t.push((Hit::Background, g.background));
-            t.push((Hit::ImportSaves, g.saves));
-            t.push((Hit::Play, g.play));
-            t.push((Hit::OpenLogs, g.logs));
-            if a.checks.is_some() {
-                t.push((Hit::Check, g.rows[4]));
-            }
-            if a.game != GameState::Searching {
-                t.push((Hit::PickGame, g.rows[0]));
-            }
-            if !a.absent.is_empty() && a.downloading.is_none() {
-                t.push((Hit::Download, g.rows[2]));
-            }
-            if matches!(a.driver, Some(Driver::NeedsAdmin | Driver::Failed)) {
-                t.push((Hit::SetDriver, g.rows[3]));
-            }
-        }
-        View::Settings => {
-            let g = settings_page(w, h);
-            t.push((Hit::Back, g.back));
-            let mid = (g.value.0 + g.value.1) / 2;
-            for (i, r) in g.rows.iter().enumerate() {
-                match i {
-                    9 => t.push((Hit::EditBindings, *r)),
-                    10 => t.push((Hit::PickGame, *r)),
-                    11 => {
-                        if a.background.is_some() {
-                            t.push((Hit::ClearBackground, [g.value.0, r[1], mid, r[3]]));
-                        }
-                        t.push((Hit::Background, [mid, r[1], r[2], r[3]]));
-                    }
-                    _ => {
-                        t.push((Hit::Row(i, true), [r[0], r[1], mid, r[3]]));
-                        t.push((Hit::Row(i, false), [mid, r[1], r[2], r[3]]));
-                    }
-                }
-            }
-        }
-    }
-    t
-}
-
-fn hit_at(a: &App, x: i32, y: i32) -> Option<Hit> {
-    // Under the animation only its button is clicked.
-    let targets = match &a.intro {
-        Some(showing) => vec![(Hit::CloseIntro, intro_place(a, showing).1)],
-        None => targets(a),
-    };
-    targets
-        .into_iter()
-        .find(|(_, at)| {
-            let r = rect(*at);
-            x >= r.left && x < r.right && y >= r.top && y < r.bottom
-        })
-        .map(|(h, _)| h)
-}
-
-/// A settings row: its name, its value, and what it does.
-fn row(a: &App, i: usize) -> (&'static str, String, &'static str) {
-    let o = &a.options;
-    let vram = a.pc.as_ref().map(|p| p.vram_mb);
-    match i {
-        0 => ("Console the game sees", if o.series_s { "Series S" } else { "Series X" }.to_owned(), "Series S takes less memory"),
-        1 => (
-            "Output size",
-            o.resolution.clone().unwrap_or_else(|| "Game's own".to_owned()),
-            "smaller costs the card less; the wide ones for ultrawide screens",
-        ),
-        2 => ("Frame-rate cap", format!("{} fps", o.frame_rate), "30 is the game's own"),
-        3 => (
-            "Texture budget",
-            match (o.stream_budget, play::stream_budget(o, vram, o.frame_generation)) {
-                (Some(mb), _) => format!("{mb} MB"),
-                (None, Some(mb)) => format!("Auto ({mb} MB)"),
-                (None, None) => "Game's own".to_owned(),
-            },
-            "auto keeps an 8 GB card under its budget",
-        ),
-        4 => ("Frame generation", if o.frame_generation { "On at start" } else { "Off" }.to_owned(), "F10 turns it on or off in the game"),
-        5 => ("Intro video", if o.intro { "Play" } else { "Skip" }.to_owned(), ""),
-        6 => ("Mouse and keyboard", if o.mouse_keyboard { "On" } else { "Off (pads only)" }.to_owned(), ""),
-        7 => (
-            "Add-ons you own",
-            match o.licenses.len() {
-                0 => "None".to_owned(),
-                n if n == ADDONS.len() => "All".to_owned(),
-                _ => o.licenses.join(", "),
-            },
-            "only those on your own account",
-        ),
-        8 => ("Display", if o.fullscreen { "Full screen" } else { "Window" }.to_owned(), "Alt+Enter switches in the game"),
-        9 => ("Key bindings", "Edit".to_owned(), "bindings.ini, in Notepad"),
-        10 => ("Game folder", if o.game_dir.is_empty() { "Choose".to_owned() } else { o.game_dir.clone() }, ""),
-        _ => (
-            "Background picture",
-            if a.background.is_some() { "Change".to_owned() } else { "Choose".to_owned() },
-            "or drop a picture on the window",
-        ),
-    }
 }
 
 /// The next (or, `back`, the previous) value of settings row `i`.
@@ -1201,260 +801,125 @@ fn step(o: &mut Options, i: usize, back: bool) {
     }
 }
 
-/// # Safety
-/// `dc` is a device context the size of the client area, `w` x `h` pixels.
-unsafe fn paint(dc: HDC, w: i32, h: i32, a: &App) {
-    let hover = a.hover;
-    let (pw, ph) = a.size;
-    unsafe {
-        backdrop(dc, w, h, a);
-        SetBkMode(dc, 1);
-        // A thin green line along the top, PLAY's colour, and the name.
-        fill(dc, [0, 0, pw, 3], GREEN, 0);
-        text(dc, "YOTIKZ", [EDGE, 0, EDGE + 200, BAR_H], 20, 900, WHITE, DT_LEFT);
-        let button = |at: [i32; 4], label: &str, hit: Hit| {
-            shade(dc, at, WHITE, if hover == Some(hit) { 64 } else { 30 }, 8);
-            text(dc, label, at, 14, 600, WHITE, DT_CENTER);
-        };
-        match a.view {
-            View::Home => {
-                let g = home(pw, ph);
-                button(g.saves, "Import", Hit::ImportSaves);
-                button(g.background, "Background", Hit::Background);
-                button(g.settings, "Settings", Hit::Settings);
-                text(dc, "YOTIKZ", g.title, 76, 900, WHITE, DT_LEFT);
-                text(dc, "Compatibility layer, made for average PCs", g.subtitle, 17, 400, SOFT, DT_LEFT | DT_END_ELLIPSIS);
-                let (label, ready) = if a.running {
-                    ("RUNNING", false)
-                } else if a.downloading.is_some() {
-                    ("DOWNLOADING...", false)
-                } else {
-                    match a.game {
-                        GameState::Searching => ("SEARCHING...", false),
-                        GameState::NotFound => ("GAME NOT FOUND", false),
-                        GameState::Found => ("PLAY", true),
-                    }
-                };
-                if ready {
-                    fill(dc, g.play, if hover == Some(Hit::Play) { GREEN_HOT } else { GREEN }, 12);
-                    text(dc, label, g.play, 28, 800, INK, DT_CENTER);
-                } else {
-                    shade(dc, g.play, GREY, 200, 12);
-                    text(dc, label, g.play, 22, 800, SOFT, DT_CENTER);
-                }
-                let note = if !a.note.is_empty() {
-                    a.note.as_str()
-                } else if ready {
-                    "Ready. The first start prepares the game's shaders while it loads; later starts reuse them."
-                } else {
-                    ""
-                };
-                text(dc, note, g.note, 13, 400, SOFT, DT_LEFT | DT_END_ELLIPSIS);
-                // This PC's state, on a see-through card.
-                shade(dc, g.card, BLACK, 150, 14);
-                let pc = a.pc.as_ref();
-                let rows: [(&str, String, u32, Option<Hit>); 5] = [
-                    (
-                        "Game",
-                        match a.game {
-                            GameState::Searching => "Looking for the game on this PC...".to_owned(),
-                            GameState::Found => a.options.game_dir.clone(),
-                            GameState::NotFound => "Not found: click to choose its program".to_owned(),
-                        },
-                        if a.game == GameState::NotFound { WARN } else { WHITE },
-                        Some(Hit::PickGame),
-                    ),
-                    (
-                        "This PC",
-                        pc.map_or_else(
-                            || "Reading the graphics card...".to_owned(),
-                            |p| {
-                                // The card's name without its maker's, which the row has no room for.
-                                let card = ["NVIDIA GeForce ", "NVIDIA ", "AMD Radeon ", "AMD ", "Intel(R) "]
-                                    .iter()
-                                    .find_map(|maker| p.card.strip_prefix(maker))
-                                    .unwrap_or(if p.card.is_empty() { "Graphics card" } else { &p.card });
-                                format!(
-                                    "{card} \u{b7} {:.0} GB \u{b7} {:.0} GB RAM \u{b7} {}",
-                                    p.vram_mb as f64 / 1024.0,
-                                    p.ram_mb as f64 / 1024.0,
-                                    a.preset.name()
-                                )
-                            },
-                        ),
-                        WHITE,
-                        None,
-                    ),
-                    (
-                        "DLSS / FSR",
-                        match (&a.downloading, a.absent.is_empty()) {
-                            (Some(p), _) => format!("Downloading {p}"),
-                            (None, true) => "DLSS, Streamline and FSR ready".to_owned(),
-                            (None, false) => format!("Missing: {}  -  click to download", a.absent.join(", ")),
-                        },
-                        if a.absent.is_empty() { WHITE } else { WARN },
-                        Some(Hit::Download),
-                    ),
-                    (
-                        "Driver",
-                        match a.driver {
-                            None => "Checking...".to_owned(),
-                            Some(Driver::Set) => "NVIDIA shader heap setting set".to_owned(),
-                            Some(Driver::NeedsAdmin) => "Setting needed: click to set it (administrator)".to_owned(),
-                            Some(Driver::Failed) => "Setting not read: click to try as administrator".to_owned(),
-                            Some(Driver::NotNvidia) => match pc {
-                                Some(p) if p.amd && a.options.amd_compatibility => {
-                                    "AMD card: shaders made as on NVIDIA's, which its driver takes".to_owned()
-                                }
-                                Some(p) if p.amd => "AMD card: AMD's own waves (amd_compatibility off)".to_owned(),
-                                _ => "Not an NVIDIA card: nothing to set".to_owned(),
-                            },
-                        },
-                        if matches!(a.driver, Some(Driver::NeedsAdmin | Driver::Failed)) { WARN } else { WHITE },
-                        Some(Hit::SetDriver),
-                    ),
-                    (
-                        "Check",
-                        match a.checks.as_deref() {
-                            None => "Checking the install...".to_owned(),
-                            Some([]) => "No problem found".to_owned(),
-                            Some([one]) => one.text.clone(),
-                            Some([first, rest @ ..]) => format!("{}  (+{} more: click)", first.text, rest.len()),
-                        },
-                        if a.checks.as_ref().is_some_and(|c| !c.is_empty()) { WARN } else { WHITE },
-                        Some(Hit::Check),
-                    ),
-                ];
-                for (i, (label, value, colour, hit)) in rows.iter().enumerate() {
-                    let r = g.rows[i];
-                    let over = hit.is_some() && hover == *hit;
-                    text(dc, label, [r[0], r[1], r[0] + 96, r[3]], 12, 700, DIM, DT_LEFT);
-                    let format = if i == 0 { DT_LEFT | DT_PATH_ELLIPSIS } else { DT_LEFT | DT_END_ELLIPSIS };
-                    let colour = if over { BLUE } else { *colour };
-                    text(dc, value, [r[0] + 100, r[1], r[2], r[3]], 13, if over { 700 } else { 400 }, colour, format);
-                }
-                let logs = if hover == Some(Hit::OpenLogs) { BLUE } else { DIM };
-                text(dc, "Open logs", g.logs, 12, 600, logs, DT_RIGHT);
-            }
-            View::Settings => {
-                let g = settings_page(pw, ph);
-                button(g.back, "Back", Hit::Back);
-                shade(dc, g.panel, BLACK, 190, 16);
-                let p = g.panel;
-                text(dc, "Settings", [p[0] + 28, p[1] + 14, p[2] - 28, p[1] + 58], 24, 800, WHITE, DT_LEFT);
-                let (v0, v1) = g.value;
-                for (i, &r) in g.rows.iter().enumerate() {
-                    let (name, value, what) = row(a, i);
-                    let over = matches!(hover, Some(Hit::Row(n, _)) if n == i)
-                        || (i == 9 && hover == Some(Hit::EditBindings))
-                        || (i == 10 && hover == Some(Hit::PickGame))
-                        || (i == 11 && matches!(hover, Some(Hit::Background | Hit::ClearBackground)));
-                    if over {
-                        shade(dc, [r[0] - 8, r[1], r[2] + 8, r[3]], WHITE, 22, 8);
-                    }
-                    text(dc, name, [r[0], r[1], r[0] + 210, r[3]], 14, 600, WHITE, DT_LEFT);
-                    text(dc, what, [r[0] + 214, r[1], v0 - 8, r[3]], 12, 400, DIM, DT_LEFT | DT_END_ELLIPSIS);
-                    match i {
-                        0..=8 => {
-                            text(dc, "<", [v0, r[1], v0 + 20, r[3]], 15, 700, BLUE, DT_LEFT);
-                            text(dc, ">", [v1 - 20, r[1], v1, r[3]], 15, 700, BLUE, DT_RIGHT);
-                            text(dc, &value, [v0 + 20, r[1], v1 - 20, r[3]], 14, 600, GREEN, DT_CENTER);
-                        }
-                        11 => {
-                            if a.background.is_some() {
-                                let colour = if hover == Some(Hit::ClearBackground) { WARN } else { DIM };
-                                text(dc, "Remove", [v0, r[1], (v0 + v1) / 2, r[3]], 13, 600, colour, DT_LEFT);
-                            }
-                            text(dc, &value, [(v0 + v1) / 2, r[1], v1, r[3]], 13, 600, BLUE, DT_RIGHT);
-                        }
-                        _ => {
-                            let format = if i == 10 { DT_RIGHT | DT_PATH_ELLIPSIS } else { DT_RIGHT };
-                            text(dc, &value, [v0 - 120, r[1], v1, r[3]], 13, 600, BLUE, format);
-                        }
-                    }
-                }
-                text(
-                    dc,
-                    "Saved at once. The upscaler, its mode, Reflex and the rest of the game's graphics are in its own menu: F10.",
-                    [p[0] + 28, p[3] - 40, p[2] - 28, p[3] - 12],
-                    12,
-                    400,
-                    SOFT,
-                    DT_LEFT | DT_END_ELLIPSIS,
-                );
-            }
+/// Shows tab `view`'s page: the tab's mark slides to it and the page comes in.
+fn show_tab(hwnd: HWND, view: View) {
+    let changed = app(|a| {
+        let changed = a.view != view;
+        if changed {
+            a.tab_from = a.view;
+            a.view = view;
+            a.tab_since = Instant::now();
         }
-        if let Some(showing) = &a.intro {
-            paint_intro(dc, a, showing);
-        }
+        changed
+    });
+    if changed {
+        moving(hwnd, Duration::from_millis(page::TAB_MS as u64 + 40));
     }
 }
 
-/// The height of a line of the animation's card.
-const INTRO_ROW: i32 = 52;
-
-/// Where the animation's card sits once risen, and its button.
-fn intro_place(a: &App, showing: &Showing) -> ([i32; 4], [i32; 4]) {
-    let (pw, ph) = a.size;
-    let lines = intro::content(showing.kind).3.len() as i32;
-    let w = 620.min(pw - 2 * EDGE);
-    let h = 190 + lines * INTRO_ROW;
-    let (x, y) = ((pw - w) / 2, (ph - h) / 2);
-    let foot = y + h - 22;
-    ([x, y, x + w, y + h], [x + w - 32 - 150, foot - 40, x + w - 32, foot])
+/// Has the pages drawn again about 60 times a second for `long` from now.
+fn moving(hwnd: HWND, long: Duration) {
+    app(|a| a.moving_until = a.moving_until.max(Instant::now() + long));
+    // SAFETY: the app's own window, on its thread.
+    unsafe { SetTimer(hwnd, MOVE_TIMER, INTRO_FRAME_MS, None) };
 }
 
-/// The animation over the page ([`intro`]) where it is now: the page dimmed, the card risen into
-/// place, its heading, its lines coming in one after the other, and its button.
-///
-/// # Safety
-/// `dc` is a device context to draw into.
-unsafe fn paint_intro(dc: HDC, a: &App, showing: &Showing) {
-    /// The card's colour, which its text comes in from.
-    const CARD: u32 = rgb(14, 20, 31);
-    let (pw, ph) = a.size;
-    let (kicker, title, subtitle, items) = intro::content(showing.kind);
-    let ms = |since: Instant| since.elapsed().as_secs_f32() * 1000.0;
-    let k = intro::look(ms(showing.began), items.len(), showing.closing.map(ms));
-    if k.dim <= 0.0 {
-        return;
-    }
-    let ink = |colour: u32, share: f32| intro::mix(CARD, colour, share);
-    // The card rises 28 into place.
-    let rise = ((1.0 - k.card) * 28.0).round() as i32;
-    let ([x, y, right, bottom], button) = intro_place(a, showing);
-    let (w, h, y) = (right - x, bottom - y, y + rise);
-    let button = [button[0], button[1] + rise, button[2], button[3] + rise];
-    unsafe {
-        shade(dc, [0, 0, pw, ph], BLACK, (k.dim * 170.0) as u8, 0);
-        shade(dc, [x, y, x + w, y + h], CARD, (k.card * 240.0) as u8, 16);
-        shade(dc, [x + 24, y, x + w - 24, y + 3], GREEN, (k.card * 255.0) as u8, 0);
-        // The heading settles 10 down into place.
-        let lift = ((1.0 - k.heading) * 10.0).round() as i32;
-        let left = DT_LEFT | DT_END_ELLIPSIS;
-        text(dc, kicker, [x + 32, y + 24 + lift, x + w - 32, y + 42 + lift], 12, 800, ink(GREEN, k.heading), left);
-        text(dc, title, [x + 32, y + 44 + lift, x + w - 32, y + 80 + lift], 26, 800, ink(WHITE, k.heading), left);
-        text(dc, subtitle, [x + 32, y + 82 + lift, x + w - 32, y + 102 + lift], 13, 400, ink(SOFT, k.heading), left);
-        for (i, (item, &share)) in items.iter().zip(&k.items).enumerate() {
-            if share <= 0.0 {
-                continue;
-            }
-            let top = y + 122 + i as i32 * INTRO_ROW;
-            // Each line slides 18 in from the left as it comes.
-            let dx = ((1.0 - share) * 18.0).round() as i32;
-            fill(dc, [x + 34 + dx, top + 11, x + 42 + dx, top + 19], ink(GREEN, share), 4);
-            text(dc, item.title, [x + 54 + dx, top, x + w - 32, top + 24], 15, 700, ink(WHITE, share), left);
-            text(dc, item.line, [x + 54 + dx, top + 23, x + w - 32, top + 43], 13, 400, ink(SOFT, share), left);
+/// Opens a new issue on Yotikz's GitHub in the browser, already written ([`report_body`]), and the
+/// logs' folder, to drag the whole log into it.
+fn report(hwnd: HWND) {
+    let (body, logs) = app(|a| (report_body(a), a.layout.logs()));
+    let url = format!("{}/issues/new?body={}", page::REPOSITORY, encoded(&body));
+    open(hwnd, Path::new(&url), None);
+    let _ = std::fs::create_dir_all(&logs);
+    open(hwnd, &logs, None);
+}
+
+/// How long an issue's text may be once encoded into its address: browsers and GitHub take
+/// longer, but Windows passes an address to the browser whole only up to about this.
+const REPORT_MOST: usize = 6000;
+
+/// An issue's text: a place for what happened, this PC, the settings, and as much of the end of
+/// the last log as the address has room for, with the user's folder taken out of its paths.
+fn report_body(a: &App) -> String {
+    let o = &a.options;
+    let pc = a.pc.as_ref();
+    let mut body = format!(
+        "**What happened**\n\n(What you did, what you saw, and when.)\n\n**This PC**\n\n\
+         - Yotikz {}\n- Graphics card: {}\n- Video memory: {} MB\n- Memory: {} MB\n- Driver setting: {:?}\n\n\
+         **Settings**\n\n- Console: {}\n- Output size: {}\n- Frame-rate cap: {}\n- Texture budget: {}\n\
+         - Frame generation at start: {}\n- Display: {}\n- Missing libraries: {}\n\n",
+        intro::RELEASE,
+        pc.map_or("?", |p| p.card.as_str()),
+        pc.map_or(0, |p| p.vram_mb),
+        pc.map_or(0, |p| p.ram_mb),
+        a.driver,
+        if o.series_s { "Series S" } else { "Series X" },
+        o.resolution.as_deref().unwrap_or("game's own"),
+        o.frame_rate,
+        o.stream_budget.map_or_else(|| "auto".to_owned(), |mb| format!("{mb} MB")),
+        o.frame_generation,
+        if o.fullscreen { "full screen" } else { "window" },
+        if a.absent.is_empty() { "none".to_owned() } else { a.absent.join(", ") },
+    );
+    let log = std::fs::read_to_string(a.layout.log()).unwrap_or_default();
+    let profile = std::env::var("USERPROFILE").unwrap_or_default();
+    let head = "**End of the last log** (the whole log is play.log in the logs folder: drag it here)\n\n```\n";
+    let room = REPORT_MOST.saturating_sub(encoded(&body).len() + encoded(head).len() + encoded("```\n").len());
+    let mut tail: Vec<String> = Vec::new();
+    let mut used = 0;
+    for line in log.lines().rev() {
+        let line = without(line, &profile, "%USERPROFILE%");
+        let cost = encoded(&line).len() + 3;
+        if used + cost > room {
+            break;
         }
-        // The button that closes it, last, once the lines are in.
-        if k.button > 0.0 {
-            let hot = a.hover == Some(Hit::CloseIntro);
-            shade(dc, button, if hot { GREEN_HOT } else { GREEN }, (k.button * 255.0) as u8, 10);
-            text(dc, "Continue", button, 16, 800, intro::mix(GREEN, INK, k.button), DT_CENTER);
-            let hint = [x + 32, button[1], button[0] - 16, button[3]];
-            text(dc, "or press Enter", hint, 12, 400, ink(DIM, k.button), DT_RIGHT);
+        used += cost;
+        tail.push(line);
+    }
+    if !tail.is_empty() {
+        tail.reverse();
+        body.push_str(head);
+        for line in tail {
+            body.push_str(&line);
+            body.push('\n');
+        }
+        body.push_str("```\n");
+    }
+    body
+}
+
+/// `text` with `what` (any case) put as `with`.
+fn without(text: &str, what: &str, with: &str) -> String {
+    if what.is_empty() {
+        return text.to_owned();
+    }
+    let (lower, what) = (text.to_lowercase(), what.to_lowercase());
+    // (Lowered, a text keeps its places only if no letter changed its length; else it is left.)
+    if lower.len() != text.len() {
+        return text.to_owned();
+    }
+    let mut out = String::new();
+    let mut at = 0;
+    while let Some(found) = lower[at..].find(&what) {
+        out.push_str(&text[at..at + found]);
+        out.push_str(with);
+        at += found + what.len();
+    }
+    out.push_str(&text[at..]);
+    out
+}
+
+/// `text` for an address's query: every byte but letters, digits and `-_.~` as `%XX`.
+fn encoded(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() * 3);
+    for b in text.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
         }
     }
+    out
 }
 
 // --- The window ----------------------------------------------------------------------------
@@ -1624,8 +1089,15 @@ fn more_first_questions(hwnd: HWND) {
 fn click(hwnd: HWND, hit: Hit) {
     match hit {
         Hit::Play => play(hwnd),
-        Hit::Settings => app(|a| a.view = View::Settings),
-        Hit::Back => app(|a| a.view = View::Home),
+        Hit::Tab(view) => show_tab(hwnd, view),
+        Hit::Link(url) => open(hwnd, Path::new(url), None),
+        Hit::Report => report(hwnd),
+        Hit::WhatsNew => start_intro(hwnd, intro::Kind::News, false),
+        Hit::OpenSaves => {
+            let data = app(|a| a.layout.data());
+            let _ = std::fs::create_dir_all(&data);
+            open(hwnd, &data, None);
+        }
         Hit::Download => download_all(),
         Hit::SetDriver => set_driver(),
         Hit::OpenLogs => {
@@ -1671,10 +1143,11 @@ fn click(hwnd: HWND, hit: Hit) {
         Hit::ImportSaves => import_saves(),
         Hit::CloseIntro => close_intro(hwnd),
         Hit::Check => {
-            let checks = app(|a| {
-                a.check_now();
-                a.checks.clone().unwrap_or_default()
-            });
+            app(|a| a.check_now());
+            show_tab(hwnd, View::Check);
+        }
+        Hit::CheckList => {
+            let checks = app(|a| a.checks.clone().unwrap_or_default());
             if checks.is_empty() {
                 message(hwnd, "No problem found: the files the game needs are there, the folder can be written, and this PC has the memory the game asks for.", MB_ICONINFORMATION);
             } else {
@@ -1702,24 +1175,27 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
             WM_ERASEBKGND => return 1,
             WM_PAINT => {
                 let mut ps: PAINTSTRUCT = std::mem::zeroed();
-                let dc = BeginPaint(hwnd, &mut ps);
+                BeginPaint(hwnd, &mut ps);
                 let mut client: RECT = std::mem::zeroed();
                 GetClientRect(hwnd, &mut client);
-                let (w, h) = (client.right.max(1), client.bottom.max(1));
-                // Drawn off screen and copied over, so nothing flickers.
-                let mem = CreateCompatibleDC(dc);
-                let bitmap = CreateCompatibleBitmap(dc, w, h);
-                let old = SelectObject(mem, bitmap);
-                {
-                    let guard = APP.lock().unwrap_or_else(|e| e.into_inner());
-                    if let Some(a) = guard.as_ref() {
-                        paint(mem, w, h, a);
+                let (w, h) = (client.right.max(1) as u32, client.bottom.max(1) as u32);
+                CANVAS.with(|cell| {
+                    let mut held = cell.borrow_mut();
+                    if held.is_none() {
+                        *held = ui::Canvas::new();
                     }
-                }
-                BitBlt(dc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
-                SelectObject(mem, old);
-                DeleteObject(bitmap);
-                DeleteDC(mem);
+                    if let Some(c) = held.as_mut()
+                        && c.begin(windows::Win32::Foundation::HWND(hwnd), w, h, dpi() as f32, page::BACK)
+                    {
+                        {
+                            let guard = APP.lock().unwrap_or_else(|e| e.into_inner());
+                            if let Some(a) = guard.as_ref() {
+                                page::paint(c, a);
+                            }
+                        }
+                        c.end();
+                    }
+                });
                 EndPaint(hwnd, &ps);
                 return 0;
             }
@@ -1774,6 +1250,14 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                 }
                 return 0;
             }
+            WM_TIMER if wparam == MOVE_TIMER => {
+                // One last paint once still.
+                if app(|a| Instant::now() >= a.moving_until) {
+                    KillTimer(hwnd, MOVE_TIMER);
+                }
+                InvalidateRect(hwnd, std::ptr::null(), 0);
+                return 0;
+            }
             // Enter, Space or Escape close the animation as its button does.
             WM_KEYDOWN if matches!(wparam, 0x0D | 0x20 | 0x1B) && app(|a| a.intro.is_some()) => {
                 close_intro(hwnd);
@@ -1805,7 +1289,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
             WM_MOUSEMOVE => {
                 let (x, y) = point();
                 let changed = app(|a| {
-                    let over = hit_at(a, x, y);
+                    let over = page::hit_at(a, x, y);
                     let changed = a.hover != over;
                     a.hover = over;
                     changed
@@ -1824,9 +1308,9 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
             }
             WM_LBUTTONUP => {
                 let (x, y) = point();
-                if let Some(hit) = app(|a| hit_at(a, x, y)) {
+                if let Some(hit) = app(|a| page::hit_at(a, x, y)) {
                     click(hwnd, hit);
-                    app(|a| a.hover = hit_at(a, x, y));
+                    app(|a| a.hover = page::hit_at(a, x, y));
                     InvalidateRect(hwnd, std::ptr::null(), 0);
                 }
                 return 0;
@@ -1899,6 +1383,7 @@ fn window() {
         DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE as u32, std::ptr::from_ref(&dark).cast(), size_of::<i32>() as u32);
         ShowWindow(hwnd, SW_SHOW);
         SetForegroundWindow(hwnd);
+        moving(hwnd, Duration::from_millis(400));
         // An install updated in place (the new files over the old ones) shows what is new once; a
         // first start shows it, or the welcome, after its update question (`first_questions`).
         if app(|a| !a.first_start && intro::seen(&a.layout.data()).as_deref() != Some(intro::RELEASE)) {
@@ -1948,30 +1433,6 @@ mod tests {
             for v in &seen {
                 assert_eq!(Options::parse(&v.write_into("")).as_ref(), Ok(v));
             }
-        }
-    }
-
-    /// From the least size to a 4K screen's, everything of a page is in the window, and nothing
-    /// of the home page's left side runs into its card.
-    #[test]
-    fn the_pages_fit_from_the_least_size_up() {
-        let inside = |r: [i32; 4], w: i32, h: i32| r[0] >= 0 && r[1] >= 0 && r[2] <= w && r[3] <= h && r[0] < r[2] && r[1] < r[3];
-        let apart = |a: [i32; 4], b: [i32; 4]| a[2] <= b[0] || b[2] <= a[0] || a[3] <= b[1] || b[3] <= a[1];
-        for (w, h) in [LEAST_SIZE, FIRST_SIZE, (3840, 2160)] {
-            let g = home(w, h);
-            for r in [g.saves, g.background, g.settings, g.title, g.subtitle, g.play, g.note, g.card, g.logs] {
-                assert!(inside(r, w, h), "{r:?} in {w}x{h}");
-            }
-            for r in [g.title, g.subtitle, g.play, g.note] {
-                assert!(apart(r, g.card), "{r:?} clear of the card at {w}x{h}");
-            }
-            assert!(g.rows.iter().all(|r| r[3] <= g.card[3]), "the card's rows in the card at {w}x{h}");
-            assert!(apart(g.background, g.settings) && apart(g.saves, g.background));
-            // The bar's buttons clear of the name at its left.
-            assert!(g.saves[0] >= EDGE + 200, "{:?} at {w}x{h}", g.saves);
-            let s = settings_page(w, h);
-            assert!(inside(s.panel, w, h), "the settings panel in {w}x{h}");
-            assert!(s.rows.iter().all(|r| r[3] <= s.panel[3] - 40), "the rows above the panel's note at {w}x{h}");
         }
     }
 }

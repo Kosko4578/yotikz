@@ -1,0 +1,957 @@
+//! The window's pages, drawn with [`ui::Canvas`]: a sidebar of tabs at the left over the
+//! background picture (the user's, cut to cover the window, or a dark gradient), and the chosen
+//! tab's page at the right. Every place is worked out from the window's size at 96 dots an inch
+//! (`App::size`), so the window can be resized and maximized.
+//!
+//! What moves: the tab's mark slides to the tab chosen and stretches on its way, and a page comes
+//! in from clear and a little below; the animation over the page ([`intro`]) is drawn last.
+
+use std::time::Instant;
+
+use crate::options::ADDONS;
+use crate::system::Driver;
+use crate::ui::{Align, Canvas, Rect};
+use crate::{App, GameState, Hit, Showing, View, intro, play};
+
+/// The window's client area at its first showing, and the least it can be made, at 96 dots an
+/// inch.
+pub(crate) const FIRST_SIZE: (i32, i32) = (1180, 720);
+pub(crate) const LEAST_SIZE: (i32, i32) = (1000, 620);
+/// The sidebar's width, and between the page's edges and what is on it.
+const SIDE: i32 = 224;
+const PAD: i32 = 40;
+/// How long the tab's mark takes to reach the tab chosen, and a page to come in, in milliseconds.
+pub(crate) const TAB_MS: f32 = 420.0;
+const PAGE_MS: f32 = 260.0;
+
+/// Repository pages the pages link to.
+pub(crate) const REPOSITORY: &str = "https://github.com/Kosko4578/yotikz";
+pub(crate) const CREDITS: &str = "https://github.com/Kosko4578/yotikz/blob/main/CREDITS.md";
+pub(crate) const REVIVED: &str = "https://github.com/ReVIvedMP/ReVIved-MP";
+
+// Colours, `0xRRGGBB`.
+const BACK_TOP: u32 = 0x111724;
+const BACK_BOTTOM: u32 = 0x05070B;
+const BLACK: u32 = 0x000000;
+const WHITE: u32 = 0xF0F4FA;
+const SOFT: u32 = 0xBEC7D6;
+const DIM: u32 = 0x8C96A8;
+const GREEN: u32 = 0x22C55E;
+const GREEN_HOT: u32 = 0x4ADE80;
+const GREY: u32 = 0x464E5C;
+const INK: u32 = 0x05160C;
+const BLUE: u32 = 0x60AAF5;
+const WARN: u32 = 0xF0B654;
+const RED: u32 = 0xF87171;
+/// The animation's card, which its text comes in from.
+const CARD: u32 = 0x0E141F;
+
+/// The tabs, top to bottom, with their names.
+pub(crate) const TABS: [(View, &str); 7] = [
+    (View::Home, "Play"),
+    (View::Settings, "Settings"),
+    (View::Saves, "Saves"),
+    (View::Check, "Check"),
+    (View::Multiplayer, "Multiplayer"),
+    (View::Report, "Report an issue"),
+    (View::About, "About"),
+];
+
+fn tab_index(v: View) -> usize {
+    TABS.iter().position(|(t, _)| *t == v).unwrap_or(0)
+}
+
+/// Tab `i`'s place in the sidebar.
+fn tab(i: usize) -> [i32; 4] {
+    let y = 104 + i as i32 * 44;
+    [12, y, SIDE - 12, y + 38]
+}
+
+/// The sidebar's link to the logs, at its foot.
+fn logs_link(h: i32) -> [i32; 4] {
+    [24, h - 50, SIDE - 24, h - 26]
+}
+
+fn f(r: [i32; 4]) -> Rect {
+    r.map(|v| v as f32)
+}
+
+fn ease_out(t: f32) -> f32 {
+    1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
+}
+
+fn ms_since(at: Instant) -> f32 {
+    at.elapsed().as_secs_f32() * 1000.0
+}
+
+fn lerp(a: f32, b: f32, k: f32) -> f32 {
+    a + (b - a) * k
+}
+
+/// The page's left and right, beside the sidebar.
+fn content(w: i32) -> (i32, i32) {
+    (SIDE + PAD, w - PAD)
+}
+
+/// A column of cards in the page, no wider than reads well.
+fn column(w: i32) -> (i32, i32) {
+    let (x0, x1) = content(w);
+    (x0, x1.min(x0 + 780))
+}
+
+/// A page's heading and the line under it.
+fn heading(w: i32) -> ([i32; 4], [i32; 4]) {
+    let (x0, x1) = content(w);
+    ([x0, 34, x1, 74], [x0, 72, x1, 94])
+}
+
+/// Where cards start under a page's heading.
+const CARDS_TOP: i32 = 112;
+
+/// Button `k` from the right of card `card`, across its middle (or at `y` from its top).
+fn card_button(card: [i32; 4], k: i32, y: Option<i32>) -> [i32; 4] {
+    let mid = y.map_or((card[1] + card[3]) / 2, |y| card[1] + y);
+    let right = card[2] - 24 - k * 154;
+    [right - 144, mid - 19, right, mid + 19]
+}
+
+/// Where things are on the home page (PLAY), at 96 dots an inch, for a window `w` x `h`.
+pub(crate) struct Home {
+    pub(crate) title: [i32; 4],
+    pub(crate) subtitle: [i32; 4],
+    pub(crate) play: [i32; 4],
+    pub(crate) note: [i32; 4],
+    pub(crate) card: [i32; 4],
+    pub(crate) rows: [[i32; 4]; 5],
+}
+
+pub(crate) fn home(w: i32, h: i32) -> Home {
+    let (x0, x1) = content(w);
+    let bottom = h - 40;
+    let card_w = 460.min(x1 - x0 - 324);
+    let card = [x1 - card_w, bottom - 208, x1, bottom];
+    let rows = std::array::from_fn(|i| {
+        let y = card[1] + 14 + i as i32 * 36;
+        [card[0] + 20, y, card[2] - 20, y + 36]
+    });
+    let play = [x0, bottom - 108, x0 + 300, bottom - 36];
+    Home {
+        title: [x0 - 4, play[1] - 150, card[0] - 16, play[1] - 66],
+        subtitle: [x0, play[1] - 66, card[0] - 16, play[1] - 38],
+        play,
+        note: [x0, bottom - 26, card[0] - 16, bottom],
+        card,
+        rows,
+    }
+}
+
+/// Where things are on the settings page: the panel, and each row's place.
+pub(crate) struct SettingsPage {
+    pub(crate) panel: [i32; 4],
+    pub(crate) rows: Vec<[i32; 4]>,
+    /// Where a row's value is, across: its left and right.
+    pub(crate) value: (i32, i32),
+}
+
+pub(crate) const ROWS: usize = 12;
+const ROW_H: i32 = 34;
+
+pub(crate) fn settings_page(w: i32) -> SettingsPage {
+    let (x, x1) = content(w);
+    let pw = 900.min(x1 - x);
+    let y = CARDS_TOP - 8;
+    let ph = 12 + ROWS as i32 * ROW_H + 52;
+    let rows = (0..ROWS).map(|i| [x + 24, y + 12 + i as i32 * ROW_H, x + pw - 24, y + 12 + (i as i32 + 1) * ROW_H - 4]).collect();
+    SettingsPage { panel: [x, y, x + pw, y + ph], rows, value: (x + pw * 55 / 100, x + pw - 24) }
+}
+
+/// The saves page's cards: importing, the saves' folder, the background picture.
+fn saves_page(w: i32) -> [[i32; 4]; 3] {
+    let (x0, x1) = column(w);
+    std::array::from_fn(|i| {
+        let y = CARDS_TOP + i as i32 * 108;
+        [x0, y, x1, y + 96]
+    })
+}
+
+/// The height of a problem's line on the check page.
+const PROBLEM_ROW: i32 = 28;
+
+/// The check page's places for `shown` problems listed: the summary's card and the PC's.
+fn check_page(w: i32, shown: usize) -> ([i32; 4], [i32; 4]) {
+    let (x0, x1) = column(w);
+    let summary = [x0, CARDS_TOP, x1, CARDS_TOP + 92 + shown as i32 * PROBLEM_ROW];
+    let pc = [x0, summary[3] + 16, x1, summary[3] + 16 + 28 + 6 * 32];
+    (summary, pc)
+}
+
+/// How many problems the check page lists in a window `h` high.
+fn problems_room(h: i32) -> usize {
+    let (_, pc) = check_page(0, 0);
+    ((h - 24 - pc[3]) / PROBLEM_ROW).max(1) as usize
+}
+
+/// The one card of the multiplayer, report and about pages.
+fn single_card(w: i32, height: i32) -> [i32; 4] {
+    let (x0, x1) = column(w);
+    [x0, CARDS_TOP, x1, CARDS_TOP + height]
+}
+
+/// Where each thing a click acts on is, on the page shown.
+pub(crate) fn targets(a: &App) -> Vec<(Hit, [i32; 4])> {
+    let (w, h) = a.size;
+    let mut t: Vec<(Hit, [i32; 4])> = TABS.iter().enumerate().map(|(i, (v, _))| (Hit::Tab(*v), tab(i))).collect();
+    t.push((Hit::OpenLogs, logs_link(h)));
+    match a.view {
+        View::Home => {
+            let g = home(w, h);
+            t.push((Hit::Play, g.play));
+            if a.checks.is_some() {
+                t.push((Hit::Check, g.rows[4]));
+            }
+            if a.game != GameState::Searching {
+                t.push((Hit::PickGame, g.rows[0]));
+            }
+            if !a.absent.is_empty() && a.downloading.is_none() {
+                t.push((Hit::Download, g.rows[2]));
+            }
+            if matches!(a.driver, Some(Driver::NeedsAdmin | Driver::Failed)) {
+                t.push((Hit::SetDriver, g.rows[3]));
+            }
+        }
+        View::Settings => {
+            let g = settings_page(w);
+            let mid = (g.value.0 + g.value.1) / 2;
+            for (i, r) in g.rows.iter().enumerate() {
+                match i {
+                    9 => t.push((Hit::EditBindings, *r)),
+                    10 => t.push((Hit::PickGame, *r)),
+                    11 => {
+                        if a.background.is_some() {
+                            t.push((Hit::ClearBackground, [g.value.0, r[1], mid, r[3]]));
+                        }
+                        t.push((Hit::Background, [mid, r[1], r[2], r[3]]));
+                    }
+                    _ => {
+                        t.push((Hit::Row(i, true), [r[0], r[1], mid, r[3]]));
+                        t.push((Hit::Row(i, false), [mid, r[1], r[2], r[3]]));
+                    }
+                }
+            }
+        }
+        View::Saves => {
+            let [import, folder, background] = saves_page(w);
+            t.push((Hit::ImportSaves, card_button(import, 0, None)));
+            t.push((Hit::OpenSaves, card_button(folder, 0, None)));
+            t.push((Hit::Background, card_button(background, 0, None)));
+            if a.background.is_some() {
+                t.push((Hit::ClearBackground, card_button(background, 1, None)));
+            }
+        }
+        View::Check => {
+            let problems = a.checks.as_ref().map_or(0, Vec::len);
+            let shown = problems.min(problems_room(h));
+            let (summary, pc) = check_page(w, shown);
+            t.push((Hit::Check, card_button(summary, 0, Some(46))));
+            if problems > shown {
+                t.push((Hit::CheckList, [summary[0], summary[3] - PROBLEM_ROW - 10, summary[2], summary[3]]));
+            }
+            let row = |i: i32| [pc[0] + 20, pc[1] + 14 + i * 32, pc[2] - 20, pc[1] + 14 + (i + 1) * 32];
+            if matches!(a.driver, Some(Driver::NeedsAdmin | Driver::Failed)) {
+                t.push((Hit::SetDriver, row(4)));
+            }
+            if !a.absent.is_empty() && a.downloading.is_none() {
+                t.push((Hit::Download, row(5)));
+            }
+        }
+        View::Multiplayer => t.push((Hit::Link(REVIVED), card_button(single_card(w, 236), 0, Some(44)))),
+        View::Report => {
+            let card = single_card(w, 196);
+            t.push((Hit::Report, card_button(card, 1, Some(150))));
+            t.push((Hit::OpenLogs, card_button(card, 0, Some(150))));
+        }
+        View::About => {
+            let card = single_card(w, 208);
+            t.push((Hit::Link(CREDITS), card_button(card, 0, Some(162))));
+            t.push((Hit::Link(REPOSITORY), card_button(card, 1, Some(162))));
+            t.push((Hit::WhatsNew, card_button(card, 2, Some(162))));
+        }
+    }
+    t
+}
+
+pub(crate) fn hit_at(a: &App, x: i32, y: i32) -> Option<Hit> {
+    // Under the animation only its button is clicked.
+    let targets = match &a.intro {
+        Some(showing) => vec![(Hit::CloseIntro, intro_place(a, showing).1)],
+        None => targets(a),
+    };
+    targets
+        .into_iter()
+        .find(|(_, at)| {
+            let [l, t, r, b] = at.map(crate::scaled);
+            x >= l && x < r && y >= t && y < b
+        })
+        .map(|(h, _)| h)
+}
+
+/// A settings row: its name, its value, and what it does.
+fn row(a: &App, i: usize) -> (&'static str, String, &'static str) {
+    let o = &a.options;
+    let vram = a.pc.as_ref().map(|p| p.vram_mb);
+    match i {
+        0 => ("Console the game sees", if o.series_s { "Series S" } else { "Series X" }.to_owned(), "Series S takes less memory"),
+        1 => (
+            "Output size",
+            o.resolution.clone().unwrap_or_else(|| "Game's own".to_owned()),
+            "smaller costs the card less; the wide ones for ultrawide screens",
+        ),
+        2 => ("Frame-rate cap", format!("{} fps", o.frame_rate), "30 is the game's own"),
+        3 => (
+            "Texture budget",
+            match (o.stream_budget, play::stream_budget(o, vram, o.frame_generation)) {
+                (Some(mb), _) => format!("{mb} MB"),
+                (None, Some(mb)) => format!("Auto ({mb} MB)"),
+                (None, None) => "Game's own".to_owned(),
+            },
+            "auto keeps an 8 GB card under its budget",
+        ),
+        4 => ("Frame generation", if o.frame_generation { "On at start" } else { "Off" }.to_owned(), "F10 turns it on or off in the game"),
+        5 => ("Intro video", if o.intro { "Play" } else { "Skip" }.to_owned(), ""),
+        6 => ("Mouse and keyboard", if o.mouse_keyboard { "On" } else { "Off (pads only)" }.to_owned(), ""),
+        7 => (
+            "Add-ons you own",
+            match o.licenses.len() {
+                0 => "None".to_owned(),
+                n if n == ADDONS.len() => "All".to_owned(),
+                _ => o.licenses.join(", "),
+            },
+            "only those on your own account",
+        ),
+        8 => ("Display", if o.fullscreen { "Full screen" } else { "Window" }.to_owned(), "Alt+Enter switches in the game"),
+        9 => ("Key bindings", "Edit".to_owned(), "bindings.ini, in Notepad"),
+        10 => ("Game folder", if o.game_dir.is_empty() { "Choose".to_owned() } else { o.game_dir.clone() }, ""),
+        _ => (
+            "Background picture",
+            if a.background.is_some() { "Change".to_owned() } else { "Choose".to_owned() },
+            "or drop a picture on the window",
+        ),
+    }
+}
+
+// --- Drawing -------------------------------------------------------------------------------
+
+/// The window's colour under everything.
+pub(crate) const BACK: u32 = BACK_BOTTOM;
+
+/// Draws the window as `a` is now.
+pub(crate) fn paint(c: &mut Canvas, a: &App) {
+    backdrop(c, a);
+    sidebar(c, a);
+    // The page comes in from clear and from a little below after a tab is chosen.
+    let k = ease_out(ms_since(a.tab_since) / PAGE_MS);
+    c.faded(k, |c| {
+        c.moved(0.0, (1.0 - k) * 14.0, 1.0, (0.0, 0.0), |c| match a.view {
+            View::Home => paint_home(c, a),
+            View::Settings => paint_settings(c, a),
+            View::Saves => paint_saves(c, a),
+            View::Check => paint_check(c, a),
+            View::Multiplayer => paint_multiplayer(c, a),
+            View::Report => paint_report(c, a),
+            View::About => paint_about(c, a),
+        });
+    });
+    if let Some(showing) = &a.intro {
+        paint_intro(c, a, showing);
+    }
+}
+
+/// The picture (or the gradient) over the whole window, with shades where text stands.
+fn backdrop(c: &mut Canvas, a: &App) {
+    let (w, h) = (a.size.0 as f32, a.size.1 as f32);
+    let all = [0.0, 0.0, w, h];
+    match &a.background {
+        Some(p) => c.picture(a.background_number, p, all, 1.0),
+        None => {
+            c.gradient(all, (BACK_TOP, 1.0), (BACK_BOTTOM, 1.0), true, 0.0);
+            // A faint green light from the top, PLAY's colour.
+            c.gradient([0.0, 0.0, w, h * 0.55], (GREEN, 0.05), (GREEN, 0.0), true, 0.0);
+        }
+    }
+    let side = SIDE as f32;
+    c.gradient([side, 0.0, w, 140.0], (BLACK, 0.55), (BLACK, 0.0), true, 0.0);
+    c.gradient([side, h * 0.4, w, h], (BLACK, 0.0), (BLACK, 0.9), true, 0.0);
+    c.gradient([side, 0.0, side + (w - side) * 0.6, h], (BLACK, 0.6), (BLACK, 0.0), false, 0.0);
+}
+
+/// The sidebar: the name, the tabs with the chosen one's mark, and the link to the logs.
+fn sidebar(c: &mut Canvas, a: &App) {
+    let h = a.size.1 as f32;
+    let side = SIDE as f32;
+    c.fill([0.0, 0.0, side, h], BLACK, 0.62, 0.0);
+    c.fill([side - 1.0, 0.0, side, h], WHITE, 0.06, 0.0);
+    // The mark: a green square with PLAY's triangle, and the name and version beside it.
+    c.fill([24.0, 30.0, 52.0, 58.0], GREEN, 1.0, 8.0);
+    c.polygon(&[(34.5, 37.5), (44.5, 44.0), (34.5, 50.5)], INK, 1.0, 0.0);
+    c.text("YOTIKZ", [64.0, 28.0, side - 12.0, 48.0], 18.0, 900, WHITE, 1.0, Align::Left);
+    c.text(&format!("version {}", intro::RELEASE), [64.0, 46.0, side - 12.0, 62.0], 12.0, 400, DIM, 1.0, Align::Left);
+
+    // The chosen tab's mark slides from the tab before: its leading edge ahead of its trailing
+    // one, so it stretches on its way and settles.
+    let t = ms_since(a.tab_since) / TAB_MS;
+    let (from, to) = (f(tab(tab_index(a.tab_from))), f(tab(tab_index(a.view))));
+    let (lead, lag) = (ease_out(t * 1.7), ease_out(t));
+    let (top_k, bottom_k) = if to[1] >= from[1] { (lag, lead) } else { (lead, lag) };
+    let (top, bottom) = (lerp(from[1], to[1], top_k), lerp(from[3], to[3], bottom_k));
+    c.fill([from[0], top, from[2], bottom], WHITE, 0.09, 10.0);
+    c.fill([from[0], top + 10.0, from[0] + 3.0, bottom - 10.0], GREEN, 1.0, 1.5);
+
+    for (i, (v, name)) in TABS.iter().enumerate() {
+        let r = f(tab(i));
+        let chosen = a.view == *v;
+        if !chosen && a.hover == Some(Hit::Tab(*v)) {
+            c.fill(r, WHITE, 0.04, 10.0);
+        }
+        let mid = (r[1] + r[3]) / 2.0;
+        icon(c, *v, r[0] + 24.0, mid, if chosen { GREEN } else { SOFT }, if chosen { 1.0 } else { 0.85 });
+        let colour = if chosen { WHITE } else { SOFT };
+        c.text(name, [r[0] + 46.0, r[1], r[2] - 8.0, r[3]], 14.0, if chosen { 700 } else { 500 }, colour, 1.0, Align::Left);
+    }
+
+    let logs = f(logs_link(a.size.1));
+    let colour = if a.hover == Some(Hit::OpenLogs) { BLUE } else { DIM };
+    // A page with its lines.
+    let (x, y) = (logs[0] + 6.0, (logs[1] + logs[3]) / 2.0);
+    c.outline([x - 5.0, y - 7.0, x + 5.0, y + 7.0], colour, 1.0, 2.0, 1.4);
+    c.line((x - 2.0, y - 2.0), (x + 2.0, y - 2.0), colour, 1.0, 1.2);
+    c.line((x - 2.0, y + 1.5), (x + 2.0, y + 1.5), colour, 1.0, 1.2);
+    c.text("Open logs", [logs[0] + 22.0, logs[1], logs[2], logs[3]], 13.0, 600, colour, 1.0, Align::Left);
+}
+
+/// The tabs' small pictures, drawn around `(x, y)`, about 18 across.
+fn icon(c: &mut Canvas, v: View, x: f32, y: f32, rgb: u32, alpha: f32) {
+    let s = 1.6;
+    match v {
+        View::Home => c.polygon(&[(x - 4.0, y - 6.5), (x + 6.5, y), (x - 4.0, y + 6.5)], rgb, alpha, 0.0),
+        View::Settings => {
+            c.ring(x, y, 4.0, rgb, alpha, s);
+            for k in 0..8 {
+                let angle = k as f32 * std::f32::consts::FRAC_PI_4;
+                let (cos, sin) = (angle.cos(), angle.sin());
+                c.line((x + cos * 6.2, y + sin * 6.2), (x + cos * 8.4, y + sin * 8.4), rgb, alpha, 2.4);
+            }
+        }
+        View::Saves => {
+            c.outline([x - 7.0, y - 7.0, x + 7.0, y + 7.0], rgb, alpha, 2.5, s);
+            c.fill([x - 3.5, y - 7.0, x + 3.5, y - 2.5], rgb, alpha, 1.0);
+            c.line((x - 3.5, y + 3.0), (x + 3.5, y + 3.0), rgb, alpha, s);
+        }
+        View::Check => {
+            c.ring(x, y, 7.5, rgb, alpha, s);
+            c.polyline(&[(x - 3.6, y + 0.2), (x - 1.0, y + 2.8), (x + 3.8, y - 2.6)], 1.0, rgb, alpha, s);
+        }
+        View::Multiplayer => {
+            c.ring(x - 3.6, y - 3.2, 2.8, rgb, alpha, s);
+            c.ring(x + 4.0, y - 3.2, 2.8, rgb, alpha, s);
+            c.polyline(&[(x - 8.6, y + 7.0), (x - 7.4, y + 3.0), (x - 3.6, y + 1.8), (x + 0.2, y + 3.0)], 1.0, rgb, alpha, s);
+            c.polyline(&[(x + 0.6, y + 7.0), (x + 0.8, y + 3.0), (x + 4.0, y + 1.8), (x + 7.8, y + 3.0), (x + 8.8, y + 7.0)], 1.0, rgb, alpha, s);
+        }
+        View::Report => {
+            c.polygon(&[(x, y - 7.5), (x + 8.2, y + 6.8), (x - 8.2, y + 6.8)], rgb, alpha, s);
+            c.line((x, y - 2.4), (x, y + 1.6), rgb, alpha, s);
+            c.disc(x, y + 4.2, 1.0, rgb, alpha);
+        }
+        View::About => {
+            c.ring(x, y, 7.5, rgb, alpha, s);
+            c.line((x, y - 0.6), (x, y + 3.6), rgb, alpha, s);
+            c.disc(x, y - 3.6, 1.1, rgb, alpha);
+        }
+    }
+}
+
+/// A button: PLAY's green (`primary`), or see-through.
+fn button(c: &mut Canvas, r: [i32; 4], label: &str, hot: bool, primary: bool) {
+    let r = f(r);
+    if primary {
+        c.fill(r, if hot { GREEN_HOT } else { GREEN }, 1.0, 10.0);
+        c.text(label, r, 14.0, 700, INK, 1.0, Align::Center);
+    } else {
+        c.fill(r, WHITE, if hot { 0.16 } else { 0.08 }, 10.0);
+        c.outline(r, WHITE, 0.1, 10.0, 1.0);
+        c.text(label, r, 14.0, 600, WHITE, 1.0, Align::Center);
+    }
+}
+
+/// A see-through card.
+fn card(c: &mut Canvas, r: [i32; 4]) {
+    let r = f(r);
+    c.fill(r, BLACK, 0.52, 14.0);
+    c.outline(r, WHITE, 0.07, 14.0, 1.0);
+}
+
+/// A card's title and its text under it, which wraps; `room` is kept free at its right.
+fn card_text(c: &mut Canvas, r: [i32; 4], title: &str, text: &str, room: i32) {
+    let (x0, x1) = ((r[0] + 24) as f32, (r[2] - room) as f32);
+    let top = r[1] as f32;
+    c.text(title, [x0, top + 16.0, x1, top + 42.0], 16.0, 700, WHITE, 1.0, Align::Left);
+    c.text_in(text, [x0, top + 48.0, x1, r[3] as f32 - 12.0], 13.0, 400, SOFT, 1.0, Align::Left, true);
+}
+
+/// A page's heading and the line under it.
+fn page_heading(c: &mut Canvas, a: &App, title: &str, line: &str) {
+    let (t, l) = heading(a.size.0);
+    c.text(title, f(t), 28.0, 800, WHITE, 1.0, Align::Left);
+    c.text(line, f(l), 14.0, 400, SOFT, 1.0, Align::Left);
+}
+
+fn paint_home(c: &mut Canvas, a: &App) {
+    let hover = a.hover;
+    let g = home(a.size.0, a.size.1);
+    c.text("YOTIKZ", f(g.title), 64.0, 900, WHITE, 1.0, Align::Left);
+    c.text("Compatibility layer, made for average PCs", f(g.subtitle), 16.0, 400, SOFT, 1.0, Align::Left);
+    let (label, ready) = if a.running {
+        ("RUNNING", false)
+    } else if a.downloading.is_some() {
+        ("DOWNLOADING...", false)
+    } else {
+        match a.game {
+            GameState::Searching => ("SEARCHING...", false),
+            GameState::NotFound => ("GAME NOT FOUND", false),
+            GameState::Found => ("PLAY", true),
+        }
+    };
+    let play = f(g.play);
+    if ready {
+        let hot = hover == Some(Hit::Play);
+        if hot {
+            c.fill([play[0] - 6.0, play[1] - 6.0, play[2] + 6.0, play[3] + 6.0], GREEN, 0.18, 18.0);
+        }
+        c.fill(play, if hot { GREEN_HOT } else { GREEN }, 1.0, 14.0);
+        c.text(label, play, 28.0, 800, INK, 1.0, Align::Center);
+    } else {
+        c.fill(play, GREY, 0.78, 14.0);
+        c.text(label, play, 22.0, 800, SOFT, 1.0, Align::Center);
+    }
+    let note = if !a.note.is_empty() {
+        a.note.as_str()
+    } else if ready {
+        "Ready. The first start prepares the game's shaders while it loads; later starts reuse them."
+    } else {
+        ""
+    };
+    c.text(note, f(g.note), 13.0, 400, SOFT, 1.0, Align::Left);
+
+    // This PC's state, on a see-through card.
+    card(c, g.card);
+    let pc = a.pc.as_ref();
+    let rows: [(&str, String, u32, Option<Hit>); 5] = [
+        (
+            "Game",
+            match a.game {
+                GameState::Searching => "Looking for the game on this PC...".to_owned(),
+                GameState::Found => a.options.game_dir.clone(),
+                GameState::NotFound => "Not found: click to choose its program".to_owned(),
+            },
+            if a.game == GameState::NotFound { WARN } else { WHITE },
+            Some(Hit::PickGame),
+        ),
+        (
+            "This PC",
+            pc.map_or_else(
+                || "Reading the graphics card...".to_owned(),
+                |p| {
+                    format!(
+                        "{} \u{b7} {:.0} GB \u{b7} {:.0} GB RAM \u{b7} {}",
+                        short_card(&p.card),
+                        p.vram_mb as f64 / 1024.0,
+                        p.ram_mb as f64 / 1024.0,
+                        a.preset.name()
+                    )
+                },
+            ),
+            WHITE,
+            None,
+        ),
+        ("DLSS / FSR", libraries_line(a), if a.absent.is_empty() { WHITE } else { WARN }, Some(Hit::Download)),
+        ("Driver", driver_line(a), driver_colour(a), Some(Hit::SetDriver)),
+        (
+            "Check",
+            match a.checks.as_deref() {
+                None => "Checking the install...".to_owned(),
+                Some([]) => "No problem found".to_owned(),
+                Some([one]) => one.text.clone(),
+                Some([first, rest @ ..]) => format!("{}  (+{} more: click)", first.text, rest.len()),
+            },
+            if a.checks.as_ref().is_some_and(|c| !c.is_empty()) { WARN } else { WHITE },
+            Some(Hit::Check),
+        ),
+    ];
+    for (i, (label, value, colour, hit)) in rows.iter().enumerate() {
+        let r = f(g.rows[i]);
+        let over = hit.is_some() && hover == *hit;
+        c.text(label, [r[0], r[1], r[0] + 96.0, r[3]], 12.0, 700, DIM, 1.0, Align::Left);
+        let colour = if over { BLUE } else { *colour };
+        c.text(value, [r[0] + 100.0, r[1], r[2], r[3]], 13.0, if over { 700 } else { 400 }, colour, 1.0, Align::Left);
+    }
+}
+
+/// The card's name without its maker's, which a row has no room for.
+fn short_card(card: &str) -> &str {
+    ["NVIDIA GeForce ", "NVIDIA ", "AMD Radeon ", "AMD ", "Intel(R) "]
+        .iter()
+        .find_map(|maker| card.strip_prefix(maker))
+        .unwrap_or(if card.is_empty() { "Graphics card" } else { card })
+}
+
+fn libraries_line(a: &App) -> String {
+    match (&a.downloading, a.absent.is_empty()) {
+        (Some(p), _) => format!("Downloading {p}"),
+        (None, true) => "DLSS, Streamline and FSR ready".to_owned(),
+        (None, false) => format!("Missing: {}  -  click to download", a.absent.join(", ")),
+    }
+}
+
+fn driver_line(a: &App) -> String {
+    match a.driver {
+        None => "Checking...".to_owned(),
+        Some(Driver::Set) => "NVIDIA shader heap setting set".to_owned(),
+        Some(Driver::NeedsAdmin) => "Setting needed: click to set it (administrator)".to_owned(),
+        Some(Driver::Failed) => "Setting not read: click to try as administrator".to_owned(),
+        Some(Driver::NotNvidia) => match a.pc.as_ref() {
+            Some(p) if p.amd && a.options.amd_compatibility => "AMD card: shaders made as on NVIDIA's, which its driver takes".to_owned(),
+            Some(p) if p.amd => "AMD card: AMD's own waves (amd_compatibility off)".to_owned(),
+            _ => "Not an NVIDIA card: nothing to set".to_owned(),
+        },
+    }
+}
+
+fn driver_colour(a: &App) -> u32 {
+    if matches!(a.driver, Some(Driver::NeedsAdmin | Driver::Failed)) { WARN } else { WHITE }
+}
+
+fn paint_settings(c: &mut Canvas, a: &App) {
+    let hover = a.hover;
+    let g = settings_page(a.size.0);
+    page_heading(c, a, "Settings", "Saved at once, used at the next PLAY.");
+    card(c, g.panel);
+    let p = f(g.panel);
+    let (v0, v1) = (g.value.0 as f32, g.value.1 as f32);
+    for (i, &r) in g.rows.iter().enumerate() {
+        let r = f(r);
+        let (name, value, what) = row(a, i);
+        let over = matches!(hover, Some(Hit::Row(n, _)) if n == i)
+            || (i == 9 && hover == Some(Hit::EditBindings))
+            || (i == 10 && hover == Some(Hit::PickGame))
+            || (i == 11 && matches!(hover, Some(Hit::Background | Hit::ClearBackground)));
+        if over {
+            c.fill([r[0] - 10.0, r[1], r[2] + 10.0, r[3]], WHITE, 0.07, 8.0);
+        }
+        c.text(name, [r[0], r[1], r[0] + 210.0, r[3]], 14.0, 600, WHITE, 1.0, Align::Left);
+        c.text(what, [r[0] + 214.0, r[1], v0 - 8.0, r[3]], 12.0, 400, DIM, 1.0, Align::Left);
+        match i {
+            0..=8 => {
+                let side = |back: bool| matches!(hover, Some(Hit::Row(n, b)) if n == i && b == back);
+                c.text("\u{2039}", [v0, r[1], v0 + 20.0, r[3]], 20.0, 700, if side(true) { WHITE } else { BLUE }, 1.0, Align::Left);
+                c.text("\u{203a}", [v1 - 20.0, r[1], v1, r[3]], 20.0, 700, if side(false) { WHITE } else { BLUE }, 1.0, Align::Right);
+                c.text(&value, [v0 + 20.0, r[1], v1 - 20.0, r[3]], 14.0, 600, GREEN, 1.0, Align::Center);
+            }
+            11 => {
+                let mid = (v0 + v1) / 2.0;
+                if a.background.is_some() {
+                    let colour = if hover == Some(Hit::ClearBackground) { WARN } else { DIM };
+                    c.text("Remove", [v0, r[1], mid, r[3]], 13.0, 600, colour, 1.0, Align::Left);
+                }
+                c.text(&value, [mid, r[1], v1, r[3]], 13.0, 600, BLUE, 1.0, Align::Right);
+            }
+            _ => c.text(&value, [v0 - 120.0, r[1], v1, r[3]], 13.0, 600, BLUE, 1.0, Align::Right),
+        }
+    }
+    c.text(
+        "The upscaler, its mode, Reflex and the rest of the game's graphics are in its own menu: F10.",
+        [p[0] + 24.0, p[3] - 44.0, p[2] - 24.0, p[3] - 14.0],
+        12.0,
+        400,
+        SOFT,
+        1.0,
+        Align::Left,
+    );
+}
+
+fn paint_saves(c: &mut Canvas, a: &App) {
+    let hover = a.hover;
+    page_heading(c, a, "Saves", "Your progress, where it comes from, and the picture behind these pages.");
+    let [import, folder, background] = saves_page(a.size.0);
+    card(c, import);
+    card_text(
+        c,
+        import,
+        "Bring your saves",
+        "From an earlier Yotikz (everything it kept: options, saves, key bindings, DLSS and FSR, caches) or from another launcher on this PC.",
+        200,
+    );
+    let label = if a.looking_for_saves { "Looking..." } else { "Import" };
+    button(c, card_button(import, 0, None), label, hover == Some(Hit::ImportSaves), true);
+
+    card(c, folder);
+    let data = a.layout.data();
+    card_text(c, folder, "Yotikz's saves", &data.to_string_lossy(), 200);
+    button(c, card_button(folder, 0, None), "Open folder", hover == Some(Hit::OpenSaves), false);
+
+    card(c, background);
+    let line = if a.background.is_some() {
+        "Behind every page. Drop another picture on the window to change it."
+    } else {
+        "None yet: choose one, or drop a picture on the window."
+    };
+    card_text(c, background, "Background picture", line, 360);
+    let choose = if a.background.is_some() { "Change" } else { "Choose" };
+    button(c, card_button(background, 0, None), choose, hover == Some(Hit::Background), false);
+    if a.background.is_some() {
+        button(c, card_button(background, 1, None), "Remove", hover == Some(Hit::ClearBackground), false);
+    }
+}
+
+fn paint_check(c: &mut Canvas, a: &App) {
+    let hover = a.hover;
+    page_heading(c, a, "Check", "The install and this PC, looked at at the start and before each PLAY.");
+    let problems = a.checks.as_deref().unwrap_or(&[]);
+    let shown = problems.len().min(problems_room(a.size.1));
+    let (summary, pc) = check_page(a.size.0, shown);
+    card(c, summary);
+    let s = f(summary);
+    // A green ring with its tick when all is well; else a triangle, red if the game cannot start.
+    let blocking = problems.iter().filter(|p| p.blocking).count();
+    let (x, y) = (s[0] + 46.0, s[1] + 46.0);
+    match (&a.checks, problems.is_empty()) {
+        (None, _) => c.ring(x, y, 16.0, DIM, 1.0, 2.5),
+        (Some(_), true) => {
+            c.disc(x, y, 18.0, GREEN, 0.16);
+            c.ring(x, y, 18.0, GREEN, 1.0, 2.5);
+            c.polyline(&[(x - 8.0, y + 0.5), (x - 2.5, y + 6.0), (x + 8.5, y - 6.0)], 1.0, GREEN, 1.0, 3.0);
+        }
+        (Some(_), false) => {
+            let colour = if blocking > 0 { RED } else { WARN };
+            let triangle = [(x, y - 17.0), (x + 18.0, y + 14.0), (x - 18.0, y + 14.0)];
+            c.polygon(&triangle, colour, 0.16, 0.0);
+            c.polygon(&triangle, colour, 1.0, 2.5);
+            c.line((x, y - 6.0), (x, y + 3.0), colour, 1.0, 2.5);
+            c.disc(x, y + 8.5, 1.6, colour, 1.0);
+        }
+    }
+    let title = match (&a.checks, problems.len()) {
+        (None, _) => "Checking...".to_owned(),
+        (Some(_), 0) => "No problem found".to_owned(),
+        _ if blocking > 0 => format!("The game cannot start: {blocking} to fix"),
+        (Some(_), 1) => "One thing to look at".to_owned(),
+        (Some(_), n) => format!("{n} things to look at"),
+    };
+    let line = if problems.is_empty() {
+        "The files the game needs are there, the folder can be written, and this PC has the memory the game asks for."
+    } else {
+        "Each below, the ones that stop the game first."
+    };
+    c.text(&title, [s[0] + 84.0, s[1] + 22.0, s[2] - 190.0, s[1] + 48.0], 17.0, 700, WHITE, 1.0, Align::Left);
+    c.text(line, [s[0] + 84.0, s[1] + 48.0, s[2] - 190.0, s[1] + 70.0], 13.0, 400, SOFT, 1.0, Align::Left);
+    button(c, card_button(summary, 0, Some(46)), "Check again", hover == Some(Hit::Check), false);
+    let mut ordered: Vec<&crate::check::Problem> = problems.iter().collect();
+    ordered.sort_by_key(|p| !p.blocking);
+    let more = problems.len() - shown;
+    for (i, p) in ordered.iter().take(shown).enumerate() {
+        let top = s[1] + 86.0 + (i as i32 * PROBLEM_ROW) as f32;
+        let last = i + 1 == shown && more > 0;
+        c.disc(s[0] + 46.0, top + 13.0, 3.5, if p.blocking { RED } else { WARN }, 1.0);
+        let text = if last { format!("{} more: click to see them all", more + 1) } else { p.text.clone() };
+        let ink = if last && hover == Some(Hit::CheckList) { BLUE } else { SOFT };
+        c.text(&text, [s[0] + 60.0, top, s[2] - 24.0, top + 26.0], 13.0, 400, ink, 1.0, Align::Left);
+    }
+
+    card(c, pc);
+    let p = f(pc);
+    let info = a.pc.as_ref();
+    let gb = |mb: u64| format!("{:.0} GB", mb as f64 / 1024.0);
+    let rows: [(&str, String, u32, Option<Hit>); 6] = [
+        ("Graphics card", info.map_or_else(|| "Reading...".to_owned(), |p| p.card.clone()), WHITE, None),
+        ("Video memory", info.map_or_else(String::new, |p| gb(p.vram_mb)), WHITE, None),
+        ("Memory", info.map_or_else(String::new, |p| gb(p.ram_mb)), WHITE, None),
+        ("Settings made for", a.preset.name().to_owned(), WHITE, None),
+        ("Driver", driver_line(a), driver_colour(a), Some(Hit::SetDriver)),
+        ("DLSS / FSR", libraries_line(a), if a.absent.is_empty() { WHITE } else { WARN }, Some(Hit::Download)),
+    ];
+    for (i, (label, value, colour, hit)) in rows.iter().enumerate() {
+        let top = p[1] + 14.0 + i as f32 * 32.0;
+        let over = hit.is_some() && hover == *hit;
+        c.text(label, [p[0] + 24.0, top, p[0] + 180.0, top + 32.0], 12.0, 700, DIM, 1.0, Align::Left);
+        let colour = if over { BLUE } else { *colour };
+        c.text(value, [p[0] + 184.0, top, p[2] - 24.0, top + 32.0], 13.0, if over { 700 } else { 400 }, colour, 1.0, Align::Left);
+    }
+}
+
+fn paint_multiplayer(c: &mut Canvas, a: &App) {
+    page_heading(c, a, "Multiplayer", "Play with others, through ReVIved-MP.");
+    let r = single_card(a.size.0, 236);
+    card(c, r);
+    let (x, top) = (r[0] as f32, r[1] as f32);
+    c.text("ReVIved-MP", [x + 24.0, top + 18.0, x + 400.0, top + 46.0], 18.0, 800, WHITE, 1.0, Align::Left);
+    // Its state, in a pill.
+    let pill = [x + 150.0, top + 22.0, x + 262.0, top + 44.0];
+    c.fill(pill, WARN, 0.14, 11.0);
+    c.text("Not installed", pill, 12.0, 700, WARN, 1.0, Align::Center);
+    button(c, card_button(r, 0, Some(44)), "Open its page", a.hover == Some(Hit::Link(REVIVED)), false);
+    c.text_in(
+        "A community multiplayer project, free software (GPL-3.0), made by its own team. It is a mod for the game's PC \
+         launcher, with its own servers and accounts.\n\nYotikz cannot load mods yet, so installing it now would not do \
+         anything. This tab will install and set it up once Yotikz's engine can run it without risk to the rest.",
+        [x + 24.0, top + 66.0, r[2] as f32 - 24.0, r[3] as f32 - 16.0],
+        13.0,
+        400,
+        SOFT,
+        1.0,
+        Align::Left,
+        true,
+    );
+}
+
+fn paint_report(c: &mut Canvas, a: &App) {
+    let hover = a.hover;
+    page_heading(c, a, "Report an issue", "Something went wrong? Tell us on GitHub, with what we need to fix it.");
+    let r = single_card(a.size.0, 196);
+    card(c, r);
+    card_text(
+        c,
+        r,
+        "A new issue on Yotikz's GitHub, already written",
+        "It opens in your browser with this PC, your settings and the end of the last log already in it, your user \
+         name taken out of the paths. Add what happened and send it. The logs folder opens too: drag play.log into \
+         the issue for the whole log.",
+        24,
+    );
+    button(c, card_button(r, 1, Some(150)), "Report on GitHub", hover == Some(Hit::Report), true);
+    button(c, card_button(r, 0, Some(150)), "Open logs", hover == Some(Hit::OpenLogs), false);
+}
+
+fn paint_about(c: &mut Canvas, a: &App) {
+    let hover = a.hover;
+    page_heading(c, a, "About", "");
+    let r = single_card(a.size.0, 208);
+    card(c, r);
+    let (x, top) = (r[0] as f32, r[1] as f32);
+    let title = format!("Yotikz {}", intro::RELEASE);
+    c.text(&title, [x + 24.0, top + 18.0, r[2] as f32 - 24.0, top + 50.0], 22.0, 800, WHITE, 1.0, Align::Left);
+    c.text_in(
+        "A compatibility layer, made for average PCs: it translates the game's shaders for your graphics card and \
+         runs it on Windows. Free software, made by yotikz_0; its layer is built on larp and VIctory.",
+        [x + 24.0, top + 54.0, r[2] as f32 - 24.0, top + 128.0],
+        13.0,
+        400,
+        SOFT,
+        1.0,
+        Align::Left,
+        true,
+    );
+    button(c, card_button(r, 2, Some(162)), "What's new", hover == Some(Hit::WhatsNew), false);
+    button(c, card_button(r, 1, Some(162)), "GitHub", hover == Some(Hit::Link(REPOSITORY)), false);
+    button(c, card_button(r, 0, Some(162)), "Credits", hover == Some(Hit::Link(CREDITS)), false);
+}
+
+/// The height of a line of the animation's card.
+const INTRO_ROW: i32 = 52;
+
+/// Where the animation's card sits once risen, and its button.
+pub(crate) fn intro_place(a: &App, showing: &Showing) -> ([i32; 4], [i32; 4]) {
+    let (pw, ph) = a.size;
+    let lines = intro::content(showing.kind).3.len() as i32;
+    let w = 620.min(pw - 2 * PAD);
+    let h = 190 + lines * INTRO_ROW;
+    let (x, y) = ((pw - w) / 2, (ph - h) / 2);
+    let foot = y + h - 22;
+    ([x, y, x + w, y + h], [x + w - 32 - 150, foot - 40, x + w - 32, foot])
+}
+
+/// The animation over the page ([`intro`]) where it is now: the page dimmed, the card risen into
+/// place, its heading, its lines coming in one after the other, and its button.
+fn paint_intro(c: &mut Canvas, a: &App, showing: &Showing) {
+    let (pw, ph) = (a.size.0 as f32, a.size.1 as f32);
+    let (kicker, title, subtitle, items) = intro::content(showing.kind);
+    let k = intro::look(ms_since(showing.began), items.len(), showing.closing.map(ms_since));
+    if k.dim <= 0.0 {
+        return;
+    }
+    let ink = |colour: u32, share: f32| intro::mix(CARD, colour, share);
+    // The card rises 28 into place.
+    let rise = (1.0 - k.card) * 28.0;
+    let (place, button) = intro_place(a, showing);
+    let [x, y, right, bottom] = f(place);
+    let (w, h, y) = (right - x, bottom - y, y + rise);
+    let button = [button[0] as f32, button[1] as f32 + rise, button[2] as f32, button[3] as f32 + rise];
+    c.fill([0.0, 0.0, pw, ph], BLACK, k.dim * 0.67, 0.0);
+    c.fill([x, y, x + w, y + h], CARD, k.card * 0.95, 16.0);
+    c.fill([x + 24.0, y, x + w - 24.0, y + 3.0], GREEN, k.card, 0.0);
+    // The heading settles 10 down into place.
+    let lift = (1.0 - k.heading) * 10.0;
+    let left = Align::Left;
+    c.text(kicker, [x + 32.0, y + 24.0 + lift, x + w - 32.0, y + 42.0 + lift], 12.0, 800, ink(GREEN, k.heading), 1.0, left);
+    c.text(title, [x + 32.0, y + 44.0 + lift, x + w - 32.0, y + 80.0 + lift], 26.0, 800, ink(WHITE, k.heading), 1.0, left);
+    c.text(subtitle, [x + 32.0, y + 82.0 + lift, x + w - 32.0, y + 102.0 + lift], 13.0, 400, ink(SOFT, k.heading), 1.0, left);
+    for (i, (item, &share)) in items.iter().zip(&k.items).enumerate() {
+        if share <= 0.0 {
+            continue;
+        }
+        let top = y + 122.0 + (i as i32 * INTRO_ROW) as f32;
+        // Each line slides 18 in from the left as it comes.
+        let dx = (1.0 - share) * 18.0;
+        c.disc(x + 38.0 + dx, top + 15.0, 4.0, ink(GREEN, share), 1.0);
+        c.text(item.title, [x + 54.0 + dx, top, x + w - 32.0, top + 24.0], 15.0, 700, ink(WHITE, share), 1.0, left);
+        c.text(item.line, [x + 54.0 + dx, top + 23.0, x + w - 32.0, top + 43.0], 13.0, 400, ink(SOFT, share), 1.0, left);
+    }
+    // The button that closes it, last, once the lines are in.
+    if k.button > 0.0 {
+        let hot = a.hover == Some(Hit::CloseIntro);
+        c.fill(button, if hot { GREEN_HOT } else { GREEN }, k.button, 10.0);
+        c.text("Continue", button, 16.0, 800, intro::mix(GREEN, INK, k.button), 1.0, Align::Center);
+        let hint = [x + 32.0, button[1], button[0] - 16.0, button[3]];
+        c.text("or press Enter", hint, 12.0, 400, ink(DIM, k.button), 1.0, Align::Right);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// From the least size to a 4K screen's, everything of a page is in the window, clear of the
+    /// sidebar, and nothing of the home page's left side runs into its card.
+    #[test]
+    fn the_pages_fit_from_the_least_size_up() {
+        let inside = |r: [i32; 4], w: i32, h: i32| r[0] >= 0 && r[1] >= 0 && r[2] <= w && r[3] <= h && r[0] < r[2] && r[1] < r[3];
+        let apart = |a: [i32; 4], b: [i32; 4]| a[2] <= b[0] || b[2] <= a[0] || a[3] <= b[1] || b[3] <= a[1];
+        for (w, h) in [LEAST_SIZE, FIRST_SIZE, (3840, 2160)] {
+            let g = home(w, h);
+            for r in [g.title, g.subtitle, g.play, g.note, g.card] {
+                assert!(inside(r, w, h) && r[0] >= SIDE, "{r:?} in {w}x{h}");
+            }
+            for r in [g.title, g.subtitle, g.play, g.note] {
+                assert!(apart(r, g.card), "{r:?} clear of the card at {w}x{h}");
+            }
+            assert!(g.rows.iter().all(|r| r[3] <= g.card[3]), "the card's rows in the card at {w}x{h}");
+            let s = settings_page(w);
+            assert!(inside(s.panel, w, h), "the settings panel in {w}x{h}");
+            assert!(s.rows.iter().all(|r| r[3] <= s.panel[3] - 40), "the rows above the panel's note at {w}x{h}");
+            for r in saves_page(w) {
+                assert!(inside(r, w, h), "a saves card in {w}x{h}");
+            }
+            let (summary, pc) = check_page(w, problems_room(h));
+            assert!(inside(summary, w, h) && inside(pc, w, h), "the check page in {w}x{h}");
+            for height in [236, 196, 208] {
+                assert!(inside(single_card(w, height), w, h));
+            }
+            assert!(tab(TABS.len() - 1)[3] < logs_link(h)[1], "the tabs above the logs' link at {w}x{h}");
+        }
+    }
+
+    /// A card's buttons are inside it and apart from each other.
+    #[test]
+    fn card_buttons_stand_apart() {
+        let card = [300, 100, 1000, 300];
+        let (a, b) = (card_button(card, 0, None), card_button(card, 1, None));
+        assert!(a[0] > b[2] && a[2] <= card[2] && b[0] >= card[0]);
+    }
+}
