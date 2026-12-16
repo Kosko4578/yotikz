@@ -74,6 +74,14 @@ pub(crate) fn build() -> &'static [u8; 32] {
         // And whether the host runs waves of 32 (wave64 programs are made
         // for them then): known once the host is made, as it is now.
         hash.update(&[u8::from(yotikz_shader::emit::host_uses_wave32())]);
+        // And, on an AMD card only, its generation and what the translation does for AMD
+        // (`yotikz_shader::emit::amd`, kept out of `sources`): a change there translates again
+        // on AMD cards and nowhere else.
+        let amd = yotikz_shader::emit::amd::host();
+        if amd != yotikz_shader::emit::amd::Generation::NotAmd {
+            hash.update(&[amd as u8]);
+            hash.update(yotikz_shader::emit::amd::source().as_bytes());
+        }
         // So are the switches a translation reads: without them here a
         // run with a translator switch set is served the translations an
         // earlier run of the same executable cached with the switch unset.

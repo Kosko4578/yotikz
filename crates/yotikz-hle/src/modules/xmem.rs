@@ -74,6 +74,57 @@ fn address_range(flags: u64) -> (usize, usize) {
     (1 << 32, (1 << bits) - 1)
 }
 
+/// The low guard: address space below 4 GiB reserved (nothing committed) at the start, before
+/// the host's DLLs – Direct3D's, the driver's, mods – scatter their own allocations through it,
+/// and given back the first time a title request for 32-bit memory finds no room, that request
+/// then made again ([`XMemVirtualAlloc`]). So the title finds one stretch of low addresses free
+/// however the host's DLLs placed theirs (VODKA-RDNA's finding: a warm start failed a 32-bit
+/// request at its first frame and stopped). Its base, 0 while none is held.
+static LOW_GUARD: AtomicUsize = AtomicUsize::new(0);
+
+/// The low guard's size, the most tried first.
+const LOW_GUARD_SIZES: [usize; 3] = [512 * MIB, 256 * MIB, 128 * MIB];
+
+/// Reserves the low guard, unless `YOTIKZ_LOW_GUARD=0`: at the run's start, before anything
+/// else is loaded.
+pub fn reserve_low_guard() {
+    if std::env::var("YOTIKZ_LOW_GUARD").is_ok_and(|v| v.trim() == "0") {
+        return;
+    }
+    for size in LOW_GUARD_SIZES {
+        let mut requirements = MEM_ADDRESS_REQUIREMENTS {
+            LowestStartingAddress: (64 * 1024) as *mut c_void,
+            HighestEndingAddress: u32::MAX as usize as *mut c_void,
+            Alignment: 0,
+        };
+        let mut parameter = MEM_EXTENDED_PARAMETER::default();
+        parameter.Anonymous1._bitfield = MemExtendedParameterAddressRequirements as u64;
+        parameter.Anonymous2.Pointer = (&raw mut requirements).cast();
+        // SAFETY: a reservation anywhere below 4 GiB; the parameter outlives the call.
+        let at = unsafe {
+            VirtualAlloc2(GetCurrentProcess(), std::ptr::null(), size, MEM_RESERVE, PAGE_NOACCESS, &mut parameter, 1)
+        };
+        if !at.is_null() {
+            LOW_GUARD.store(at as usize, Ordering::Release);
+            tracing::info!(at = format_args!("{at:p}"), mib = size / MIB, "memory: low addresses kept for the title's 32-bit memory");
+            return;
+        }
+    }
+    tracing::info!("memory: no room below 4 GiB to keep for the title's 32-bit memory");
+}
+
+/// Gives the low guard back: whether there was one.
+fn give_back_low_guard() -> bool {
+    let at = LOW_GUARD.swap(0, Ordering::AcqRel);
+    if at == 0 {
+        return false;
+    }
+    // SAFETY: our own reservation, released whole.
+    unsafe { VirtualFree(at as *mut c_void, 0, MEM_RELEASE) };
+    tracing::warn!(at = format_args!("{at:#x}"), "memory: a 32-bit request found no room: the low addresses kept for it given back");
+    true
+}
+
 pub extern "system" fn XMemVirtualAlloc(
     base: *mut c_void,
     size: usize,
@@ -134,23 +185,35 @@ pub extern "system" fn XMemVirtualAlloc(
             kind |= MEM_WRITE_WATCH;
         }
     }
-    // SAFETY: the title's own arguments, cleaned of console bits; the
-    // parameter points at `requirements`, which outlives the call.
-    let at = unsafe {
-        VirtualAlloc2(
-            GetCurrentProcess(),
-            base,
-            size,
-            kind,
-            protect,
-            if constrained {
-                &mut parameter
-            } else {
-                std::ptr::null_mut()
-            },
-            constrained.into(),
-        )
-    };
+    let mut at = std::ptr::null_mut();
+    for again in [false, true] {
+        // SAFETY: the title's own arguments, cleaned of console bits; the
+        // parameter points at `requirements`, which outlives the call.
+        at = unsafe {
+            VirtualAlloc2(
+                GetCurrentProcess(),
+                base,
+                size,
+                kind,
+                protect,
+                if constrained {
+                    &mut parameter
+                } else {
+                    std::ptr::null_mut()
+                },
+                constrained.into(),
+            )
+        };
+        // A 32-bit request with no room: made once more, the low guard given back.
+        if !at.is_null() || again || !constrained || flags & ADDRESS_32BIT == 0 {
+            break;
+        }
+        let error = std::io::Error::last_os_error();
+        tracing::warn!(size, %error, "XMemVirtualAlloc: a 32-bit request found no room");
+        if !give_back_low_guard() {
+            break;
+        }
+    }
     if base.is_null() {
         tracing::debug!(
             size,

@@ -748,6 +748,11 @@ impl Shader {
         // The clean-up, before anything is declared about the code: a
         // feature whose last use it removed must not be declared (the
         // validator compares the flags with what the code uses).
+        // On an AMD card, its compiler's form of a branch on a negated condition first
+        // (`amd::branches_unnegated`), so the passes clean up what it leaves.
+        if super::amd::branches_unnegated() {
+            self.m.unnegate_branches();
+        }
         let passes = super::shader_opt() & super::bitcode::opt::MODULE;
         if passes != 0 {
             self.m.optimise(passes);

@@ -20,6 +20,8 @@ pub fn run(
 
     // A title that relaunched itself: the old process must be gone first.
     yotikz_hle::modules::lifecycle::wait_for_previous();
+    // Low addresses for the title's 32-bit memory, before the host's DLLs scatter theirs.
+    yotikz_hle::modules::xmem::reserve_low_guard();
     // The run's pages kept before other processes' when the PC's memory runs short.
     yotikz_hle::working_set::keep();
     let cfg = yotikz_core::Config::load()?;

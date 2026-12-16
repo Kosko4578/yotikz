@@ -3171,3 +3171,18 @@ nl Een multiplayerproject van de community, vrije software (GPL-3.0), gemaakt do
 ja 独自のチームが作り、独自のサーバーを持つ、コミュニティのマルチプレイ プロジェクトです (自由ソフトウェア、GPL-3.0)。Yotikz は larp と同じく mods フォルダーの Mod を読み込みます。ReVIved-MP の revived.dll (そのページから入手) をそこに置き、設定で参加するサーバーと名前を指定してください。不具合はそのチームの担当です。そのページで報告してください。
 ko 자체 팀이 만들고 자체 서버를 운영하는 커뮤니티 멀티플레이 프로젝트입니다(자유 소프트웨어, GPL-3.0). Yotikz는 larp처럼 mods 폴더의 모드를 불러옵니다. ReVIved-MP의 revived.dll(해당 페이지에서 받기)을 그곳에 넣고, 설정에서 접속할 서버와 이름을 지정하세요. 문제는 해당 팀의 몫이니 그 페이지에 신고하세요.
 zh 一个社区多人游戏项目，自由软件（GPL-3.0），由其独立团队制作，拥有自己的服务器。Yotikz 会像 larp 一样加载其 mods 文件夹中的模组：把 ReVIved-MP 的 revived.dll（从其页面获取）放进去，然后在其设置中填写要加入的服务器和你的名字。它的问题由其团队负责：请在其页面上报告。
+
+= The graphics card was reset during the game: the next start is without frame generation, once.
+fr La carte graphique a été réinitialisée pendant la partie : le prochain lancement se fera sans génération d'images, une fois.
+de Die Grafikkarte wurde während des Spiels zurückgesetzt: Der nächste Start erfolgt einmal ohne Bildgenerierung.
+es La tarjeta gráfica se reinició durante la partida: el próximo inicio será sin generación de fotogramas, una vez.
+it La scheda grafica è stata reimpostata durante il gioco: il prossimo avvio sarà senza generazione di fotogrammi, una volta.
+pt A placa de vídeo foi reiniciada durante o jogo: a próxima execução será sem geração de quadros, uma vez.
+pl Karta graficzna została zresetowana podczas gry: następne uruchomienie odbędzie się raz bez generowania klatek.
+ru Видеокарта была сброшена во время игры: следующий запуск пройдёт один раз без генерации кадров.
+uk Відеокарту було скинуто під час гри: наступний запуск пройде один раз без генерації кадрів.
+tr Oyun sırasında ekran kartı sıfırlandı: bir sonraki başlatma bir kez kare oluşturma olmadan yapılacak.
+nl De videokaart is tijdens het spel gereset: de volgende start gebeurt één keer zonder framegeneratie.
+ja ゲーム中にグラフィックカードがリセットされました。次回の起動は一度だけフレーム生成なしで行います。
+ko 게임 중 그래픽 카드가 재설정되었습니다. 다음 실행은 한 번 프레임 생성 없이 진행됩니다.
+zh 游戏中显卡被重置：下次启动将不使用帧生成，仅此一次。

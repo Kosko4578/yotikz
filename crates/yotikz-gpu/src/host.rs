@@ -2049,6 +2049,17 @@ fn create() -> windows::core::Result<Host> {
         let adapter = CreateDXGIFactory2::<IDXGIFactory4>(DXGI_CREATE_FACTORY_FLAGS(0))
             .and_then(|factory| factory.EnumAdapterByLuid::<IDXGIAdapter3>(device.GetAdapterLuid()))
             .ok();
+        // The card's maker and model, before anything is translated: what the translation does
+        // for AMD's cards follows their generation (`yotikz_shader::emit::amd`).
+        if let Some(desc) = adapter.as_ref().and_then(|a| a.GetDesc1().ok()) {
+            yotikz_shader::emit::amd::set_host_gpu(desc.VendorId, desc.DeviceId);
+            tracing::info!(
+                vendor = format_args!("{:#06x}", desc.VendorId),
+                device = format_args!("{:#06x}", desc.DeviceId),
+                amd = ?yotikz_shader::emit::amd::host(),
+                "host device: the card"
+            );
+        }
         tracing::info!("host device: D3D12 device made");
         Ok(Host {
             device,
@@ -11339,6 +11350,30 @@ impl HostList {
     }
 
     /// Keeps `object` alive until the list is reset.
+    /// What a draw's change of pipeline asks of the list, under one hold of its lock: the pipeline
+    /// and its root signature kept until the list has run ([`HostList::keep`]), and, the first
+    /// time the list sees the pipeline, its name among those it draws with
+    /// ([`HostList::used_pipeline`]). A pipeline changes at most draws: the name was hashed and
+    /// three locks taken at each.
+    pub(crate) fn pipeline_set(&self, pso: &ID3D12PipelineState, root: &ID3D12RootSignature, name: &str) {
+        let first = {
+            let mut deferred = self.deferred();
+            let first = deferred.kept_ids.insert(pso.as_raw() as usize);
+            if first && let Ok(object) = pso.cast::<windows::core::IUnknown>() {
+                deferred.kept.push(object);
+            }
+            if deferred.kept_ids.insert(root.as_raw() as usize)
+                && let Ok(object) = root.cast::<windows::core::IUnknown>()
+            {
+                deferred.kept.push(object);
+            }
+            first
+        };
+        if first {
+            self.used_pipeline(name);
+        }
+    }
+
     pub(crate) fn keep(&self, object: &impl Interface) {
         let mut deferred = self.deferred();
         // Once per list: a pipeline and its root signature are named at

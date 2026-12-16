@@ -117,6 +117,7 @@ impl<'a> Lower<'a> {
         let no_t = self.s.m.f32(0);
         let gate = self.begin_guarded(guard);
         let c = self.cur;
+        let tmin = self.traced_tmin(c, tmin);
         let valid = self.ray_valid(tmin, tmax, origin, direction);
         let (trace, walk, done, join) =
             (self.s.m.new_block(), self.s.m.new_block(), self.s.m.new_block(), self.s.m.new_block());
@@ -138,8 +139,14 @@ impl<'a> Lower<'a> {
         // (COMMITTED_TRIANGLE_HIT)
         let one = self.s.m.i32(1);
         let hit = self.s.m.cmp(done, pred::EQ, status, one);
-        // (CommittedRayT)
-        let t = site.needs_t().then(|| self.s.op(done, "rayQuery_StateScalar.f32", Attr::ReadOnly, f32t, 200, &[rq]));
+        // (CommittedRayT; on an AMD host read only where it hit, `amd::committed_after_hit`)
+        self.cur = done;
+        let t = site.needs_t().then(|| {
+            let after_hit = crate::emit::amd::committed_after_hit().then(|| self.begin_guarded(Some(hit))).flatten();
+            let t = self.s.op(self.cur, "rayQuery_StateScalar.f32", Attr::ReadOnly, f32t, 200, &[rq]);
+            self.end_guarded(after_hit, &[(t, no_t)])[0]
+        });
+        let done = self.cur;
         self.s.m.terminate(done, Term::Br(join));
         self.cur = join;
         let phi = self.s.m.phi(join, i1);
@@ -190,6 +197,18 @@ impl<'a> Lower<'a> {
         })
     }
 
+    /// The t min a ray is traced from, in block `c`: on an AMD host +0 where the title's is below
+    /// zero or a negative zero, which DXR does not allow (`amd::ray_tmin_clamped`); else the
+    /// title's.
+    fn traced_tmin(&mut self, c: usize, tmin: V) -> V {
+        if !crate::emit::amd::ray_tmin_clamped() {
+            return tmin;
+        }
+        let zero = self.s.m.f32(0);
+        let above = self.s.m.cmp(c, pred::OGT, tmin, zero);
+        self.s.m.select(c, above, tmin, zero)
+    }
+
     /// Whether the ray is valid: every input ordered, t min <= t max (in `self.cur`).
     fn ray_valid(&mut self, tmin: V, tmax: V, origin: [V; 3], direction: [V; 3]) -> V {
         let c = self.cur;
@@ -229,6 +248,7 @@ impl<'a> Lower<'a> {
         let c = self.cur;
         let flags = self.s.m.i32(site.flags);
         let rq = self.s.op(c, "allocateRayQuery", Attr::NoUnwind, i32t, 178, &[flags]);
+        let tmin = self.traced_tmin(c, tmin);
         let valid = self.ray_valid(tmin, tmax, origin, direction);
         let traced = match guard {
             Some(g) => self.s.m.bin(c, Bin::And, g, valid),
@@ -417,17 +437,25 @@ impl<'a> Lower<'a> {
         // (COMMITTED_TRIANGLE_HIT)
         let one = self.s.m.i32(1);
         let hit = self.s.m.cmp(d, pred::EQ, status, one);
-        let t = self.s.op(d, "rayQuery_StateScalar.f32", Attr::ReadOnly, f32t, 200, &[rq]);
-        let front = self.s.op(d, "rayQuery_StateScalar.i1", Attr::ReadOnly, i1, 192, &[rq]);
+        // The committed hit's getters; on an AMD host only where it hit (`amd::committed_after_hit`).
+        let after_hit = crate::emit::amd::committed_after_hit().then(|| self.begin_guarded(Some(hit))).flatten();
+        let r = self.cur;
+        let t = self.s.op(r, "rayQuery_StateScalar.f32", Attr::ReadOnly, f32t, 200, &[rq]);
+        let front = self.s.op(r, "rayQuery_StateScalar.i1", Attr::ReadOnly, i1, 192, &[rq]);
         let needs_bary = site.outputs.iter().any(|o| matches!(o.1, Meaning::BaryI | Meaning::BaryJ));
-        let bary = needs_bary.then(|| self.query_barycentrics(d, rq, true));
-        let fields = self.query_fields(d, rq, true);
+        let bary = needs_bary.then(|| self.query_barycentrics(r, rq, true));
+        let fields = self.query_fields(r, rq, true);
         // (for the samples: the geometry index itself)
-        let geometry = self.s.op(d, "rayQuery_StateScalar.i32", Attr::ReadOnly, i32t, 209, &[rq]);
+        let geometry = self.s.op(r, "rayQuery_StateScalar.i32", Attr::ReadOnly, i32t, 209, &[rq]);
         let (fls, zero, no_t) = (self.s.m.bool(false), self.s.m.i32(0), self.s.m.f32(0));
-        let mut values = vec![(hit, fls), (t, no_t), (front, fls), (geometry, zero)];
-        values.extend(bary.iter().flatten().map(|&v| (v, no_t)));
-        values.extend(fields.iter().map(|&v| (v, zero)));
+        let mut read = vec![(t, no_t), (front, fls), (geometry, zero)];
+        read.extend(bary.iter().flatten().map(|&v| (v, no_t)));
+        read.extend(fields.iter().map(|&v| (v, zero)));
+        let read = self.end_guarded(after_hit, &read);
+        let mut values = vec![(hit, fls)];
+        values.extend(read.iter().zip(
+            [no_t, fls, zero].into_iter().chain(std::iter::repeat_n(no_t, 2 * usize::from(needs_bary))).chain(std::iter::repeat(zero)),
+        ).map(|(&v, outside)| (v, outside)));
         let out = self.end_guarded(gate, &values);
         let j = self.cur;
         let (hit, t, front, geometry) = (out[0], self.as_int(out[1]), out[2], out[3]);

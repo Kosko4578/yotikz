@@ -781,9 +781,18 @@ fn play(hwnd: HWND) {
                         }
                     }
                     let quick = failed && began.elapsed() < FAILED_START;
+                    // The card reset during the run: the next start is without frame generation.
+                    let reset = app(|a| play::note_device_removed(&a.layout));
                     app(|a| {
                         a.running = false;
                         a.check_now();
+                        if reset {
+                            a.tell(
+                                Note::Warn,
+                                t("The graphics card was reset during the game: the next start is without frame generation, once."),
+                            );
+                            return;
+                        }
                         let text = if failed && restarts == DRIVER_RESTARTS {
                             tf("The graphics driver crashed on the game's shaders {0} times: update it, then PLAY goes on.", &[&DRIVER_RESTARTS])
                         } else if quick {

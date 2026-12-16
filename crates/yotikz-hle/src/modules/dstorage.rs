@@ -1183,17 +1183,37 @@ fn read_from(request: &Request, out: &mut [u8]) -> Result<(), HRESULT> {
         .state
         .file;
     let mut done = 0;
+    let mut refused = 0;
     loop {
         if done == out.len() {
             break Ok(());
         }
         match read_at(file, &mut out[done..], request.offset + done as u64) {
             Ok(0) => break Err(END_OF_FILE),
-            Ok(n) => done += n,
+            Ok(n) => {
+                done += n;
+                refused = 0;
+            }
+            // Windows short of memory for the read a moment (a PC whose memory is full): asked
+            // again a little later, up to [`REFUSED_TRIES`] times, before the request fails.
+            Err(error) if refused < REFUSED_TRIES && error.raw_os_error().is_some_and(|e| TRANSIENT.contains(&(e as u32))) => {
+                refused += 1;
+                if refused == 1 {
+                    tracing::warn!(%error, "dstorage: a read refused for want of memory: asked again");
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5 * u64::from(refused)));
+            }
             Err(error) => break Err(from_win32(&error)),
         }
     }
 }
+
+/// Windows' errors of a read refused for want of memory a moment: not enough memory, no system
+/// resources, the working set's quota, the commit limit.
+const TRANSIENT: [u32; 4] = [8, 1450, 1453, 1455];
+
+/// How many times a read refused so is asked again (some 1 s in all).
+const REFUSED_TRIES: u32 = 20;
 
 /// Reads into `out` from `file` at `at`: how many bytes came (0 at the end).
 ///

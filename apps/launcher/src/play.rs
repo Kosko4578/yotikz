@@ -175,9 +175,12 @@ pub fn start(l: &Layout, o: &Options, vram_mb: Option<u64>, amd: bool) -> Result
         // One generated to each frame of the game's: the most an RTX 40 card's DLSS, and FSR, make.
         crate::system::set_title_setting(&l.data(), Path::new(&o.game_dir), "picture", "frame_generation", "2x")?;
     }
-    let frame_generation = o.frame_generation
-        || crate::system::title_setting(&l.data(), Path::new(&o.game_dir), "frame_generation")
-            .is_some_and(|v| !matches!(v.to_ascii_lowercase().as_str(), "" | "off" | "default" | "0"));
+    // The run before ended with the card reset: this one without frame generation, once.
+    let safe = take_safe_start(l);
+    let frame_generation = !safe
+        && (o.frame_generation
+            || crate::system::title_setting(&l.data(), Path::new(&o.game_dir), "frame_generation")
+                .is_some_and(|v| !matches!(v.to_ascii_lowercase().as_str(), "" | "off" | "default" | "0")));
     if o.mouse_keyboard && !l.bindings().is_file() {
         std::fs::write(l.bindings(), DEFAULT_BINDINGS).map_err(|e| format!("{} could not be written: {e}", l.bindings().display()))?;
     }
@@ -199,6 +202,12 @@ pub fn start(l: &Layout, o: &Options, vram_mb: Option<u64>, amd: bool) -> Result
     if !absent.is_empty() {
         let _ = writeln!(log, "launcher       not in bin\\: {} (the game runs without them)", absent.join(", "));
     }
+    if safe {
+        let _ = writeln!(
+            log,
+            "launcher       the last run ended with the graphics card reset: this start without frame generation, once (the settings are not changed)"
+        );
+    }
     if amd {
         let made = if o.amd_compatibility { "as for NVIDIA's, in waves of 32 lanes" } else { "in AMD's waves of 64 lanes" };
         let _ = writeln!(log, "launcher       an AMD card: shaders made {made} (amd_compatibility)");
@@ -213,8 +222,11 @@ pub fn start(l: &Layout, o: &Options, vram_mb: Option<u64>, amd: bool) -> Result
             play.env_remove(name);
         }
     }
-    play.envs(env(l, o, amd))
-        .current_dir(&l.here)
+    play.envs(env(l, o, amd));
+    if safe {
+        play.env("YOTIKZ_FRAME_GENERATION", "off");
+    }
+    play.current_dir(&l.here)
         .args(args(o, &exe, vram_mb, frame_generation))
         .creation_flags(NO_WINDOW)
         .stdin(Stdio::null())
@@ -222,6 +234,29 @@ pub fn start(l: &Layout, o: &Options, vram_mb: Option<u64>, amd: bool) -> Result
         .stderr(err)
         .spawn()
         .map_err(|e| format!("The game could not be started: {e}"))
+}
+
+/// The mark the next start takes: the run before ended with the graphics card reset.
+fn safe_start_mark(l: &Layout) -> PathBuf {
+    l.data().join("safe-start")
+}
+
+/// Whether the run that just ended stopped with the graphics card reset (the layer's log says the
+/// host device was removed): then the next start is without frame generation, once
+/// ([`take_safe_start`]; VODKA-RDNA's idea, frame generation being the usual weight that tips a
+/// card over). Marks it if so.
+pub fn note_device_removed(l: &Layout) -> bool {
+    let removed = std::fs::read_to_string(l.log()).is_ok_and(|log| log.contains("host GPU device removed"));
+    if removed {
+        let _ = std::fs::write(safe_start_mark(l), b"");
+    }
+    removed
+}
+
+/// Whether this start is the safe one after a card reset ([`note_device_removed`]); the mark is
+/// taken, so only once.
+fn take_safe_start(l: &Layout) -> bool {
+    std::fs::remove_file(safe_start_mark(l)).is_ok()
 }
 
 /// `bindings.ini` as the layer's package came with it.

@@ -195,6 +195,15 @@ fn main() -> Result<()> {
             if let Some(n) = std::env::var("YOTIKZ_VIEW_LIMIT").ok().and_then(|v| v.parse().ok()) {
                 yotikz_hle::translate_as_host(n);
             }
+            // `YOTIKZ_TRANSLATE_AS_AMD=<device id, hex>`: translate as on that AMD card
+            // (`yotikz_shader::emit::amd`), to check its forms offline.
+            if let Some(id) = std::env::var("YOTIKZ_TRANSLATE_AS_AMD")
+                .ok()
+                .and_then(|v| u32::from_str_radix(v.trim().trim_start_matches("0x"), 16).ok())
+            {
+                yotikz_shader::emit::amd::set_host_gpu(yotikz_shader::emit::amd::AMD, id);
+                println!("translating as on AMD card {id:#06x}: {:?}", yotikz_shader::emit::amd::host());
+            }
             translate::run(paths, validate, pipelines, list, jobs, out, only)
         }
         Command::Run {

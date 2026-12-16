@@ -248,6 +248,30 @@ impl Module {
         }
     }
 
+    /// Each branch on a negated condition (`x xor true`) branches on `x` with its two ways
+    /// swapped: the same paths for every input (the joins after it name their ways by block,
+    /// not by side). For AMD's compiler only (`emit::amd::branches_unnegated`), which was seen
+    /// to get the negated form wrong; the `xor` left with no reader goes with [`DEAD`]. How many
+    /// branches it turned.
+    pub(crate) fn unnegate_branches(&mut self) -> usize {
+        let mut turned = 0;
+        for b in 0..self.blocks.len() {
+            let Some(Term::CondBr(c, t, f)) = self.blocks[b].term else { continue };
+            let V::Inst(i) = c else { continue };
+            let Op::Bin(Bin::Xor, x, y) = self.insts[i as usize].op else { continue };
+            let condition = if self.int_k(y) == Some((1, 1)) {
+                x
+            } else if self.int_k(x) == Some((1, 1)) {
+                y
+            } else {
+                continue;
+            };
+            self.blocks[b].term = Some(Term::CondBr(condition, f, t));
+            turned += 1;
+        }
+        turned
+    }
+
     /// Per function: what a call of it does.
     pub(super) fn effects(&self) -> Vec<Effect> {
         self.funcs.iter().map(effect).collect()

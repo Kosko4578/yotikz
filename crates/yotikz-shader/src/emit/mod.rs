@@ -97,6 +97,7 @@
 //!   It binds nothing.
 
 mod alike;
+pub mod amd;
 mod bitcode;
 pub(crate) mod by_hash;
 pub use by_hash::{code_key, rules_for};
