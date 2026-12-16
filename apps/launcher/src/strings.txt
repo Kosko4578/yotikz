@@ -4,35 +4,170 @@
 
 # --- What is new (intro.rs) -----------------------------------------------------------------------
 
-= A mods folder
-fr Un dossier mods
-de Ein Mod-Ordner
-es Una carpeta de mods
-it Una cartella mods
-pt Uma pasta de mods
-pl Folder na mody
-ru Папка для модов
-uk Папка для модів
-tr Bir mods klasörü
-nl Een map voor mods
-ja mods フォルダー
-ko mods 폴더
-zh mods 文件夹
+= Better on AMD cards
+fr Mieux sur les cartes AMD
+de Besser auf AMD-Karten
+es Mejor en tarjetas AMD
+it Meglio sulle schede AMD
+pt Melhor em placas AMD
+pl Lepiej na kartach AMD
+ru Лучше на картах AMD
+uk Краще на картах AMD
+tr AMD kartlarda daha iyi
+nl Beter op AMD-kaarten
+ja AMD カードでより良く
+ko AMD 카드에서 더 좋아짐
+zh 在 AMD 显卡上更好
 
-= for larp's mods, as ReVIved-MP's multiplayer
-fr pour les mods de larp, comme le multijoueur de ReVIved-MP
-de für die Mods von larp, etwa den Mehrspielermodus von ReVIved-MP
-es para los mods de larp, como el multijugador de ReVIved-MP
-it per le mod di larp, come il multigiocatore di ReVIved-MP
-pt para os mods do larp, como o multijogador do ReVIved-MP
-pl na mody larp, np. tryb wieloosobowy ReVIved-MP
-ru для модов larp, например мультиплеера ReVIved-MP
-uk для модів larp, наприклад мультиплеєра ReVIved-MP
-tr larp modları için, ReVIved-MP'nin çok oyunculu modu gibi
-nl voor de mods van larp, zoals de multiplayer van ReVIved-MP
-ja larp の Mod 用。ReVIved-MP のマルチプレイなど
-ko larp 모드용, ReVIved-MP 멀티플레이 등
-zh 用于 larp 的模组，例如 ReVIved-MP 的多人游戏
+= shaders written the way each AMD generation takes them
+fr des shaders écrits comme chaque génération AMD les attend
+de Shader so geschrieben, wie jede AMD-Generation sie erwartet
+es shaders escritos como los espera cada generación de AMD
+it shader scritti come li attende ogni generazione AMD
+pt shaders escritos como cada geração da AMD os espera
+pl shadery pisane tak, jak oczekuje ich każda generacja AMD
+ru шейдеры пишутся так, как их ждёт каждое поколение AMD
+uk шейдери пишуться так, як їх чекає кожне покоління AMD
+tr her AMD neslinin beklediği biçimde yazılan gölgelendiriciler
+nl shaders geschreven zoals elke AMD-generatie ze verwacht
+ja AMD の各世代が求める形でシェーダーを書き出し
+ko 각 AMD 세대가 기대하는 방식으로 셰이더를 작성
+zh 按每一代 AMD 显卡的要求编写着色器
+
+= Ray tracing safer on AMD
+fr Ray tracing plus sûr sur AMD
+de Raytracing sicherer auf AMD
+es Trazado de rayos más seguro en AMD
+it Ray tracing più sicuro su AMD
+pt Ray tracing mais seguro em AMD
+pl Bezpieczniejszy ray tracing na AMD
+ru Трассировка лучей надёжнее на AMD
+uk Трасування променів надійніше на AMD
+tr AMD'de daha güvenli ışın izleme
+nl Raytracing veiliger op AMD
+ja AMD でレイトレーシングがより安全に
+ko AMD에서 더 안전한 레이 트레이싱
+zh AMD 上的光线追踪更安全
+
+= rays and their hits read as the card expects
+fr les rayons et leurs impacts lus comme la carte l'attend
+de Strahlen und ihre Treffer so gelesen, wie die Karte es erwartet
+es los rayos y sus impactos leídos como la tarjeta espera
+it i raggi e i loro impatti letti come la scheda si aspetta
+pt os raios e seus impactos lidos como a placa espera
+pl promienie i ich trafienia odczytywane tak, jak oczekuje karta
+ru лучи и их попадания читаются так, как ждёт карта
+uk промені та їхні влучання читаються так, як чекає карта
+tr ışınlar ve isabetleri kartın beklediği gibi okunuyor
+nl stralen en hun treffers gelezen zoals de kaart verwacht
+ja 光線とその交差をカードの想定どおりに読み取り
+ko 광선과 충돌을 카드가 기대하는 대로 읽음
+zh 光线及其命中按显卡的预期读取
+
+= Safer memory
+fr Mémoire plus sûre
+de Sichererer Speicher
+es Memoria más segura
+it Memoria più sicura
+pt Memória mais segura
+pl Bezpieczniejsza pamięć
+ru Надёжнее с памятью
+uk Надійніше з пам'яттю
+tr Daha güvenli bellek
+nl Veiliger geheugen
+ja メモリーがより安全に
+ko 더 안전한 메모리
+zh 内存更安全
+
+= room kept for the game, file reads asked again
+fr de la place gardée pour le jeu, les lectures de fichiers refaites
+de Platz für das Spiel freigehalten, Dateilesevorgänge wiederholt
+es espacio reservado para el juego, lecturas de archivos repetidas
+it spazio riservato al gioco, letture dei file ripetute
+pt espaço reservado para o jogo, leituras de arquivos repetidas
+pl miejsce zarezerwowane dla gry, odczyty plików ponawiane
+ru место зарезервировано для игры, чтение файлов повторяется
+uk місце зарезервовано для гри, читання файлів повторюється
+tr oyun için yer ayrılıyor, dosya okumaları yineleniyor
+nl ruimte vrijgehouden voor het spel, bestanden opnieuw gelezen
+ja ゲーム用の領域を確保し、ファイルの読み込みを再試行
+ko 게임을 위한 공간 확보, 파일 읽기 재시도
+zh 为游戏预留空间，文件读取会重试
+
+= After a graphics card reset
+fr Après une réinitialisation de la carte
+de Nach einem Zurücksetzen der Grafikkarte
+es Tras un reinicio de la tarjeta gráfica
+it Dopo un ripristino della scheda video
+pt Após uma reinicialização da placa de vídeo
+pl Po zresetowaniu karty graficznej
+ru После сброса видеокарты
+uk Після скидання відеокарти
+tr Ekran kartı sıfırlandıktan sonra
+nl Na een reset van de videokaart
+ja グラフィックカードのリセット後
+ko 그래픽 카드가 재설정된 후
+zh 显卡重置之后
+
+= the next start skips frame generation, once
+fr le démarrage suivant se fait sans génération d'images, une fois
+de der nächste Start erfolgt einmal ohne Frame-Generierung
+es el siguiente inicio se hace sin generación de fotogramas, una vez
+it il prossimo avvio è senza generazione di fotogrammi, una volta
+pt o próximo início é sem geração de quadros, uma vez
+pl następne uruchomienie jednorazowo bez generowania klatek
+ru следующий запуск — один раз без генерации кадров
+uk наступний запуск — один раз без генерації кадрів
+tr sonraki başlatma bir kez kare oluşturma olmadan yapılır
+nl de volgende start eenmaal zonder framegeneratie
+ja 次回の起動は一度だけフレーム生成なしで
+ko 다음 실행은 한 번 프레임 생성 없이
+zh 下次启动时将关闭帧生成一次
+
+= a pipeline change costs less per draw
+fr un changement de pipeline coûte moins par dessin
+de ein Pipeline-Wechsel kostet pro Zeichenaufruf weniger
+es un cambio de pipeline cuesta menos por dibujado
+it un cambio di pipeline costa meno per disegno
+pt uma troca de pipeline custa menos por desenho
+pl zmiana potoku kosztuje mniej na wywołanie rysowania
+ru смена конвейера дешевле на каждый вызов отрисовки
+uk зміна конвеєра дешевша на кожен виклик малювання
+tr çizim başına boru hattı değişimi daha ucuz
+nl een pipelinewissel kost minder per tekenopdracht
+ja パイプライン切り替えの描画ごとのコストを削減
+ko 드로우마다 파이프라인 전환 비용 감소
+zh 每次绘制时切换管线的开销更低
+
+= NVIDIA: the same shaders
+fr NVIDIA : les mêmes shaders
+de NVIDIA: dieselben Shader
+es NVIDIA: los mismos shaders
+it NVIDIA: gli stessi shader
+pt NVIDIA: os mesmos shaders
+pl NVIDIA: te same shadery
+ru NVIDIA: те же шейдеры
+uk NVIDIA: ті самі шейдери
+tr NVIDIA: aynı gölgelendiriciler
+nl NVIDIA: dezelfde shaders
+ja NVIDIA：シェーダーは同じ
+ko NVIDIA: 셰이더는 동일
+zh NVIDIA：着色器不变
+
+= translated again once, in a few minutes
+fr traduits à nouveau une fois, en quelques minutes
+de einmal neu übersetzt, in wenigen Minuten
+es traducidos de nuevo una vez, en unos minutos
+it tradotti di nuovo una volta, in pochi minuti
+pt traduzidos de novo uma vez, em poucos minutos
+pl jednorazowo tłumaczone ponownie, w kilka minut
+ru один раз переводятся заново, за несколько минут
+uk один раз перекладаються заново, за кілька хвилин
+tr bir kez yeniden çevriliyor, birkaç dakikada
+nl eenmaal opnieuw vertaald, in een paar minuten
+ja 一度だけ数分で再変換
+ko 한 번, 몇 분 안에 다시 변환
+zh 只需重新转换一次，几分钟即可
 
 # --- Tabs and sidebar ---------------------------------------------------------------------------
 
@@ -2223,96 +2358,6 @@ ja このバージョンのポイント
 ko 이번 버전 한눈에 보기
 zh 本版本一览
 
-= A new launcher
-fr Un nouveau launcher
-de Ein neuer Launcher
-es Un launcher nuevo
-it Un nuovo launcher
-pt Um launcher novo
-pl Nowy launcher
-ru Новый лаунчер
-uk Новий лаунчер
-tr Yeni bir başlatıcı
-nl Een nieuwe launcher
-ja 新しいランチャー
-ko 새로운 런처
-zh 全新启动器
-
-= tabs, a dark and a light look, and 14 languages
-fr des onglets, un mode sombre et un mode clair, et 14 langues
-de Tabs, ein dunkles und ein helles Design und 14 Sprachen
-es pestañas, un modo oscuro y uno claro, y 14 idiomas
-it schede, un tema scuro e uno chiaro e 14 lingue
-pt abas, um modo escuro e um claro, e 14 idiomas
-pl karty, tryb ciemny i jasny oraz 14 języków
-ru вкладки, тёмная и светлая темы и 14 языков
-uk вкладки, темна й світла теми та 14 мов
-tr sekmeler, koyu ve açık görünüm ve 14 dil
-nl tabbladen, een donkere en een lichte stijl, en 14 talen
-ja タブ、ダークとライト、そして 14 言語
-ko 탭, 어두운 모드와 밝은 모드, 14개 언어
-zh 标签页、深色与浅色外观，以及 14 种语言
-
-= Steadier sound
-fr Un son plus stable
-de Stabilerer Ton
-es Sonido más estable
-it Audio più stabile
-pt Som mais estável
-pl Stabilniejszy dźwięk
-ru Более стабильный звук
-uk Стабільніший звук
-tr Daha kararlı ses
-nl Stabieler geluid
-ja より安定したサウンド
-ko 더 안정적인 소리
-zh 声音更稳定
-
-= decoded on threads of its own, for busy processors
-fr décodé sur ses propres fils, pour les processeurs chargés
-de auf eigenen Threads dekodiert, für ausgelastete Prozessoren
-es decodificado en sus propios hilos, para procesadores ocupados
-it decodificato su thread propri, per processori impegnati
-pt decodificado em threads próprias, para processadores ocupados
-pl dekodowany na własnych wątkach, dla obciążonych procesorów
-ru декодируется в своих потоках, для загруженных процессоров
-uk декодується у власних потоках, для завантажених процесорів
-tr meşgul işlemciler için kendi iş parçacıklarında çözülür
-nl gedecodeerd op eigen threads, voor drukke processors
-ja 専用スレッドでデコード、負荷の高い CPU 向け
-ko 바쁜 프로세서를 위해 전용 스레드에서 디코딩
-zh 在独立线程中解码，适合繁忙的处理器
-
-= Steadier on 8 GB cards
-fr Plus stable sur les cartes de 8 Go
-de Stabiler auf 8-GB-Karten
-es Más estable en tarjetas de 8 GB
-it Più stabile sulle schede da 8 GB
-pt Mais estável em placas de 8 GB
-pl Stabilniej na kartach 8 GB
-ru Стабильнее на картах с 8 ГБ
-uk Стабільніше на картах з 8 ГБ
-tr 8 GB kartlarda daha kararlı
-nl Stabieler op 8 GB-kaarten
-ja 8 GB カードでより安定
-ko 8GB 카드에서 더 안정적
-zh 8 GB 显卡上更稳定
-
-= the texture budget follows the card's free memory
-fr le budget de textures suit la mémoire libre de la carte
-de das Texturbudget folgt dem freien Speicher der Karte
-es el presupuesto de texturas sigue la memoria libre de la tarjeta
-it il budget delle texture segue la memoria libera della scheda
-pt o orçamento de texturas acompanha a memória livre da placa
-pl budżet tekstur podąża za wolną pamięcią karty
-ru бюджет текстур следует за свободной памятью карты
-uk бюджет текстур стежить за вільною пам'яттю карти
-tr doku bütçesi kartın boş belleğini izler
-nl het texturebudget volgt het vrije geheugen van de kaart
-ja テクスチャ予算がカードの空きメモリに追従
-ko 텍스처 예산이 카드의 여유 메모리를 따라갑니다
-zh 纹理预算跟随显卡的可用显存
-
 = Lighter on the processor
 fr Plus léger pour le processeur
 de Leichter für den Prozessor
@@ -2327,66 +2372,6 @@ nl Lichter voor de processor
 ja CPU の負荷を軽減
 ko 프로세서 부담 감소
 zh 处理器负担更轻
-
-= draw lists reused, threads sized to the processor
-fr listes de dessin réutilisées, fils adaptés au processeur
-de Zeichenlisten wiederverwendet, Threads passend zum Prozessor
-es listas de dibujo reutilizadas, hilos ajustados al procesador
-it liste di disegno riutilizzate, thread adattati al processore
-pt listas de desenho reutilizadas, threads ajustadas ao processador
-pl listy rysowania używane ponownie, wątki dopasowane do procesora
-ru списки отрисовки переиспользуются, потоки подобраны под процессор
-uk списки малювання використовуються повторно, потоки підібрані під процесор
-tr çizim listeleri yeniden kullanılır, iş parçacıkları işlemciye göre ayarlanır
-nl tekenlijsten hergebruikt, threads afgestemd op de processor
-ja 描画リストを再利用し、スレッド数を CPU に合わせます
-ko 그리기 목록 재사용, 스레드 수를 프로세서에 맞춤
-zh 复用绘制列表，线程数按处理器调整
-
-= FSR frame generation
-fr Génération d'images FSR
-de FSR-Bildgenerierung
-es Generación de fotogramas FSR
-it Generazione di fotogrammi FSR
-pt Geração de quadros FSR
-pl Generowanie klatek FSR
-ru Генерация кадров FSR
-uk Генерація кадрів FSR
-tr FSR kare oluşturma
-nl FSR-framegeneratie
-ja FSR フレーム生成
-ko FSR 프레임 생성
-zh FSR 帧生成
-
-= its frames paced evenly (thanks to Skywind)
-fr ses images mieux cadencées (merci à Skywind)
-de gleichmäßig getaktete Bilder (danke an Skywind)
-es fotogramas con ritmo uniforme (gracias a Skywind)
-it fotogrammi cadenzati in modo uniforme (grazie a Skywind)
-pt quadros com ritmo uniforme (obrigado, Skywind)
-pl równomierne tempo klatek (dzięki Skywind)
-ru кадры идут равномерно (спасибо Skywind)
-uk кадри йдуть рівномірно (дякуємо Skywind)
-tr kareler eşit aralıklı (Skywind'e teşekkürler)
-nl gelijkmatig getimede frames (met dank aan Skywind)
-ja フレーム間隔を均一に (Skywind さんに感謝)
-ko 프레임 간격 균일화 (Skywind님 감사)
-zh 帧间隔更均匀（感谢 Skywind）
-
-= a GitHub issue written for you, with the end of the log
-fr une issue GitHub rédigée pour vous, avec la fin du log
-de ein GitHub-Issue für dich geschrieben, mit dem Ende des Protokolls
-es una incidencia de GitHub redactada por ti, con el final del registro
-it una segnalazione GitHub scritta per te, con la fine del log
-pt uma issue no GitHub escrita para você, com o fim do log
-pl zgłoszenie na GitHubie napisane za ciebie, z końcem logu
-ru отчёт на GitHub, составленный за вас, с концом журнала
-uk звіт на GitHub, складений за вас, з кінцем журналу
-tr sizin için yazılmış bir GitHub kaydı, kayıt dosyasının sonuyla
-nl een GitHub-issue voor je ingevuld, met het einde van het logboek
-ja ログ末尾付きで GitHub の Issue を自動作成
-ko 로그 끝부분이 포함된 GitHub 이슈를 대신 작성
-zh 自动为你写好 GitHub 问题，并附上日志结尾
 
 = Continue
 fr Continuer

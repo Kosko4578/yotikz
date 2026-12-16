@@ -19,7 +19,23 @@ comes with its own launcher: unpack it, start it, press PLAY.
 **This repository contains no game files, code or assets.** You need your own copy of the
 game. Yotikz is not affiliated with or endorsed by the game's developer or publisher.
 
-## What's new in v2.12 (v2.10, v2.11 and v2.12 in one)
+## What's new in v2.13
+
+Many fixes for AMD cards:
+
+- **Shaders written for each AMD generation.** The translator tells RDNA 2, 3 and 4 apart and,
+  on AMD only, writes negated branches, ray queries' starting distance and their hits the way
+  AMD's driver takes them (from VODKA-RDNA's findings, written anew). On NVIDIA the shaders are
+  byte for byte the same as before.
+- **A safer start on every card:** room kept for the game's 32-bit memory, file reads Windows
+  refuses for a moment asked again, and after a graphics card reset the next start goes without
+  frame generation, once.
+- **Lighter on the processor:** a pipeline change costs less per draw.
+
+**The first start after updating translates the shaders again, once (a few minutes).** Later
+changes for AMD only will not do it again on NVIDIA.
+
+## What was new in v2.12 (v2.10, v2.11 and v2.12 in one)
 
 A big one, so it counts as three versions:
 
@@ -46,8 +62,6 @@ A big one, so it counts as three versions:
   same amount; at equal draws the direct heap gives about 4%, up to 10% depending on the scene.
 - From v2.9: no coloured outlines at night, an AMD safety net in town; from v2.8: AMD no longer
   stops as the world first draws; from v2.5: more fps in town, fewer drops.
-
-**Updating keeps your shaders:** nothing in the shader translation changed since v2.6.
 
 Releases are numbered since v2.5: [all releases](https://github.com/Kosko4578/yotikz/releases).
 

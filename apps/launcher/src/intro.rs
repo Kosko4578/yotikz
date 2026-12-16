@@ -12,7 +12,7 @@ use std::path::Path;
 use std::time::Duration;
 
 /// The version whose news [`NEWS`] tells. Changed with the news, at each release.
-pub const RELEASE: &str = "2.12";
+pub const RELEASE: &str = "2.13";
 
 /// How long the card takes to go once closed.
 pub const OUT: Duration = Duration::from_millis(400);
@@ -41,14 +41,13 @@ const WELCOME: [Item; 6] = [
     Item { title: "In the game", line: "F10 for its settings, F9 for performance" },
 ];
 
-const NEWS: [Item; 7] = [
-    Item { title: "A new launcher", line: "tabs, a dark and a light look, and 14 languages" },
-    Item { title: "Steadier sound", line: "decoded on threads of its own, for busy processors" },
-    Item { title: "Steadier on 8 GB cards", line: "the texture budget follows the card's free memory" },
-    Item { title: "Lighter on the processor", line: "draw lists reused, threads sized to the processor" },
-    Item { title: "FSR frame generation", line: "its frames paced evenly (thanks to Skywind)" },
-    Item { title: "Report an issue", line: "a GitHub issue written for you, with the end of the log" },
-    Item { title: "A mods folder", line: "for larp's mods, as ReVIved-MP's multiplayer" },
+const NEWS: [Item; 6] = [
+    Item { title: "Better on AMD cards", line: "shaders written the way each AMD generation takes them" },
+    Item { title: "Ray tracing safer on AMD", line: "rays and their hits read as the card expects" },
+    Item { title: "Safer memory", line: "room kept for the game, file reads asked again" },
+    Item { title: "After a graphics card reset", line: "the next start skips frame generation, once" },
+    Item { title: "Lighter on the processor", line: "a pipeline change costs less per draw" },
+    Item { title: "NVIDIA: the same shaders", line: "translated again once, in a few minutes" },
 ];
 
 /// The card's small line on top, its title and the line under it, and its lines.
