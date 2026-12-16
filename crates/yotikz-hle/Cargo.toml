@@ -45,6 +45,9 @@ windows-sys = { workspace = true, features = [
 diagnostics = ["yotikz-gpu/diagnostics", "yotikz-loader/diagnostics"]
 # NVIDIA's Aftermath (`yotikz-gpu` `aftermath.rs`).
 aftermath = ["yotikz-gpu/aftermath"]
+# The profile of a `-Cprofile-generate` build written as the title ends
+# (`lifecycle.rs`), before the process is ended without its exit handlers.
+pgo = []
 
 [lints]
 workspace = true

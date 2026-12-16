@@ -300,6 +300,17 @@ pub fn wait_for_previous() {
 fn end() {
     // Compiled host pipelines kept for the next run.
     yotikz_gpu::pipeline::save_pipeline_cache();
+    // The profile of the build that records one: the exit handlers that would
+    // write it do not run under TerminateProcess.
+    #[cfg(feature = "pgo")]
+    {
+        unsafe extern "C" {
+            fn __llvm_profile_write_file() -> i32;
+        }
+        // SAFETY: LLVM's profile runtime, linked by `-Cprofile-generate`.
+        let written = unsafe { __llvm_profile_write_file() };
+        tracing::info!(written, "profile-guided optimisation: the run's profile written (0: written)");
+    }
     // SAFETY: ends this process, as the console ends a suspended title.
     unsafe { TerminateProcess(GetCurrentProcess(), 0) };
 }

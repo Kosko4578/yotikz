@@ -90,6 +90,12 @@ pub fn run(l: &Layout, pc: Option<&Pc>) -> Vec<Problem> {
 /// and 5.9 GB in the world; ours kept 7.54 GB throughout).
 const BUDGET_FALL_GB: f64 = 1.0;
 
+/// The title's own frame rate under which frame generation on is told: Kelvaroq's testers'
+/// results (some 500 runs) show it costing a fifth to a quarter of a modest PC's own frames
+/// (an RTX 4060 Ti with a Ryzen 7 5800X3D: 27.2 off, 20.4 on), and our 5800X tester's log the
+/// same; at the title's 30 a second, 27 still holds it.
+const BASE_FPS: f64 = 27.0;
+
 /// What the last game's log tells of this PC that the launcher cannot see itself: Resizable BAR
 /// off (the layer feeds the title's heap by copies, slower), and the card's memory taken by other
 /// programs while the game ran.
@@ -104,7 +110,7 @@ fn from_last_log(log: &str) -> Vec<Problem> {
     }
     // The frame lines: "... N draws/frame; ... video memory U of B GB; ...". The menu's budget is
     // the largest; the world's the middle one of the lines where a frame draws a thousand or more.
-    let (mut menu, mut world) = (0.0f64, Vec::new());
+    let (mut menu, mut world, mut fps) = (0.0f64, Vec::new(), Vec::new());
     for line in log.lines().filter(|l| l.contains(" fps, ")) {
         let number_before = |end: &str| -> Option<f64> {
             let head = &line[..line.find(end)?];
@@ -117,7 +123,24 @@ fn from_last_log(log: &str) -> Vec<Problem> {
         menu = menu.max(budget);
         if draws >= 1000.0 {
             world.push(budget);
+            fps.extend(number_before(" fps, "));
         }
+    }
+    // Frame generation on while the title made fewer than BASE_FPS frames of its own (the frame
+    // lines count the title's, not the generated).
+    fps.sort_by(f64::total_cmp);
+    let generated = log.contains("DLSS frame generation: running") || log.contains("FSR frame generation: context made");
+    if let Some(&base) = fps.get(fps.len() / 2)
+        && generated
+        && base < BASE_FPS
+    {
+        found.push(problem(
+            false,
+            tf(
+                "In the last game frame generation was on while the game made only {0} frames a second of its own: below 30 it costs about a fifth of them on most PCs. Turn it off in the game's menu (F10) or in Settings.",
+                &[&format!("{base:.0}")],
+            ),
+        ));
     }
     world.sort_by(f64::total_cmp);
     if let Some(&world) = world.get(world.len() / 2)
@@ -220,6 +243,12 @@ mod tests {
         let bar = "WARN yotikz_gpu::shadow: the fed graphics heap: the host has no card memory the CPU maps (GPU upload heaps: Resizable BAR on); fed through the copy queue\n";
         let found = from_last_log(&format!("{bar}{kept}"));
         assert!(found.len() == 1 && found[0].text.contains("Resizable BAR"), "{found:?}");
+        // Frame generation running at 19 frames of the title's own is told; with none, or at 30, not.
+        let running = "INFO yotikz_gpu::dlssfg: DLSS frame generation: running status=0x0\n";
+        let found = from_last_log(&format!("{running}{kept}"));
+        assert!(found.len() == 1 && found[0].text.contains("only 19 frames"), "{found:?}");
+        let thirty = kept.replace("19.1 fps", "30.0 fps");
+        assert_eq!(from_last_log(&format!("{running}{thirty}")), []);
     }
 
     /// A PC of 16 GB whose usable part is some 15 GB is not told it has too little; one of 12 GB is.

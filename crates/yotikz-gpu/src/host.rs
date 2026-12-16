@@ -4707,27 +4707,55 @@ impl ReadSettle {
 /// (copies of windows) that long before they are let go.
 const SWEEP_SETTLE_MS: u64 = 5000;
 
-/// What the flights in the air may write ([`Line`]'s `written` and
-/// `by_copy`) as they were last changed, written under the line's lock
-/// ([`in_air_changed`]): the recording threads ask at every constant view,
-/// and do not wait for the line or for each other.
-#[allow(clippy::type_complexity)]
-static IN_AIR: std::sync::RwLock<(Vec<(usize, usize)>, Vec<(usize, usize, usize)>)> =
-    std::sync::RwLock::new((Vec::new(), Vec::new()));
+/// What the flights in the air may write: [`Line`]'s `written` and
+/// `by_copy`.
+type InAir = (Vec<(usize, usize)>, Vec<(usize, usize, usize)>);
+
+/// [`InAir`] as it was last changed, written under the line's lock
+/// ([`in_air_changed`]), and its serial, counted up at each change under
+/// the same lock. The recording threads ask at every constant view: each
+/// keeps the last it took with its serial ([`SEEN_IN_AIR`]) and takes the
+/// lock only when the serial moved. (A read lock at every ask, as before,
+/// is a write to the lock's line by each of the eight recording threads,
+/// passed from core to core; Kelvaroq's lean recording publishes it so.)
+static IN_AIR: std::sync::Mutex<Option<std::sync::Arc<InAir>>> = std::sync::Mutex::new(None);
+static IN_AIR_SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+thread_local! {
+    /// This thread's [`IN_AIR`] and the serial it had (`u64::MAX`: none taken).
+    static SEEN_IN_AIR: std::cell::RefCell<(u64, Option<std::sync::Arc<InAir>>)> =
+        const { std::cell::RefCell::new((u64::MAX, None)) };
+}
 
 /// The line's `written` and `by_copy` are these now.
 fn in_air_changed(written: &[(usize, usize)], by_copy: &[(usize, usize, usize)]) {
-    let mut now = IN_AIR.write().unwrap_or_else(|e| e.into_inner());
-    now.0.clear();
-    now.0.extend_from_slice(written);
-    now.1.clear();
-    now.1.extend_from_slice(by_copy);
+    let mut now = IN_AIR.lock().unwrap_or_else(|e| e.into_inner());
+    if now.as_deref().is_some_and(|(w, c)| w.as_slice() == written && c.as_slice() == by_copy) {
+        return;
+    }
+    *now = Some(std::sync::Arc::new((written.to_vec(), by_copy.to_vec())));
+    IN_AIR_SERIAL.fetch_add(1, Ordering::Release);
+}
+
+/// `f` of what the flights in the air may write, as of this call: this
+/// thread's copy while the serial has not moved since it was taken (an
+/// answer from before a change that lands meanwhile is one a read lock
+/// taken before the change would give).
+fn with_in_air<R>(f: impl FnOnce(&InAir) -> R) -> R {
+    SEEN_IN_AIR.with_borrow_mut(|seen| {
+        if seen.0 != IN_AIR_SERIAL.load(Ordering::Acquire) {
+            let now = IN_AIR.lock().unwrap_or_else(|e| e.into_inner());
+            *seen = (IN_AIR_SERIAL.load(Ordering::Acquire), now.clone());
+        }
+        let none = InAir::default();
+        f(seen.1.as_deref().unwrap_or(&none))
+    })
 }
 
 /// Whether title memory `[from, to)` lies in what flights in the air may
 /// write (with [`late`]).
 pub(crate) fn flights_write(from: usize, to: usize) -> bool {
-    touches(&IN_AIR.read().unwrap_or_else(|e| e.into_inner()).0, from, to)
+    with_in_air(|(written, _)| touches(written, from, to))
 }
 
 /// Whether what flights in the air may write of title memory `[from, to)`
@@ -4736,11 +4764,7 @@ pub(crate) fn flights_write(from: usize, to: usize) -> bool {
 /// lands in title memory only, so `copy`'s card side would not hold it).
 pub(crate) fn flights_write_only(copy: &crate::shadow::Shadow, from: usize, to: usize) -> bool {
     let owner = copy as *const crate::shadow::Shadow as usize;
-    let now = IN_AIR.read().unwrap_or_else(|e| e.into_inner());
-    now.1
-        .iter()
-        .filter(|&&(_, a, b)| a < to && from < b)
-        .all(|&(o, _, _)| o == owner)
+    with_in_air(|(_, by_copy)| by_copy.iter().filter(|&&(_, a, b)| a < to && from < b).all(|&(o, _, _)| o == owner))
 }
 
 /// Whether a fill of upload memory (`Step::Fill`: a table's or a root

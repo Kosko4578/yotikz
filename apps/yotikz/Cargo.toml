@@ -41,6 +41,10 @@ tracy = ["yotikz-tracy/tracy"]
 # NVIDIA's Aftermath on Windows (`yotikz-gpu` `aftermath.rs`, `YOTIKZ_AFTERMATH`): built only
 # when asked for (`--features aftermath`).
 aftermath = ["yotikz-hle/aftermath"]
+# The build that records a profile for the release's profile-guided
+# optimisation (`pgo/README.md`): with `-Cprofile-generate`, the profile is
+# written as the title ends.
+pgo = ["yotikz-hle/pgo"]
 
 [lints]
 workspace = true

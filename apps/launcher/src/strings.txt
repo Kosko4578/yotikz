@@ -1919,6 +1919,21 @@ ja 前回のプレイ中、他のプログラムがグラフィックカード�
 ko 지난 게임 중 다른 프로그램이 그래픽 카드 메모리를 {0}GB 사용해 게임에 부족했습니다. 플레이 전에 브라우저, Discord, 녹화 오버레이를 닫으세요.
 zh 上次游戏时其他程序占用了 {0} GB 显存，导致游戏显存不足：游玩前请关闭浏览器、Discord 和录制叠加层。
 
+= In the last game frame generation was on while the game made only {0} frames a second of its own: below 30 it costs about a fifth of them on most PCs. Turn it off in the game's menu (F10) or in Settings.
+fr Pendant la dernière partie, la génération d'images était activée alors que le jeu ne faisait que {0} images par seconde réelles : en dessous de 30, elle en coûte environ un cinquième sur la plupart des PC. Désactivez-la dans le menu du jeu (F10) ou dans les Réglages.
+de Im letzten Spiel war die Frame-Generierung an, während das Spiel nur {0} eigene Bilder pro Sekunde machte: Unter 30 kostet sie auf den meisten PCs etwa ein Fünftel davon. Schalten Sie sie im Spielmenü (F10) oder in den Einstellungen aus.
+es En la última partida la generación de fotogramas estaba activada mientras el juego solo hacía {0} fotogramas propios por segundo: por debajo de 30 cuesta alrededor de una quinta parte en la mayoría de los PC. Desactívala en el menú del juego (F10) o en Ajustes.
+it Nell'ultima partita la generazione di fotogrammi era attiva mentre il gioco ne faceva solo {0} propri al secondo: sotto i 30 ne costa circa un quinto sulla maggior parte dei PC. Disattivala nel menu del gioco (F10) o nelle Impostazioni.
+pt Na última partida a geração de quadros estava ligada enquanto o jogo fazia só {0} quadros próprios por segundo: abaixo de 30 ela custa cerca de um quinto deles na maioria dos PCs. Desligue-a no menu do jogo (F10) ou nas Configurações.
+pl W ostatniej grze generowanie klatek było włączone, a gra robiła tylko {0} własnych klatek na sekundę: poniżej 30 kosztuje ono około jednej piątej z nich na większości PC. Wyłącz je w menu gry (F10) lub w Ustawieniach.
+ru В прошлой игре генерация кадров была включена, а игра выдавала лишь {0} собственных кадров в секунду: ниже 30 она отнимает около пятой части на большинстве ПК. Выключите её в меню игры (F10) или в Настройках.
+uk Під час останньої гри генерацію кадрів було ввімкнено, а гра видавала лише {0} власних кадрів на секунду: нижче 30 вона забирає близько п'ятої частини на більшості ПК. Вимкніть її в меню гри (F10) або в Налаштуваннях.
+tr Son oyunda kare oluşturma açıktı ve oyun saniyede yalnızca {0} kendi karesini üretiyordu: 30'un altında çoğu bilgisayarda bunların yaklaşık beşte birine mal olur. Oyun menüsünden (F10) veya Ayarlar'dan kapatın.
+nl In het laatste spel stond framegeneratie aan terwijl het spel maar {0} eigen beelden per seconde maakte: onder de 30 kost het op de meeste pc's ongeveer een vijfde daarvan. Zet het uit in het spelmenu (F10) of in Instellingen.
+ja 前回のプレイでは、ゲーム自体が毎秒 {0} フレームしか出していないのにフレーム生成がオンでした。30 未満ではほとんどの PC でその約 5 分の 1 を失います。ゲームのメニュー(F10)または設定でオフにしてください。
+ko 지난 게임에서 게임 자체가 초당 {0}프레임만 내는데 프레임 생성이 켜져 있었습니다. 30 미만에서는 대부분의 PC에서 그 약 5분의 1을 잃습니다. 게임 메뉴(F10)나 설정에서 끄세요.
+zh 上次游戏时帧生成处于开启状态，而游戏自身每秒只有 {0} 帧：低于 30 帧时，它在大多数电脑上会损失约五分之一的帧数。请在游戏菜单（F10）或设置中关闭。
+
 = This PC has {0} GB of RAM: the game needs 16 GB. Close other programs.
 fr Ce PC a {0} Go de RAM : le jeu demande 16 Go. Fermez les autres programmes.
 de Dieser PC hat {0} GB RAM: Das Spiel braucht 16 GB. Schließe andere Programme.
