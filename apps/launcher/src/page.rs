@@ -1256,6 +1256,9 @@ fn paint_intro(c: &mut Canvas, a: &App, showing: &Showing) {
     let th = theme(a);
     let (pw, ph) = (a.size.0 as f32, a.size.1 as f32);
     let (kicker, title, subtitle, items) = intro::content(showing.kind);
+    if showing.closing.is_some() || showing.began.elapsed() < intro::settled_by(items.len()) {
+        motion::again();
+    }
     let k = intro::look(ms_since(showing.began), items.len(), showing.closing.map(ms_since));
     if k.dim <= 0.0 {
         return;

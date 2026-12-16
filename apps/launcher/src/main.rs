@@ -47,19 +47,19 @@ use std::time::{Duration, Instant};
 use system::{Driver, Pc, Preset};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use page::{FIRST_SIZE, LEAST_SIZE};
-use windows_sys::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
+use windows_sys::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT, RDW_INVALIDATE, RDW_UPDATENOW, RedrawWindow};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
+use windows_sys::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmFlush, DwmSetWindowAttribute};
 use windows_sys::Win32::UI::HiDpi::GetDpiForSystem;
 use windows_sys::Win32::UI::Shell::{DragFinish, DragQueryFileW, HDROP};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AdjustWindowRect, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
     GetMessageW, GetSystemMetrics, IDC_ARROW, IDC_HAND, IDNO, IDYES, LoadCursorW, LoadIconW, MB_ICONERROR, MB_ICONINFORMATION,
     MB_ICONQUESTION, MB_OK, MB_YESNO, MB_YESNOCANCEL,
-    IsIconic, KillTimer, MINMAXINFO, MSG, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW, SM_CXSCREEN, SM_CYSCREEN,
-    SW_MINIMIZE, SW_RESTORE, SW_SHOW, SetCursor, SetForegroundWindow, SetProcessDPIAware, SetTimer, ShowWindow,
+    IsIconic, MINMAXINFO, PM_REMOVE, PeekMessageW, MSG, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW, SM_CXSCREEN, SM_CYSCREEN,
+    SW_MINIMIZE, SW_RESTORE, SW_SHOW, SetCursor, SetForegroundWindow, SetProcessDPIAware, ShowWindow,
     TranslateMessage, WM_APP, WM_CLOSE, WM_DESTROY, WM_DROPFILES, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_SETTINGCHANGE, WM_SIZE, WM_TIMER, WNDCLASSEXW, WS_EX_ACCEPTFILES, WS_OVERLAPPEDWINDOW,
+    WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_SETTINGCHANGE, WM_SIZE, WM_QUIT, WNDCLASSEXW, WS_EX_ACCEPTFILES, WS_OVERLAPPEDWINDOW,
 };
 
 /// The app's name, on its window and its messages.
@@ -76,11 +76,6 @@ const DRIVER_RESTARTS: u32 = 10;
 const REPAINT: u32 = WM_APP;
 /// The first start's questions, once the PC and the driver are known.
 const FIRST_QUESTIONS: u32 = WM_APP + 1;
-/// The timer that moves the animation over the page ([`intro`]), about 60 times a second.
-const INTRO_TIMER: usize = 1;
-const INTRO_FRAME_MS: u32 = 15;
-/// The timer that moves the pages ([`page`]: a tab chosen, a page coming in) while they move.
-const MOVE_TIMER: usize = 2;
 /// The game ended: `wparam` its exit code, `lparam` 1 if it ended as it started.
 const GAME_ENDED: u32 = WM_APP + 2;
 /// The search for other launchers' saves is done (`App::saves_found`).
@@ -198,7 +193,8 @@ struct App {
     /// before, and the page comes in ([`page`]).
     tab_from: View,
     tab_since: Instant,
-    /// Until when the pages move, with [`MOVE_TIMER`].
+    /// Until when the pages move: the window's loop draws them at each refresh of the screen
+    /// until then ([`window`]).
     moving_until: Instant,
     /// The launcher's appearance chosen ([`prefs`]), whether it is dark now, and since when (the
     /// colours go from the other theme to this one).
@@ -946,11 +942,33 @@ fn title_bar(hwnd: HWND, dark: bool) {
     };
 }
 
-/// Has the pages drawn again about 60 times a second for `long` from now.
+/// Has the pages drawn at each refresh of the screen for `long` from now ([`window`]'s loop).
 fn moving(hwnd: HWND, long: Duration) {
-    app(|a| a.moving_until = a.moving_until.max(Instant::now() + long));
-    // SAFETY: the app's own window, on its thread.
-    unsafe { SetTimer(hwnd, MOVE_TIMER, INTRO_FRAME_MS, None) };
+    let still = app(|a| {
+        let still = a.moving_until <= Instant::now();
+        a.moving_until = a.moving_until.max(Instant::now() + long);
+        still
+    });
+    if still {
+        // The loop may be waiting for a message: this one wakes it.
+        // SAFETY: the app's own window; a posted message is queued.
+        unsafe { PostMessageW(hwnd, REPAINT, 0, 0) };
+    }
+}
+
+/// What ends between two frames: a menu once closed, the animation over the page once gone (and
+/// the first start's questions after it).
+fn settle(hwnd: HWND) {
+    let gone = app(|a| {
+        let closed = Duration::from_millis(page::MENU_CLOSE_MS as u64);
+        if a.menu.as_ref().is_some_and(|m| m.closing.is_some_and(|t| t.elapsed() >= closed)) {
+            a.menu = None;
+        }
+        a.intro.as_ref().is_some_and(|s| s.closing.is_some_and(|c| c.elapsed() >= intro::OUT))
+    });
+    if gone {
+        finish_intro(hwnd);
+    }
 }
 
 /// Opens a new issue on Yotikz's GitHub in the browser, already written ([`report_body`]), and the
@@ -1148,11 +1166,7 @@ fn start_intro(hwnd: HWND, kind: intro::Kind, then_questions: bool) {
         a.intro = Some(Showing { kind, began: Instant::now(), closing: None, then_questions });
         a.hover = None;
     });
-    // SAFETY: the app's own window, on its thread.
-    unsafe {
-        SetTimer(hwnd, INTRO_TIMER, INTRO_FRAME_MS, None);
-        InvalidateRect(hwnd, std::ptr::null(), 0);
-    }
+    moving(hwnd, Duration::from_millis(100));
 }
 
 /// Closes the animation (its button, or a key): its card goes out over [`intro::OUT`], then
@@ -1166,8 +1180,7 @@ fn close_intro(hwnd: HWND) {
         _ => false,
     });
     if began {
-        // SAFETY: the app's own window, on its thread.
-        unsafe { SetTimer(hwnd, INTRO_TIMER, INTRO_FRAME_MS, None) };
+        moving(hwnd, Duration::from_millis(100));
     }
 }
 
@@ -1175,10 +1188,7 @@ fn close_intro(hwnd: HWND) {
 /// follow it.
 fn finish_intro(hwnd: HWND) {
     // SAFETY: the app's own window, on its thread.
-    unsafe {
-        KillTimer(hwnd, INTRO_TIMER);
-        InvalidateRect(hwnd, std::ptr::null(), 0);
-    }
+    unsafe { InvalidateRect(hwnd, std::ptr::null(), 0) };
     let ended = app(|a| {
         a.hover = None;
         a.intro.take()
@@ -1390,40 +1400,6 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                 InvalidateRect(hwnd, std::ptr::null(), 0);
                 return 0;
             }
-            WM_TIMER if wparam == INTRO_TIMER => {
-                // Gone once closed and [`intro::OUT`] later; still moving until it is all in.
-                let (gone, moving) = app(|a| match &a.intro {
-                    None => (true, false),
-                    Some(s) => match s.closing {
-                        Some(closed) => (closed.elapsed() >= intro::OUT, true),
-                        None => (false, s.began.elapsed() < intro::settled_by(intro::content(s.kind).3.len())),
-                    },
-                });
-                if gone {
-                    finish_intro(hwnd);
-                } else {
-                    // Settled, it waits for its button with no timer: one last paint, all in.
-                    if !moving {
-                        KillTimer(hwnd, INTRO_TIMER);
-                    }
-                    InvalidateRect(hwnd, std::ptr::null(), 0);
-                }
-                return 0;
-            }
-            WM_TIMER if wparam == MOVE_TIMER => {
-                app(|a| {
-                    let closed = Duration::from_millis(page::MENU_CLOSE_MS as u64);
-                    if a.menu.as_ref().is_some_and(|m| m.closing.is_some_and(|t| t.elapsed() >= closed)) {
-                        a.menu = None;
-                    }
-                });
-                // One last paint once still; none while minimized.
-                if IsIconic(hwnd) != 0 || app(|a| Instant::now() >= a.moving_until) {
-                    KillTimer(hwnd, MOVE_TIMER);
-                }
-                InvalidateRect(hwnd, std::ptr::null(), 0);
-                return 0;
-            }
             // Escape closes a settings value's menu.
             WM_KEYDOWN if wparam == 0x1B && app(|a| a.menu.as_ref().is_some_and(|m| m.closing.is_none())) => {
                 close_menu(hwnd);
@@ -1560,10 +1536,32 @@ fn window() {
         if app(|a| !a.first_start && intro::seen(&a.layout.data()).as_deref() != Some(intro::RELEASE)) {
             start_intro(hwnd, intro::Kind::News, false);
         }
+        // Messages, waited for while nothing moves; while something does, a frame at each refresh
+        // of the screen (a timer's are rough, about 15.6 ms apart), none while minimized.
         let mut msg: MSG = std::mem::zeroed();
-        while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
+        loop {
+            let animating = IsIconic(hwnd) == 0 && app(|a| Instant::now() < a.moving_until);
+            if !animating {
+                if GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) <= 0 {
+                    return;
+                }
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+                continue;
+            }
+            while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+                if msg.message == WM_QUIT {
+                    return;
+                }
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            settle(hwnd);
+            RedrawWindow(hwnd, std::ptr::null(), std::ptr::null_mut(), RDW_INVALIDATE | RDW_UPDATENOW);
+            // Until the screen's next refresh (where the desktop is not composed, a short sleep).
+            if DwmFlush() < 0 {
+                std::thread::sleep(Duration::from_millis(8));
+            }
         }
     }
 }
