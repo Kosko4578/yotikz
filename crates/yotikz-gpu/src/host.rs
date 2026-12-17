@@ -1223,6 +1223,107 @@ pub(crate) fn retire<T: 'static>(object: T) {
         .push((started, Retired(Box::new(object))));
 }
 
+/// [`retire`] until submission `number` has finished, whether or not it has
+/// started: for what a send made ahead of it reads and writes.
+fn retire_at<T: 'static>(number: u64, object: T) {
+    RETIREMENTS[1].fetch_add(1, Ordering::Relaxed);
+    RETIRED.lock().unwrap_or_else(|e| e.into_inner()).push((number, Retired(Box::new(object))));
+}
+
+/// Whether the bytes buffer objects and taken buffers send up at the close
+/// of a write lock go to the copy queue soon after it ([`early_sender`])
+/// instead of with the next submission: on unless `YOTIKZ_EARLY_COPIES=0`;
+/// with `YOTIKZ_EARLY_COPIES=ab`, on and off in turn from one frame-rate
+/// line to the next ([`early_turn`]).
+///
+/// In town about 80 such copies a frame, 18-24 MB, went with the next
+/// submission, and its lists waited for the copy queue to run them: 1.6-1.8
+/// ms a frame of the card standing behind that wait, nearly all of it
+/// before submissions sent when the card had nothing else (2026-12-17,
+/// `YOTIKZ_CARD_TIMES`). The title keeps the lists still to run from
+/// depending on those bytes as they were ([`Host::small_send`]), so the copy
+/// may run as soon as the bytes are in upload memory.
+fn early_copies() -> bool {
+    match early_mode() {
+        0 => false,
+        2 => EARLY_TURN.load(Ordering::Relaxed),
+        _ => true,
+    }
+}
+
+/// 0 off, 1 on, 2 in turns ([`early_copies`]).
+fn early_mode() -> u8 {
+    static MODE: OnceLock<u8> = OnceLock::new();
+    *MODE.get_or_init(|| match std::env::var("YOTIKZ_EARLY_COPIES").as_deref() {
+        Ok("0") => {
+            tracing::info!("copies: buffer objects' bytes go up with the next submission (YOTIKZ_EARLY_COPIES=0)");
+            0
+        }
+        Ok("ab") => {
+            tracing::info!("copies: buffer objects' bytes go up early in turns, one frame-rate line on, the next off (YOTIKZ_EARLY_COPIES=ab)");
+            2
+        }
+        _ => 1,
+    })
+}
+
+/// With `YOTIKZ_EARLY_COPIES=ab`: whether the bytes go up early until the
+/// next frame-rate line.
+static EARLY_TURN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// For the frame-rate line: whether the bytes went up early since the last
+/// one, and with `YOTIKZ_EARLY_COPIES=ab` the turn changes.
+fn early_turn() -> bool {
+    if early_mode() == 2 { EARLY_TURN.fetch_xor(true, Ordering::Relaxed) } else { early_copies() }
+}
+
+/// Since the last frame-rate line: copies sent early ([`early_sender`]).
+static EARLY_SENT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Set when bytes wait to go up, for [`early_sender`].
+static EARLY_DUE: (Mutex<bool>, std::sync::Condvar) = (Mutex::new(false), std::sync::Condvar::new());
+
+/// Bytes of a buffer object or a taken buffer wait in upload memory for
+/// the copy queue (`crate::shadow::owned_sends_up`): [`early_sender`] is
+/// told.
+pub(crate) fn early_copies_due() {
+    if !late() || !early_copies() {
+        return;
+    }
+    static SENDER: std::sync::Once = std::sync::Once::new();
+    SENDER.call_once(|| {
+        if let Err(e) = std::thread::Builder::new().name("yotikz-early-copies".into()).spawn(|| raised(ABOVE_NORMAL, early_sender)) {
+            tracing::warn!(error = %e, "copies: no thread to send buffer objects' bytes early; they go with the submissions");
+        }
+    });
+    *EARLY_DUE.0.lock().unwrap_or_else(|e| e.into_inner()) = true;
+    EARLY_DUE.1.notify_one();
+}
+
+/// How long [`early_sender`] gathers the closes that follow one before it
+/// sends: one send for the burst of a job's closes, not one each.
+const EARLY_GATHER: std::time::Duration = std::time::Duration::from_micros(300);
+
+/// The thread that sends the bytes waiting in upload memory to the copy
+/// queue ahead of the next submission ([`early_copies`]), under the
+/// submission lock as a submission's sends are. A submission under way
+/// takes them itself.
+fn early_sender() {
+    loop {
+        {
+            let mut due = EARLY_DUE.0.lock().unwrap_or_else(|e| e.into_inner());
+            while !*due {
+                due = EARLY_DUE.1.wait(due).unwrap_or_else(|e| e.into_inner());
+            }
+        }
+        std::thread::sleep(EARLY_GATHER);
+        *EARLY_DUE.0.lock().unwrap_or_else(|e| e.into_inner()) = false;
+        let Some(host) = host() else { continue };
+        let Ok(_submitted) = host.submitted.try_lock() else { continue };
+        host.send_owned_early();
+    }
+}
+
 /// Title textures' host copies the title let go off NVIDIA's cards, kept
 /// [`texture_grace`] frames ([`retire_title_texture`]): the frame they were
 /// let go in, the submissions started then, the copy.
@@ -6782,6 +6883,38 @@ impl Host {
             held.push(send.copy);
         }
         keep_small(number, (lease, list), held);
+    }
+
+    /// [`early_sender`]'s send, under the submission lock: the bytes waiting
+    /// for the copy queue go to it ahead of the next submission, which goes
+    /// behind them ([`Host::behind_copies`]), as [`Host::small_send`] sends
+    /// them; what they read and write is kept until that submission has
+    /// finished.
+    fn send_owned_early(&self) {
+        let number = STARTED.load(Ordering::Acquire) + 1;
+        let up = crate::shadow::owned_sends_up(number);
+        if up.is_empty() {
+            return;
+        }
+        let copies: Vec<CopyUp> = up
+            .iter()
+            .map(|send| CopyUp {
+                class: if send.copy.uploaded() { CopyClass::Object } else { CopyClass::Taken },
+                to: send.copy.buffer.clone(),
+                from: send.upload.clone(),
+                offset: send.offset,
+                at: 0,
+                len: send.len,
+            })
+            .collect();
+        EARLY_SENT.fetch_add(copies.len() as u64, Ordering::Relaxed);
+        self.copy_send(number, copies);
+        for send in up {
+            if send.own_buffer() {
+                retire_at(number, send.upload);
+            }
+            retire_at(number, send.copy);
+        }
     }
 
     /// A list of the copy queue's for [`Host::copy_send`], open on one of
@@ -13106,8 +13239,11 @@ impl Meter {
                 let submissions = started.saturating_sub(LAST.swap(started, Ordering::Relaxed)) as f64 / frames;
                 let joined = crate::queue::joined_parts() as f64 / frames;
                 let joining = if crate::queue::joining_turn() { "on" } else { "off" };
+                let early = EARLY_SENT.swap(0, Ordering::Relaxed) as f64 / frames;
+                let early_on = if early_turn() { "on" } else { "off" };
                 tracing::info!(
-                    "host submissions: {submissions:.1} a frame, {joined:.1} held parts joined the part before (joining {joining})"
+                    "host submissions: {submissions:.1} a frame, {joined:.1} held parts joined the part before (joining {joining}); \
+                     {early:.1} buffer objects' copies sent ahead of a submission (early copies {early_on})"
                 );
             }
             crate::cardzones::report();

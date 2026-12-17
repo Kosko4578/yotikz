@@ -3667,6 +3667,7 @@ fn owned_upload(shadow: &Arc<Shadow>, why: Upload) {
                 owned_upload_held(sends, piece, shadow, why);
                 // (Made for another length: dropped unlocked.)
                 drop(made);
+                crate::host::early_copies_due();
                 return;
             }
             Err(want) => {
@@ -3780,6 +3781,20 @@ pub(crate) fn owned_sends(number: u64) -> Vec<OwnedSend> {
         s.staging.taken(send.arena, number);
     }
     sends
+}
+
+/// [`owned_sends`] for those that go up through the copy queue alone (not a
+/// readback object's, which go on the graphics queue at a submission), in
+/// the order they were made; the others wait as they were.
+pub(crate) fn owned_sends_up(number: u64) -> Vec<OwnedSend> {
+    let mut s = OWNED_SENDS.lock().unwrap_or_else(|e| e.into_inner());
+    let (up, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut s.sends).into_iter().partition(|send| send.copy.readback().is_none());
+    OWNED_WAITING.store(!rest.is_empty(), Ordering::Release);
+    s.sends = rest;
+    for send in &up {
+        s.staging.taken(send.arena, number);
+    }
+    up
 }
 
 /// The title released it; lists that still hold its copy keep it alive.
