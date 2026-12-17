@@ -159,8 +159,29 @@ enum Console {
     SeriesS,
 }
 
+/// The profile-recording build (`pgo`): with `YOTIKZ_PGO_WRITE_AFTER=<seconds>`, the run's
+/// profile is written that long after the start, for runs nobody ends by the title's own way out
+/// (a closed window does not always reach the title's end before the process is stopped).
+#[cfg(feature = "pgo")]
+fn pgo_timer() {
+    let Some(seconds) = std::env::var("YOTIKZ_PGO_WRITE_AFTER").ok().and_then(|v| v.trim().parse::<u64>().ok()) else {
+        return;
+    };
+    let _ = std::thread::Builder::new().name("yotikz-pgo-timer".into()).spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(seconds));
+        unsafe extern "C" {
+            fn __llvm_profile_write_file() -> i32;
+        }
+        // SAFETY: LLVM's profile runtime, linked by `-Cprofile-generate`.
+        let written = unsafe { __llvm_profile_write_file() };
+        tracing::info!(written, seconds, "profile-guided optimisation: the run's profile written on its timer (0: written)");
+    });
+}
+
 fn main() -> Result<()> {
     yotikz_core::logging::init();
+    #[cfg(feature = "pgo")]
+    pgo_timer();
     yotikz_tracy::thread_name("yotikz-main");
     yotikz_tracy::wait_for_profiler();
     let cli = Cli::parse();
