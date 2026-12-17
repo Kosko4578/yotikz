@@ -1324,6 +1324,10 @@ fn early_sender() {
     }
 }
 
+/// Whether a submission has gone to the compute host queue: before that no
+/// submission's [`Touch`] is made (`Host::submit`).
+static COMPUTE_SUBMITTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Title textures' host copies the title let go off NVIDIA's cards, kept
 /// [`texture_grace`] frames ([`retire_title_texture`]): the frame they were
 /// let go in, the submissions started then, the copy.
@@ -4829,7 +4833,7 @@ type InAir = (Vec<(usize, usize)>, Vec<(usize, usize, usize)>);
 /// keeps the last it took with its serial ([`SEEN_IN_AIR`]) and takes the
 /// lock only when the serial moved. (A read lock at every ask, as before,
 /// is a write to the lock's line by each of the eight recording threads,
-/// passed from core to core; Kelvaroq's lean recording publishes it so.)
+/// passed from core to core.)
 static IN_AIR: std::sync::Mutex<Option<std::sync::Arc<InAir>>> = std::sync::Mutex::new(None);
 static IN_AIR_SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -9402,6 +9406,11 @@ impl Host {
         after: [u64; 2],
     ) -> Option<(std::sync::MutexGuard<'a, [u64; 2]>, Sent)> {
         let queue = if late { queue } else { crate::queues::GRAPHICS };
+        // The heap's buffer views pass a list met, run apart: what it asks
+        // of the list, before anything reads the list's steps.
+        for run in runs {
+            crate::draw::heap_pass_for(run);
+        }
         // Diagnostics, with the fed heap's check: the lists' host queue,
         // for its lines (`crate::heapfeed::Reads::check`).
         #[cfg(feature = "diagnostics")]
@@ -9756,7 +9765,15 @@ impl Host {
         // work while they may run; the lists behind the other queue's
         // flights they need. (Every signal of a host queue is made under the
         // submission lock: the next on `queue` is this submission's first.)
-        let touch = late.then(|| Box::new(Touch::of(runs, card.as_ref(), &noted, submitted[queue])));
+        // (Only once the compute host queue has had a submission: until then no flight of the
+        // other queue is ever looked at against it, and a flight with none counts as touching
+        // everything when one is. In town every submission paid for it, on the title's thread
+        // that submits, while the card waited.)
+        if queue == crate::queues::COMPUTE {
+            COMPUTE_SUBMITTED.store(true, Ordering::Relaxed);
+        }
+        let touch = (late && COMPUTE_SUBMITTED.load(Ordering::Relaxed))
+            .then(|| Box::new(Touch::of(runs, card.as_ref(), &noted, submitted[queue])));
         if let Some(t) = &touch {
             if queue == crate::queues::GRAPHICS {
                 self.graphics_lists(t, floor);
@@ -11095,6 +11112,21 @@ impl HostList {
             deferred
                 .copies
                 .push(Step::Refresh(shadow.clone(), address, len, ask));
+        }
+    }
+
+    /// [`HostList::defer_refresh`] of each of `asks` (copy, address, bytes,
+    /// asker), the list's steps locked once.
+    pub(crate) fn defer_refreshes<'a>(
+        &self,
+        asks: impl Iterator<Item = (&'a std::sync::Arc<crate::shadow::Shadow>, usize, usize, Ask)>,
+    ) {
+        let mut deferred = self.deferred();
+        for (shadow, address, len, ask) in asks {
+            let key = (std::sync::Arc::as_ptr(shadow) as usize, address, len);
+            if deferred.refreshed.insert(key) {
+                deferred.copies.push(Step::Refresh(shadow.clone(), address, len, ask));
+            }
         }
     }
 
@@ -13164,7 +13196,7 @@ impl Meter {
                 };
                 #[cfg(not(feature = "diagnostics"))]
                 let sweep = "no sweep in this build";
-                tracing::debug!(
+                tracing::info!(
                     "buffer views picked by index, looked at per frame by what named them: {:.0} written, {:.0} whose \
                      view a release ended, {:.0} whose memory's host copies changed, {:.0} in a pass over all of them, \
                      {sweep}; view slots the title freed per frame: {:.0}, {:.0} of them holding a buffer view (named as \
@@ -13177,7 +13209,7 @@ impl Meter {
                     freed[1],
                 );
             }
-            tracing::debug!(
+            tracing::info!(
                 "heap buffer views picked by index per frame: {picked:.1} passes, {picked_ms:.1} ms, {picked_views:.0} \
                  buffer views looked at, {picked_copies:.0} host copies refreshed; texture slots written so far: {placed} \
                  placed, {objects} of objects; buffer views left null as the host would refuse them, so far: {refused}",
@@ -13241,9 +13273,10 @@ impl Meter {
                 let joining = if crate::queue::joining_turn() { "on" } else { "off" };
                 let early = EARLY_SENT.swap(0, Ordering::Relaxed) as f64 / frames;
                 let early_on = if early_turn() { "on" } else { "off" };
+                let apart = if crate::draw::heap_pass_turn() { "on" } else { "off" };
                 tracing::info!(
                     "host submissions: {submissions:.1} a frame, {joined:.1} held parts joined the part before (joining {joining}); \
-                     {early:.1} buffer objects' copies sent ahead of a submission (early copies {early_on})"
+                     {early:.1} buffer objects' copies sent ahead of a submission (early copies {early_on}); (heap pass apart {apart})"
                 );
             }
             crate::cardzones::report();

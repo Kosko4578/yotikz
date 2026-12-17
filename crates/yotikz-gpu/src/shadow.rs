@@ -1640,6 +1640,12 @@ impl Shadow {
         list.defer_refresh(self, address as usize, len as usize, ask);
     }
 
+    /// The length [`Shadow::refresh`] asks of `len` bytes at `address`: no
+    /// further than the copy's end.
+    pub(crate) fn refresh_len(&self, address: u64, len: u64) -> u64 {
+        len.min(self.start + self.len - address)
+    }
+
     /// Diagnostics (the bind path's repeat check, `crate::draw`): whether
     /// [`Shadow::refresh`] of `len` bytes at `address` in `list` would push
     /// nothing now: the list asked it since its refreshes were last emptied,
@@ -3795,6 +3801,16 @@ pub(crate) fn owned_sends_up(number: u64) -> Vec<OwnedSend> {
         s.staging.taken(send.arena, number);
     }
     up
+}
+
+/// [`Shadow::refresh`] of each of `asks` (a copy whose card buffer is not
+/// the layer's, an address, bytes), asked of `list` in one go, `ask` giving
+/// each its asker.
+pub(crate) fn refresh_many(list: &HostList, asks: &[(&Arc<Shadow>, u64, u64)], ask: impl Fn(u64) -> crate::askwhy::Ask) {
+    list.defer_refreshes(asks.iter().map(|&(shadow, address, len)| {
+        let len = shadow.refresh_len(address, len);
+        (shadow, address as usize, len as usize, ask(len))
+    }));
 }
 
 /// The title released it; lists that still hold its copy keep it alive.
