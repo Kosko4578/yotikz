@@ -8740,6 +8740,15 @@ impl Host {
         true
     }
 
+    /// Whether host queue `queue` runs nothing from here on before the
+    /// other queue's fence is at `value` with no new wait: it was told to
+    /// wait for that much, or the card is there ([`Host::order`]'s test).
+    pub(crate) fn ordered_at(&self, queue: usize, value: u64) -> bool {
+        let waited = self.waited.lock().unwrap_or_else(|e| e.into_inner())[queue];
+        // SAFETY: a plain query.
+        value <= waited || unsafe { self.fences[crate::queues::other(queue)].GetCompletedValue() } >= value
+    }
+
     /// What host queue `queue`'s clock reads now, the clock its lists'
     /// timestamps are taken from, and its ticks a second.
     pub(crate) fn queue_clock(&self, queue: usize) -> Option<(u64, u64)> {
@@ -11076,6 +11085,16 @@ impl HostList {
         self.deferred().ends_at_write
     }
 
+    /// Whether one of the list's bottom-of-pipe writes stores a value that
+    /// meets `wait`, at its address and at least its width (as
+    /// [`late_met`] finds one in the air).
+    pub(crate) fn writes_for(&self, wait: &crate::list::ValueWait) -> bool {
+        let (address, bytes) = wait.place();
+        self.deferred().writes.iter().any(|&(at, what, n)| {
+            matches!(what, crate::queue::Written::Value(v) if at == address && n >= bytes && wait.holds_for(v))
+        })
+    }
+
     /// A mapped upload buffer of `size` bytes, alive until the list is
     /// reset.
     ///
@@ -13078,6 +13097,19 @@ impl Meter {
                 making = crate::pipeline::making(),
                 busy = f64::from_bits(CARD_BUSY.load(Ordering::Relaxed)),
             );
+            {
+                // Host submissions a frame, and the held parts that joined
+                // the one before instead of being one of them
+                // (`crate::queue`'s joining).
+                static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                let started = STARTED.load(Ordering::Relaxed);
+                let submissions = started.saturating_sub(LAST.swap(started, Ordering::Relaxed)) as f64 / frames;
+                let joined = crate::queue::joined_parts() as f64 / frames;
+                let joining = if crate::queue::joining_turn() { "on" } else { "off" };
+                tracing::info!(
+                    "host submissions: {submissions:.1} a frame, {joined:.1} held parts joined the part before (joining {joining})"
+                );
+            }
             crate::cardzones::report();
             if let Some(report) = ON_EVERY_REPORT.get() {
                 report();

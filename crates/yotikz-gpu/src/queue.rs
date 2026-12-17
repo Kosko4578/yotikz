@@ -305,6 +305,133 @@ fn submit_cut(this: This, lists: &[This]) {
     release_held(false, Releaser::Queue);
 }
 
+/// Whether parts a queue holds whose waits are met by the time the part
+/// before them goes join it in one host submission ([`Joining`]): off
+/// unless `YOTIKZ_JOIN_PARTS=1` (no gain measured yet, 2026-12-17: about
+/// 58 of 274 submissions a frame joined with async compute, the same
+/// frame rate); with `YOTIKZ_JOIN_PARTS=ab`, on and off
+/// in turn from one frame-rate line to the next ([`joining_turn`]), to
+/// compare the two in the same scenes.
+fn join_parts() -> bool {
+    match join_mode() {
+        JoinMode::Off => false,
+        JoinMode::On => true,
+        JoinMode::Turns => JOIN_TURN.load(Ordering::Relaxed),
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum JoinMode {
+    Off,
+    On,
+    Turns,
+}
+
+fn join_mode() -> JoinMode {
+    static MODE: std::sync::OnceLock<JoinMode> = std::sync::OnceLock::new();
+    *MODE.get_or_init(|| {
+        let mode = match std::env::var("YOTIKZ_JOIN_PARTS").as_deref() {
+            Ok("1") => JoinMode::On,
+            Ok("ab") => JoinMode::Turns,
+            _ => JoinMode::Off,
+        };
+        match mode {
+            JoinMode::On => tracing::info!("queues: held parts whose waits are met join the part before (YOTIKZ_JOIN_PARTS=1)"),
+            JoinMode::Turns => tracing::info!("queues: held parts join in turns, one frame-rate line on, the next off (YOTIKZ_JOIN_PARTS=ab)"),
+            JoinMode::Off => {}
+        }
+        mode
+    })
+}
+
+/// With `YOTIKZ_JOIN_PARTS=ab`: whether parts join until the next
+/// frame-rate line.
+static JOIN_TURN: AtomicBool = AtomicBool::new(true);
+
+/// For the frame-rate line: whether parts joined since the last one, and
+/// with `YOTIKZ_JOIN_PARTS=ab` the turn changes.
+pub(crate) fn joining_turn() -> bool {
+    if join_mode() == JoinMode::Turns {
+        JOIN_TURN.fetch_xor(true, Ordering::Relaxed)
+    } else {
+        join_parts()
+    }
+}
+
+/// Since the last frame-rate line: parts of held submissions that joined
+/// the part before them ([`Joining`]).
+static JOINED: AtomicU64 = AtomicU64::new(0);
+
+/// For the frame-rate line: [`JOINED`] since the last one, and zeroed.
+pub(crate) fn joined_parts() -> u64 {
+    JOINED.swap(0, Ordering::Relaxed)
+}
+
+/// A pass of [`release_held`] over one queue's line, with submissions sent
+/// ahead (`crate::host::late`): a part taken off the line is kept back
+/// until the next is, and the next joins it if nothing between them asks
+/// for more than the kept part's own order. Each host submission costs the
+/// thread that submits about 0.1-0.2 ms whatever its size (preparing the
+/// sends, the card's copies, `ExecuteCommandLists` and the signal), and a
+/// title list cut at its waits for values its own earlier parts write is
+/// otherwise one submission per part (with the title's compute queues on
+/// a compute host queue, 36 a frame from 20 of the title's).
+///
+/// A part joins the one kept when every wait between them is met in
+/// memory or by a bottom-of-pipe write of the kept part's lists (which run
+/// before it on the same host queue, as they would in submissions of
+/// their own), and when what it goes behind on the other host queue asks
+/// no wait the kept part does not have. Anything else sends the kept part
+/// first and goes on as without joining.
+struct Joining<'a> {
+    host: &'a crate::host::Host,
+    queue: usize,
+    kept: Option<(Vec<crate::list::Detached>, Vec<usize>, [u64; 2])>,
+}
+
+impl Joining<'_> {
+    /// Whether `wait` is met in memory or by the kept part's writes; with
+    /// no part kept, `false`.
+    fn met_ahead(&self, wait: &crate::list::ValueWait) -> bool {
+        let Some((lists, order, _)) = &self.kept else {
+            return false;
+        };
+        wait.met() || order.iter().any(|&i| lists[i].host().writes_for(wait))
+    }
+
+    /// The part `lists` in `order`, behind `after`: joined to the kept part
+    /// if it may be, else the kept part goes and this one is kept.
+    fn take(&mut self, mut lists: Vec<crate::list::Detached>, order: Vec<usize>, after: [u64; 2]) {
+        let other = crate::queues::other(self.queue);
+        if let Some((kept, kept_order, kept_after)) = &mut self.kept
+            && (after[other] <= kept_after[other] || self.host.ordered_at(self.queue, after[other]))
+        {
+            let base = kept.len();
+            kept.append(&mut lists);
+            kept_order.extend(order.into_iter().map(|i| base + i));
+            for (k, a) in kept_after.iter_mut().zip(after) {
+                *k = (*k).max(a);
+            }
+            JOINED.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+        self.send();
+        self.kept = Some((lists, order, after));
+    }
+
+    /// The kept part, if any, goes to the card.
+    fn send(&mut self) {
+        let Some((lists, order, after)) = self.kept.take() else {
+            return;
+        };
+        // Diagnostics: the fed heap's check names the lists a released
+        // part (`crate::heapfeed::Released`).
+        #[cfg(feature = "diagnostics")]
+        let _released = crate::heapfeed::Released::part();
+        self.host.execute_late(lists, order, self.queue, after);
+    }
+}
+
 /// Adds `what()` to what the queue holds, if it holds anything (it waits
 /// for a fence): whether it was added.
 fn hold(this: This, what: impl FnOnce() -> Held) -> bool {
@@ -344,6 +471,12 @@ pub(crate) fn release_held(all: bool, by: Releaser) {
             // ([`release`]).
             let held = unsafe { &(*(q as *const Queue)).held };
             let mut held = lock(held);
+            // SAFETY: a live queue, as above.
+            let kind = unsafe { (*(q as *const Queue)).kind };
+            let mut joining = (join_parts() && crate::host::late())
+                .then(crate::host::host)
+                .flatten()
+                .map(|host| Joining { host, queue: crate::queues::for_kind(kind), kept: None });
             loop {
                 let met = match held.first() {
                     None => break,
@@ -352,13 +485,21 @@ pub(crate) fn release_held(all: bool, by: Releaser) {
                     {
                         break;
                     }
-                    Some(Held::Value(wait)) => match value_met(wait) {
-                        None if !all => {
-                            at_value = true;
-                            break;
+                    Some(Held::Value(wait)) if joining.as_ref().is_some_and(|j| j.met_ahead(wait)) => Some([0; 2]),
+                    Some(Held::Value(wait)) => {
+                        // The kept part goes first: its writes are then in
+                        // the air for the look.
+                        if let Some(j) = &mut joining {
+                            j.send();
                         }
-                        met => met,
-                    },
+                        match value_met(wait) {
+                            None if !all => {
+                                at_value = true;
+                                break;
+                            }
+                            met => met,
+                        }
+                    }
                     Some(_) => None,
                 };
                 match held.remove(0) {
@@ -412,13 +553,13 @@ pub(crate) fn release_held(all: bool, by: Releaser) {
                                 crate::copystat::add(crate::copystat::C::PartsTogether, 1);
                             }
                         }
-                        if crate::host::late()
+                        if let Some(j) = &mut joining {
+                            j.take(lists, order, after);
+                        } else if crate::host::late()
                             && let Some(host) = crate::host::host()
                         {
                             // Not waited for: the host keeps the lists
                             // until they are settled.
-                            // SAFETY: a live queue, as above.
-                            let kind = unsafe { (*(q as *const Queue)).kind };
                             host.execute_late(lists, order, crate::queues::for_kind(kind), after);
                         } else {
                             let _ = after;
@@ -452,12 +593,18 @@ pub(crate) fn release_held(all: bool, by: Releaser) {
                     // Behind what was sent to the card and not waited
                     // for, if anything was.
                     Held::Signal(fence, value) => {
+                        if let Some(j) = &mut joining {
+                            j.send();
+                        }
                         if !crate::host::late_signal(fence, value) {
                             crate::fence::set(fence as This, value);
                         }
                     }
                 }
                 moved = true;
+            }
+            if let Some(j) = &mut joining {
+                j.send();
             }
             if held.is_empty() {
                 lock(&WAITING).retain(|&w| w != q);
