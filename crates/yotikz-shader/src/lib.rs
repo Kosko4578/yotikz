@@ -90,6 +90,7 @@ pub fn sources() -> &'static [&'static str] {
 /// what a kept translation was made with.
 pub const SWITCHES: &[&str] = &[
     "YOTIKZ_FAST_MATH",
+    "YOTIKZ_HOIST_HANDLES",
     "YOTIKZ_LOOP_REPORT",
     "YOTIKZ_MESH_EDGE_FLAGS",
     "YOTIKZ_SHADER_LOOP_LIMIT",

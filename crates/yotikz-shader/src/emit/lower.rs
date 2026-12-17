@@ -99,13 +99,31 @@ enum Stop {
     /// and those of the first where each console wave can answer for itself
     /// ([`Lower::gone`]).
     Ask(Vec<usize>, Vec<usize>, Vec<usize>),
+    /// A handle made at the end of its load's block ([`hoist_handles`]) left a value used
+    /// where it is not made on every path: redo with that load's handles made where they are
+    /// used (none of the program's, if the load is not known).
+    Unhoist(Option<(Site, Vec<Site>)>),
     Fail(ShaderError),
+}
+
+/// A descriptor load's address and the handle asked of it ([`Lower::load_address`]).
+type LoadAddress = (V, u32, Option<V>, u8, bool, (u32, u32));
+
+/// A handle made for an address ([`Lower::handle`]): the load it was made for, the console
+/// block and the host block it was made at the end of, and the handle.
+#[derive(Clone, Copy)]
+struct HandleMade {
+    load: Site,
+    console: usize,
+    host: usize,
+    handle: V,
 }
 
 pub(crate) fn lower(parts: &Parts) -> Result<Lowered, ShaderError> {
     let _zone = yotikz_tracy::zone!("shader: lower");
     let mut bad = HashMap::new();
     let (mut ask, mut together, mut wavewise) = (HashSet::new(), HashSet::new(), HashSet::new());
+    let _hoisting = Unhoisted::begin();
     loop {
         // The kills are counted for the attempt that stands, not for each one tried.
         LIVE_QUADS.set([0; 2]);
@@ -131,8 +149,53 @@ pub(crate) fn lower(parts: &Parts) -> Result<Lowered, ShaderError> {
                     });
                 }
             }
+            Err(Stop::Unhoist(found)) => {
+                // The loads that took the faulting handle from a load at the same address,
+                // else that load alone; at most 16 times. Then (or for loads undone already,
+                // or a fault no hoisted handle made) none of the program's.
+                let one = found.is_some_and(|(site, takers)| {
+                    UNHOISTED.with_borrow_mut(|u| {
+                        let before = u.len();
+                        if takers.is_empty() {
+                            u.insert(site);
+                        } else {
+                            u.extend(takers);
+                        }
+                        before < 16 && u.len() > before
+                    })
+                });
+                if !one {
+                    NO_HOIST.set(true);
+                }
+            }
             Err(Stop::Fail(e)) => return Err(e),
         }
+    }
+}
+
+thread_local! {
+    /// The program being lowered makes each handle where it is used ([`Stop::Unhoist`]).
+    static NO_HOIST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The descriptor loads of the program being lowered whose handles are made where they
+    /// are used ([`Stop::Unhoist`]).
+    static UNHOISTED: std::cell::RefCell<HashSet<Site>> = std::cell::RefCell::new(HashSet::new());
+}
+
+/// [`NO_HOIST`] cleared for a program's lowering, and again behind it.
+struct Unhoisted;
+
+impl Unhoisted {
+    fn begin() -> Unhoisted {
+        NO_HOIST.set(false);
+        UNHOISTED.with_borrow_mut(HashSet::clear);
+        Unhoisted
+    }
+}
+
+impl Drop for Unhoisted {
+    fn drop(&mut self) {
+        NO_HOIST.set(false);
+        UNHOISTED.with_borrow_mut(HashSet::clear);
     }
 }
 
@@ -306,6 +369,21 @@ struct Lower<'a> {
     exports: HashMap<Site, &'a Export>,
     interps: HashMap<Site, &'a Interp>,
     handles: HashMap<(usize, Site, u8, bool, (u32, u32)), V>,
+    /// The block each descriptor load of [`Self::scalar`] was lowered in, outside a [`Span`]
+    /// and lowered once (`usize::MAX` where not): the handles made from it are made at its end
+    /// ([`Self::handle`]), which comes before every use of what the load wrote.
+    load_blocks: HashMap<Site, usize>,
+    /// The handles made in a block other than the one using it ([`Self::handle`]): the
+    /// instructions made for each (from, to) and its descriptor load.
+    hoisted: Vec<(u32, u32, Site)>,
+    /// The first hoisted descriptor load of each address (the register its base is read
+    /// from, the offsets, which word and the handle's kind): a later load of the same address
+    /// in a block it dominates takes its handles ([`Self::handle`]).
+    by_address: HashMap<LoadAddress, HandleMade>,
+    /// The loads that took each load's handles so.
+    taken_by: HashMap<Site, Vec<Site>>,
+    /// The console program's immediate dominators, once asked for.
+    ir_idom: Option<Vec<usize>>,
     /// Element strides read from the host's table by heap slot
     /// ([`super::shader::SLOT_STRIDES`]), by block and descriptor load.
     strides: HashMap<(usize, Site, u8), V>,
@@ -2003,6 +2081,20 @@ fn fast_mul_plain() -> bool {
     *ON.get_or_init(|| std::env::var_os("YOTIKZ_FAST_MATH").is_some_and(|v| v == "2"))
 }
 
+/// Whether a descriptor's handle is made once at the end of the block its load was lowered in
+/// ([`Lower::handle`]) rather than in each block that uses it: on unless
+/// `YOTIKZ_HOIST_HANDLES=0`. Part of a kept translation's key (`crate::SWITCHES`).
+fn hoist_handles() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("YOTIKZ_HOIST_HANDLES").is_none_or(|v| v != "0")) && !NO_HOIST.get()
+}
+
+thread_local! {
+    /// Programs on this thread whose handles were made where used after all
+    /// ([`Stop::Unhoist`]).
+    pub(crate) static HOIST_UNDONE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 thread_local! {
     /// See [`take_needs`].
     static NEEDS: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
@@ -2757,6 +2849,11 @@ impl<'a> Lower<'a> {
                 m
             },
             handles: HashMap::new(),
+            load_blocks: HashMap::new(),
+            hoisted: Vec::new(),
+            by_address: HashMap::new(),
+            taken_by: HashMap::new(),
+            ir_idom: None,
             strides: HashMap::new(),
             shifts: HashMap::new(),
             constants: HashMap::new(),
@@ -3558,6 +3655,15 @@ impl<'a> Lower<'a> {
         }
         if LANE_PAIRS.get() {
             self.s.pair_lanes(MEETING_MODE).map_err(|w| unsupported(0, w))?;
+        }
+        if !self.hoisted.is_empty() && let Some((def, block)) = self.s.m.dominance_fault() {
+            let site = self.hoisted.iter().find(|&&(from, to, _)| (from..to).contains(&def)).map(|h| h.2);
+            let site = site.map(|site| (site, self.taken_by.get(&site).cloned().unwrap_or_default()));
+            HOIST_UNDONE.with(|n| n.set(n.get() + 1));
+            if std::env::var_os("YOTIKZ_HOIST_REPORT").is_some() {
+                eprintln!("hoist: undone, value {def} used in block {block} where not made on every path (load {site:?})");
+            }
+            return Err(Stop::Unhoist(site));
         }
         let user_data = self.user_reads.values().copied().collect();
         self.s.samplers = self.samplers.len() as u32;
@@ -6958,6 +7064,13 @@ impl<'a> Lower<'a> {
         self.cur_inst = i;
         let name = inst.name();
         self.cur_site = (b, i);
+        if self.scalar.contains_key(&(b, i)) {
+            let here = if self.span.is_none() { self.cur } else { usize::MAX };
+            let block = *self.load_blocks.entry((b, i)).or_insert(here);
+            if block != here {
+                self.load_blocks.insert((b, i), usize::MAX);
+            }
+        }
         self.local_ok = name.starts_with("s_bcnt1_i32_")
             || name.starts_with("s_ff1_i32_")
             || name.starts_with("v_mbcnt_");
@@ -8600,18 +8713,71 @@ impl<'a> Lower<'a> {
     ) -> Result<V, Why> {
         match src {
             Source::Loaded { load, first } => {
-                let key = (self.cur, *load, *first, sampler, props);
-                if let Some(&h) = self.handles.get(&key) {
-                    return Ok(h);
-                }
-                let index = self.heap_index(*load, *first, sampler)?;
-                let index = self.listed(src, index, sampler, props);
                 // A waterfall loop's load at the first lane's offset reads
                 // each lane's own entry (see `resource::Waterfall`).
                 let per_lane = self.x.res.waterfall.loads.contains(load);
-                let h = self
-                    .s
-                    .heap_handle(self.cur, index, sampler, per_lane, props);
+                // Made once, at the end of the block the load was lowered
+                // in, where the console's scalar load reads the descriptor
+                // once for all its uses, instead of once per block that
+                // uses it (the table's word read, the slot worked out and a
+                // handle made each time: 139 handles against 55 in one mesh
+                // program of the town, 89a62261).
+                let hoisting = !per_lane && hoist_handles() && !UNHOISTED.with_borrow(|u| u.contains(load));
+                let address = if hoisting { self.load_address(*load, *first, sampler, props) } else { None };
+                // An address that is a constant (a view or sampler at a fixed place of a heap)
+                // has its handles made in the entry block, before everything.
+                let home = match address {
+                    Some((V::Const(_), _, None, ..)) => Some(self.s.entry),
+                    _ if hoisting => self.load_blocks.get(load).copied().filter(|&h| h != usize::MAX),
+                    _ => None,
+                };
+                let key = (home.unwrap_or(self.cur), *load, *first, sampler, props);
+                if let Some(&h) = self.handles.get(&key) {
+                    return Ok(h);
+                }
+                // A load of the same address before it on every path made it already; one on
+                // another path, at the end of the block before both (the same word read from
+                // the same table, which no program writes).
+                let address = address.filter(|_| home.is_some());
+                // (The console block of a handle made in the entry block is never looked at.)
+                let mut home = home.map(|h| (load.0, h));
+                if let Some(address) = address
+                    && let Some(made) = self.by_address.get(&address).copied()
+                    && made.load != *load
+                {
+                    if made.host == self.s.entry || self.ir_dominates(made.console, load.0) {
+                        self.handles.insert(key, made.handle);
+                        self.taken_by.entry(made.load).or_default().push(*load);
+                        return Ok(made.handle);
+                    }
+                    if let Some(before) = self.ir_common(made.console, load.0)
+                        && let Some(Some(tail)) = self.tail.get(before).copied()
+                    {
+                        home = Some((before, tail));
+                    }
+                }
+                let key = (home.map_or(self.cur, |h| h.1), *load, *first, sampler, props);
+                if let Some(&h) = self.handles.get(&key) {
+                    return Ok(h);
+                }
+                let here = self.cur;
+                self.cur = key.0;
+                let from = self.s.m.inst_count();
+                let made = self.heap_index(*load, *first, sampler).map(|index| {
+                    let index = self.listed(src, index, sampler, props);
+                    self.s.heap_handle(self.cur, index, sampler, per_lane, props)
+                });
+                self.cur = here;
+                if key.0 != here {
+                    self.hoisted.push((from, self.s.m.inst_count(), *load));
+                }
+                if let Some(address) = address
+                    && let Ok(handle) = made
+                    && let Some((console, host)) = home
+                {
+                    self.by_address.insert(address, HandleMade { load: *load, console, host, handle });
+                }
+                let h = made?;
                 self.handles.insert(key, h);
                 Ok(h)
             }
@@ -8696,6 +8862,76 @@ impl<'a> Lower<'a> {
                 let index = self.lane_heap_index(src, sampler)?;
                 let index = self.listed(src, index, sampler, props);
                 Ok(self.s.heap_handle(self.cur, index, sampler, true, props))
+            }
+        }
+    }
+
+    /// What names the address of descriptor load `load`'s word `first` for a handle of
+    /// `sampler` and `props`: the host value of the register its base is read from, its
+    /// offset, the host value of its offset register (none for `null`), the word and the
+    /// handle's kind. `None` for a load that is not a scalar memory read through registers
+    /// whose host values are known.
+    fn load_address(&self, load: Site, first: u8, sampler: bool, props: (u32, u32)) -> Option<LoadAddress> {
+        let li: &Inst = &self.x.p.blocks[load.0].insts[load.1];
+        let Fields::Smem { base, offset, soffset, .. } = &li.fields else {
+            return None;
+        };
+        let Operand::Scalar { code, .. } = *base else {
+            return None;
+        };
+        // The host value a register's value is lowered to, as `Self::i32_of` reads it (none
+        // where the lowering puts another value in its place).
+        let host = |v: Value| match self.vals.get(&v) {
+            Some(&Val::I32(x)) if !(self.free_on && self.free.contains_key(&v)) => Some(x),
+            _ => None,
+        };
+        let base = host(li.read(Reg::S(code))?)?;
+        let soffset = match *soffset {
+            Operand::Scalar { code: NULL, .. } => None,
+            Operand::Scalar { code, .. } => Some(host(li.read(Reg::S(code))?)?),
+            _ => return None,
+        };
+        Some((base, *offset as u32, soffset, first, sampler, props))
+    }
+
+    /// The console program's immediate dominators ([`Self::ir_idom`]).
+    fn ir_idoms(&mut self) -> &[usize] {
+        let p = self.x.p;
+        self.ir_idom.get_or_insert_with(|| {
+            let order = crate::ir::reverse_postorder(&p.blocks);
+            let mut index = vec![usize::MAX; p.blocks.len()];
+            for (i, &b) in order.iter().enumerate() {
+                index[b] = i;
+            }
+            crate::ir::idoms(&p.blocks, &order, &index)
+        })
+    }
+
+    /// The nearest console block that comes before both `a` and `b` on every path.
+    fn ir_common(&mut self, a: usize, b: usize) -> Option<usize> {
+        let idom = self.ir_idoms().to_vec();
+        let chain = |mut x: usize| {
+            let mut up = vec![x];
+            while let Some(&d) = idom.get(x).filter(|&&d| d != x && d != usize::MAX) {
+                up.push(d);
+                x = d;
+            }
+            up
+        };
+        let above_a = chain(a);
+        chain(b).into_iter().find(|x| above_a.contains(x))
+    }
+
+    /// Whether console block `a` comes before `b` on every path from the entry.
+    fn ir_dominates(&mut self, a: usize, mut b: usize) -> bool {
+        let idom = self.ir_idoms();
+        loop {
+            if a == b {
+                return true;
+            }
+            match idom.get(b) {
+                Some(&d) if d != b && d != usize::MAX => b = d,
+                _ => return false,
             }
         }
     }

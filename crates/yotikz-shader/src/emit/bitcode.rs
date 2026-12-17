@@ -711,6 +711,65 @@ impl Module {
         (rpo, preds, idom)
     }
 
+    /// The first instruction value used where its definition does not come first on every
+    /// path (as the host's verifier rejects a module, "Instruction does not dominate all
+    /// uses"): the defining instruction and the block of the use, or `None` if there is none.
+    /// A join's value counts as used at the end of the edge's block; blocks the entry does
+    /// not reach are not looked at.
+    /// How many instructions the module has: the number the next one gets.
+    pub fn inst_count(&self) -> u32 {
+        self.insts.len() as u32
+    }
+
+    pub fn dominance_fault(&self) -> Option<(u32, usize)> {
+        let (rpo, _, idom) = self.analyze();
+        let mut place = vec![(usize::MAX, 0usize); self.insts.len()];
+        for &b in &rpo {
+            let block = &self.blocks[b];
+            for (k, &i) in block.phis.iter().chain(&block.body).enumerate() {
+                place[i as usize] = (b, k);
+            }
+        }
+        let dominates = |a: usize, mut b: usize| loop {
+            if a == b {
+                return true;
+            }
+            if b == 0 || idom[b] == usize::MAX {
+                return false;
+            }
+            b = idom[b];
+        };
+        // Whether value `v` is there at position `at` of block `b` (`usize::MAX`: its end).
+        let there = |v: V, b: usize, at: usize| match v {
+            V::Inst(j) => {
+                let (d, k) = place[j as usize];
+                d != usize::MAX && if d == b { k < at } else { dominates(d, b) }
+            }
+            _ => true,
+        };
+        for &b in &rpo {
+            let block = &self.blocks[b];
+            for (k, &i) in block.phis.iter().chain(&block.body).enumerate() {
+                let fault = match &self.insts[i as usize].op {
+                    Op::Phi(incoming) => incoming
+                        .iter()
+                        .find(|&&(v, from)| idom[from] != usize::MAX && !there(v, from, usize::MAX))
+                        .map(|&(v, _)| v),
+                    op => operands(op).into_iter().find(|&v| !there(v, b, k)),
+                };
+                if let Some(V::Inst(j)) = fault {
+                    return Some((j, b));
+                }
+            }
+            if let Some(Term::CondBr(c @ V::Inst(j), _, _)) = block.term
+                && !there(c, b, usize::MAX)
+            {
+                return Some((j, b));
+            }
+        }
+        None
+    }
+
     pub fn write(&self) -> Vec<u8> {
         let mut w = Writer::default();
         w.bytes(b"BC\xC0\xDE");
@@ -1124,6 +1183,18 @@ impl std::ops::Deref for Succs {
     type Target = [usize];
     fn deref(&self) -> &[usize] {
         &self.to[..self.len]
+    }
+}
+
+/// The values an instruction other than a join reads.
+fn operands(op: &Op) -> Vec<V> {
+    match op {
+        Op::Bin(_, a, b) | Op::Cmp(_, a, b) | Op::Store(a, b) | Op::AtomicRmw(_, a, b) => vec![*a, *b],
+        Op::Cast(_, a) | Op::Extract(a, _) | Op::Load(a) => vec![*a],
+        Op::Select(a, b, c) | Op::CmpXchg(a, b, c) => vec![*a, *b, *c],
+        Op::Call(_, args) => args.clone(),
+        Op::Gep(_, p, idx) => std::iter::once(*p).chain(idx.iter().copied()).collect(),
+        Op::Phi(incoming) => incoming.iter().map(|&(v, _)| v).collect(),
     }
 }
 
