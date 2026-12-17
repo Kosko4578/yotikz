@@ -7,15 +7,9 @@ Its layer is built on **larp** (its commit 67a25de, 2026-12-05), itself a modifi
 General Public License, version 3 or later. Thank you to them, and to everyone larp names:
 
 - **VIctory** by Marvisak and its contributors: the base of everything here.
-- **[XCL](https://github.com/ivall/xcl)** by ivall and its contributors (GPL-2.0-only): a reference
-  for how the same title behaves under another layer; fixes inspired by it were written anew.
 - **[Darner](https://git.gtahub.st/TrustNo1/Darner)** by TrustNo1 and its contributors (GPL-3.0):
   the mouse and keyboard support (the bindings, the 1:1 look hook, the map and menu hooks) came
   from its v2026.12.04.01 release. Its contributors are listed below.
-- **[VODKA](https://github.com/skuza-oss/vodka)** by skuza-oss, **[VODKA-RDNA](https://github.com/VGLALALA/vodka-rdna)**
-  by VGLALALA and **[LarpCity](https://github.com/larpcity/larp)** and their contributors (GPL-3.0):
-  forks of the same base whose findings (changelogs, issues, measurements) pointed at fixes for
-  speed and for AMD cards; the fixes were written anew in Yotikz's own code.
 
 ## Contributors to Yotikz
 

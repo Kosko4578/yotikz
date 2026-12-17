@@ -244,7 +244,7 @@ fn safe_start_mark(l: &Layout) -> PathBuf {
 
 /// Whether the run that just ended stopped with the graphics card reset (the layer's log says the
 /// host device was removed): then the next start is without frame generation, once
-/// ([`take_safe_start`]; VODKA-RDNA's idea, frame generation being the usual weight that tips a
+/// ([`take_safe_start`]; frame generation being the usual weight that tips a
 /// card over). Marks it if so.
 pub fn note_device_removed(l: &Layout) -> bool {
     let removed = std::fs::read_to_string(l.log()).is_ok_and(|log| log.contains("host GPU device removed"));

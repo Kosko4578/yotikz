@@ -25,7 +25,7 @@ Many fixes for AMD cards:
 
 - **Shaders written for each AMD generation.** The translator tells RDNA 2, 3 and 4 apart and,
   on AMD only, writes negated branches, ray queries' starting distance and their hits the way
-  AMD's driver takes them (from VODKA-RDNA's findings, written anew). On NVIDIA the shaders are
+  AMD's driver takes them. On NVIDIA the shaders are
   byte for byte the same as before.
 - **A safer start on every card:** room kept for the game's 32-bit memory, file reads Windows
   refuses for a moment asked again, and after a graphics card reset the next start goes without

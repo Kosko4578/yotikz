@@ -15,8 +15,7 @@ to build. On AMD, 55 programs change.
 ## AMD cards
 
 The shader translator now tells AMD's card generations apart (RDNA 2, RDNA 3, RDNA 4) and, on
-AMD only, writes three forms the way AMD's driver takes them. These come from the findings of
-**[VODKA-RDNA](https://github.com/VGLALALA/vodka-rdna)**, written anew in Yotikz's own code:
+AMD only, writes three forms the way AMD's driver takes them:
 
 - **A branch on a negated condition** is written as a branch on the condition, its two ways
   swapped.

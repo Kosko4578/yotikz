@@ -304,7 +304,7 @@ const TIGHT_BUDGET: u64 = 10 << 30;
 /// [`TIGHT_BUDGET`]. The title draws every frame's passes in the pool, and an
 /// 8 GB card runs at its budget in town: past it Windows moves what it
 /// likes to the PC's memory, and with the pool among that every frame
-/// slowed after 15 to 20 minutes of play (the report of larp issue #186).
+/// slowed after 15 to 20 minutes of play.
 fn keep_resident(host: &crate::host::Host, heap: &ID3D12Heap) {
     use windows::Win32::Graphics::Direct3D12::{D3D12_RESIDENCY_PRIORITY_HIGH, ID3D12Device1, ID3D12Pageable};
     use windows::core::Interface;

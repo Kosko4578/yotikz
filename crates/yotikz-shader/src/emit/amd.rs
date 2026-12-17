@@ -5,8 +5,7 @@
 //! clean-up passes, each off unless this file turns it on, so that what an NVIDIA card gets stays
 //! the same, byte for byte.
 //!
-//! The findings come from VODKA-RDNA's release notes (GPL-3.0; the ideas only, written anew
-//! here), checked against the D3D12 and DXR specifications:
+//! Each form is checked against the D3D12 and DXR specifications:
 //!
 //! - [`branches_unnegated`]: a branch on a negated condition (`x xor true`) branches on `x` the
 //!   other way round, the same paths for every input; AMD's compiler was seen to get the former

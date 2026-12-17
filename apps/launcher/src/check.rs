@@ -90,10 +90,9 @@ pub fn run(l: &Layout, pc: Option<&Pc>) -> Vec<Problem> {
 /// and 5.9 GB in the world; ours kept 7.54 GB throughout).
 const BUDGET_FALL_GB: f64 = 1.0;
 
-/// The title's own frame rate under which frame generation on is told: Kelvaroq's testers'
-/// results (some 500 runs) show it costing a fifth to a quarter of a modest PC's own frames
-/// (an RTX 4060 Ti with a Ryzen 7 5800X3D: 27.2 off, 20.4 on), and our 5800X tester's log the
-/// same; at the title's 30 a second, 27 still holds it.
+/// The title's own frame rate under which frame generation on is told: on a modest PC it costs
+/// a fifth to a quarter of the PC's own frames (our 5800X tester's logs); at the title's 30 a
+/// second, 27 still holds it.
 const BASE_FPS: f64 = 27.0;
 
 /// What the last game's log tells of this PC that the launcher cannot see itself: Resizable BAR

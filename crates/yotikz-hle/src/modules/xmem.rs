@@ -78,8 +78,8 @@ fn address_range(flags: u64) -> (usize, usize) {
 /// the host's DLLs – Direct3D's, the driver's, mods – scatter their own allocations through it,
 /// and given back the first time a title request for 32-bit memory finds no room, that request
 /// then made again ([`XMemVirtualAlloc`]). So the title finds one stretch of low addresses free
-/// however the host's DLLs placed theirs (VODKA-RDNA's finding: a warm start failed a 32-bit
-/// request at its first frame and stopped). Its base, 0 while none is held.
+/// however the host's DLLs placed theirs (a warm start can fail a 32-bit request at its first
+/// frame and stop). Its base, 0 while none is held.
 static LOW_GUARD: AtomicUsize = AtomicUsize::new(0);
 
 /// The low guard's size, the most tried first.

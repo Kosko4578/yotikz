@@ -3,7 +3,7 @@
 The release builds the layer guided by `yotikz.profdata` here, when it is there
 (`.github/workflows/release.yml`): the compiler lays out and inlines the code the way a run in
 town used it, which matters most where the processor limits the frame (the recording threads'
-per-draw work). The idea is Kelvaroq's (GPL-3.0), whose release is built so; the steps are ours.
+per-draw work). The steps are ours.
 
 ## Recording the profile
 
