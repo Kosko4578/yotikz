@@ -537,6 +537,7 @@ pub(crate) fn take_over(list: &crate::host::HostList, open: Vec<Open>) {
     if open.is_empty() {
         return;
     }
+    list.ordered();
     let mut q = list.queries().state();
     for o in &open {
         q.hold(&o.answers);

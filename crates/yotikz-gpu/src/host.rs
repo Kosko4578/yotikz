@@ -1277,6 +1277,53 @@ fn early_turn() -> bool {
     if early_mode() == 2 { EARLY_TURN.fetch_xor(true, Ordering::Relaxed) } else { early_copies() }
 }
 
+/// Whether a submission leaves out the title lists that hold nothing
+/// ([`HostList::empty`]): off unless `YOTIKZ_LEAVE_EMPTY=1`; with
+/// `YOTIKZ_LEAVE_EMPTY=ab`, on and off in turn from one frame-rate line to
+/// the next ([`leave_turn`]).
+///
+/// In town about 360 of the ~1340 host lists opened a frame were sent with
+/// no work (2026-12-17); about 195 of them hold no barrier, wait or query
+/// either and are left out. No frame-rate change measured in-run
+/// (2026-12-17, 9-10k draws, card ~90% busy: 28.96 on vs 29.17 off), so
+/// off by default.
+fn leave_empty() -> bool {
+    match leave_mode() {
+        0 => false,
+        2 => LEAVE_TURN.load(Ordering::Relaxed),
+        _ => true,
+    }
+}
+
+/// 0 off, 1 on, 2 in turns ([`leave_empty`]).
+fn leave_mode() -> u8 {
+    static MODE: OnceLock<u8> = OnceLock::new();
+    *MODE.get_or_init(|| match std::env::var("YOTIKZ_LEAVE_EMPTY").as_deref() {
+        Ok("1") => {
+            tracing::info!("submissions: title lists that hold nothing are left out (YOTIKZ_LEAVE_EMPTY=1)");
+            1
+        }
+        Ok("ab") => {
+            tracing::info!("submissions: title lists that hold nothing are left out in turns, one frame-rate line on, the next off (YOTIKZ_LEAVE_EMPTY=ab)");
+            2
+        }
+        _ => 0,
+    })
+}
+
+/// With `YOTIKZ_LEAVE_EMPTY=ab`: whether empty lists are left out until
+/// the next frame-rate line.
+static LEAVE_TURN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// For the frame-rate line: whether empty lists were left out since the
+/// last one, and with `YOTIKZ_LEAVE_EMPTY=ab` the turn changes.
+fn leave_turn() -> bool {
+    if leave_mode() == 2 { LEAVE_TURN.fetch_xor(true, Ordering::Relaxed) } else { leave_empty() }
+}
+
+/// Since the last frame-rate line: title lists left out as empty.
+static EMPTY_LEFT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// Since the last frame-rate line: copies sent early ([`early_sender`]).
 static EARLY_SENT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -2328,6 +2375,10 @@ pub(crate) struct HostList {
     /// signature, pipeline, target, viewport, scissor and topology
     /// ([`HostList::pass_state_left`]).
     pass_state: std::sync::atomic::AtomicBool,
+    /// The title recorded a barrier, a wait for earlier work or a query
+    /// into the list since it was opened ([`HostList::ordered`]): with no
+    /// work it still orders the lists around it.
+    ordered: std::sync::atomic::AtomicBool,
     /// How often the last use of a texture the list names changed
     /// ([`HostList::uses_key`]), and how often to one that writes it
     /// ([`HostList::texture_writes`]).
@@ -6658,6 +6709,7 @@ impl Host {
                 away: Mutex::default(),
                 twins: Mutex::default(),
                 pass_state: std::sync::atomic::AtomicBool::new(false),
+                ordered: std::sync::atomic::AtomicBool::new(false),
                 uses_changed: std::sync::atomic::AtomicU64::new(0),
                 texture_writes: std::sync::atomic::AtomicU64::new(0),
                 prelude,
@@ -9652,6 +9704,10 @@ impl Host {
             // allocator may have been reset since.
             if list.released() {
                 crate::allocators::skipped();
+            } else if leave_empty() && list.empty() {
+                // Nothing in it runs or orders anything ([`HostList::empty`]).
+                EMPTY_LEFT.fetch_add(1, Ordering::Relaxed);
+                list.layouts_submitted();
             } else {
                 #[cfg(feature = "diagnostics")]
                 if list.untouched() {
@@ -10481,6 +10537,7 @@ impl HostList {
         self.away.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.twins.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.pass_state.store(false, Ordering::Relaxed);
+        self.ordered.store(false, Ordering::Relaxed);
         self.pipelines.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.card_reads.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.repeat.store(0, Ordering::Relaxed);
@@ -10887,6 +10944,22 @@ impl HostList {
     fn repeat(&self) -> Repeat {
         let bits = self.repeat.load(Ordering::Relaxed);
         Repeat { syncs: bits & 1 != 0, again: bits & 2 != 0, worked: bits & 4 != 0 }
+    }
+
+    /// The title recorded a barrier, a wait for earlier work or a query
+    /// into the list ([`HostList::empty`]).
+    pub(crate) fn ordered(&self) {
+        self.ordered.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether the list may be left out of its submission: no work
+    /// ([`HostList::untouched`]), nothing of the title's that orders the
+    /// lists around it ([`HostList::ordered`]: barriers of buffers and
+    /// global ones, waits for earlier work, queries) and no card budget
+    /// copied out at its close. What is left in it is state alone, which
+    /// the next list sets again.
+    pub(crate) fn empty(&self) -> bool {
+        !self.ordered.load(Ordering::Relaxed) && !self.deferred().budget_zeroed && self.untouched()
     }
 
     /// Whether nothing recorded since the list was opened does any work:
@@ -13274,9 +13347,12 @@ impl Meter {
                 let early = EARLY_SENT.swap(0, Ordering::Relaxed) as f64 / frames;
                 let early_on = if early_turn() { "on" } else { "off" };
                 let apart = if crate::draw::heap_pass_turn() { "on" } else { "off" };
+                let empty = EMPTY_LEFT.swap(0, Ordering::Relaxed) as f64 / frames;
+                let leaving = if leave_turn() { "on" } else { "off" };
                 tracing::info!(
                     "host submissions: {submissions:.1} a frame, {joined:.1} held parts joined the part before (joining {joining}); \
-                     {early:.1} buffer objects' copies sent ahead of a submission (early copies {early_on}); (heap pass apart {apart})"
+                     {early:.1} buffer objects' copies sent ahead of a submission (early copies {early_on}); (heap pass apart {apart}); \
+                     {empty:.1} empty title lists left out (leaving empty {leaving})"
                 );
             }
             crate::cardzones::report();
