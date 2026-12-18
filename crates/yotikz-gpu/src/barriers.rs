@@ -185,6 +185,62 @@ const ALL_SUBRESOURCES: u32 = u32::MAX;
 const _: () = assert!(size_of::<Group>() == 16);
 const _: () = assert!(size_of::<BufferRecord>() == 40);
 const _: () = assert!(size_of::<TextureRecord>() == 64);
+
+/// A title call's groups `(count, groups)` copied with their records, for a
+/// list that records them later (`crate::list`'s deferred recording): the
+/// title's memory for them is its own again once the call returns. A call
+/// [`read`] takes whole as [`FULL`] (null, too many groups) stays so; a
+/// group it does not follow keeps its record pointer, which is not read.
+pub(crate) struct OwnedGroups {
+    count: u32,
+    /// None: a call taken whole.
+    groups: Option<Vec<Group>>,
+    _records: Vec<Box<[u8]>>,
+}
+
+// SAFETY: plain words and pointers into `_records` or title memory, read
+// only by the recording that owns this.
+unsafe impl Send for OwnedGroups {}
+
+impl OwnedGroups {
+    pub(crate) fn of(count: u32, groups: *const u8) -> Self {
+        if groups.is_null() || count > MOST_GROUPS {
+            return Self { count, groups: None, _records: Vec::new() };
+        }
+        // SAFETY: the title passes `count` groups.
+        let given = unsafe { std::slice::from_raw_parts(groups.cast::<Group>(), count as usize) };
+        let mut records = Vec::with_capacity(given.len());
+        let groups = given
+            .iter()
+            .map(|g| {
+                let size = match g.kind {
+                    GROUP_BUFFER => size_of::<BufferRecord>(),
+                    GROUP_TEXTURE => size_of::<TextureRecord>(),
+                    _ => 0,
+                };
+                if g.records.is_null() || g.count == 0 || g.count > MOST_RECORDS || size == 0 {
+                    return Group { kind: g.kind, count: g.count, records: g.records };
+                }
+                // SAFETY: the group holds `count` records of its kind.
+                let bytes: Box<[u8]> = unsafe { std::slice::from_raw_parts(g.records, size * g.count as usize) }.into();
+                let at = bytes.as_ptr();
+                records.push(bytes);
+                Group { kind: g.kind, count: g.count, records: at }
+            })
+            .collect();
+        Self { count, groups: Some(groups), _records: records }
+    }
+
+    /// The call as [`title_groups`] takes it.
+    pub(crate) fn call(&self) -> (u32, *const u8) {
+        match &self.groups {
+            // (An empty vector's pointer is dangling but not null, as the
+            // title's was.)
+            Some(groups) => (self.count, groups.as_ptr().cast()),
+            None => (self.count, std::ptr::null()),
+        }
+    }
+}
 const _: () = assert!(size_of::<Global>() == size_of::<D3D12_GLOBAL_BARRIER>());
 const _: () = assert!(size_of::<Texture>() == size_of::<D3D12_TEXTURE_BARRIER>());
 const _: () = assert!(size_of::<Texture>() == size_of::<TextureRecord>());

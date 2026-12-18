@@ -131,6 +131,435 @@ struct List {
     /// The title's waits for earlier work (pipeline sync 0x420) recorded
     /// since its last reset ([`sync_wait`]).
     syncs: std::sync::atomic::AtomicU32,
+    /// Deferred recording ([`merging`]): since its last reset the list
+    /// keeps the title's calls in `tape`, and a submission records them
+    /// into a host list together with the lists beside them ([`play`]);
+    /// otherwise each call records as it comes. `start` is the pipeline the
+    /// reset named; `played`, a submission recorded the tape since.
+    deferring: bool,
+    tape: Vec<Cmd>,
+    start: This,
+    played: bool,
+    /// The last reset deferred the list.
+    start_deferred: bool,
+    /// Its host list is left open by the title's close: a list reset to
+    /// defer that recorded after all, or a player being recorded into; the
+    /// submission records small lists at its end and closes it ([`play`]).
+    open: bool,
+    /// Of a player ([`play`]): the draw states of the title lists it
+    /// recorded before the one its state is of now, which go with its
+    /// submission (their descriptor slots are given back when it has run).
+    retired: Vec<crate::draw::State>,
+}
+
+/// A title call kept by a deferring list ([`List::deferring`]): recorded
+/// later on the list it is given, with what the title passed copied.
+type Cmd = Box<dyn FnOnce(This)>;
+
+/// The tape of list `this` if it defers its recording: a hooked call keeps
+/// itself there and returns. A tape that reaches [`small_calls`] is
+/// recorded at once ([`materialize`]), and so is the call.
+#[inline]
+fn tape<'a>(this: This) -> Option<&'a mut Vec<Cmd>> {
+    if this.is_null() {
+        return None;
+    }
+    // SAFETY: the title passes one of our lists; one thread records into
+    // it at a time.
+    let list = unsafe { &mut *this.cast_mut().cast::<List>() };
+    if !list.deferring {
+        return None;
+    }
+    if list.tape.len() >= small_calls() {
+        materialize(this);
+        return None;
+    }
+    Some(&mut list.tape)
+}
+
+// Small lists recorded where they are submitted. Each title list recorded
+// into a host list of its own, and a host list on the card costs its start
+// and the step from the one before even when it holds a few barriers (one
+// run, card times: about 250 host lists a frame, 1.5 ms a frame between
+// them and at the starts of those holding no draw). With it on
+// (`YOTIKZ_MERGE_LISTS`), a list reset keeps the title's calls
+// (`List::tape`), with what they pass copied, for as long as they are few
+// ([`small_calls`]); a list that grows past that records them and the
+// calls after as before, on the title's thread, and keeps its host list
+// open when the title closes it (`List::open`). The submission records
+// each small list at the end of the open host list ahead of it ([`play`]),
+// or of a player of the layer's where none is: on a draw state of its own,
+// the host list told at its start that it holds none of its state (as
+// after a cut), its waits and value writes cutting it as they cut a title
+// list. A small list's memory is read at the submission, before the card
+// runs the lists, which the title keeps unchanged until it has; what the
+// title may change sooner is taken at the call: the render target views
+// its slots hold, the root views' sizes this thread's setter gave, the
+// barriers and their groups, the fill notes of the tables it binds.
+//
+// Tried first (2026-12-18): every list deferred and the submission's lists
+// recorded at once over five threads into five host lists: 1.5 ms a frame
+// fewer at list starts, 1.8 ms more with the card waiting for the
+// submission (-1 fps); sending each host list as it was recorded made that
+// 5 ms (130 host submissions a frame, -4 fps).
+
+/// `YOTIKZ_MERGE_LISTS`: 0 off, on otherwise, `ab` in turns, one
+/// frame-rate line on and the next off ([`merging_turn`]).
+#[derive(Clone, Copy, PartialEq)]
+enum MergeMode {
+    Off,
+    On,
+    Turns,
+}
+
+fn merge_mode() -> MergeMode {
+    static MODE: std::sync::OnceLock<MergeMode> = std::sync::OnceLock::new();
+    *MODE.get_or_init(|| {
+        // On by default (2026-12-18, in-run turns in town on an RTX 4060:
+        // 31.1 fps against 29.9 at 8,500 draws, the card 97% busy).
+        let mode = match std::env::var("YOTIKZ_MERGE_LISTS").as_deref() {
+            Ok("0") => MergeMode::Off,
+            Ok("ab") => MergeMode::Turns,
+            _ => MergeMode::On,
+        };
+        match mode {
+            MergeMode::On => tracing::info!(
+                small = small_calls(),
+                "command lists: small lists recorded at their submission into the host list ahead (YOTIKZ_MERGE_LISTS=1)"
+            ),
+            MergeMode::Turns => tracing::info!(
+                small = small_calls(),
+                "command lists: small lists recorded at their submission in turns, one frame-rate line on, the next off \
+                 (YOTIKZ_MERGE_LISTS=ab)"
+            ),
+            MergeMode::Off => {}
+        }
+        mode
+    })
+}
+
+/// With `YOTIKZ_MERGE_LISTS=ab`: whether lists reset now defer.
+static MERGE_TURN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Whether a list reset now defers its recording.
+fn merging() -> bool {
+    match merge_mode() {
+        MergeMode::Off => false,
+        MergeMode::On => true,
+        MergeMode::Turns => MERGE_TURN.load(std::sync::atomic::Ordering::Relaxed),
+    }
+}
+
+/// For the frame-rate line: whether lists deferred since the last one, and
+/// with `YOTIKZ_MERGE_LISTS=ab` the turn changes.
+pub(crate) fn merging_turn() -> bool {
+    if merge_mode() == MergeMode::Turns {
+        MERGE_TURN.fetch_xor(true, std::sync::atomic::Ordering::Relaxed)
+    } else {
+        merging()
+    }
+}
+
+/// Since the last frame-rate line: small lists submissions recorded, and
+/// the players made for them where no open host list was ahead ([`play`]).
+static PLAYED: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
+/// For the frame-rate line: [`PLAYED`] since the last one, and zeroed.
+pub(crate) fn played() -> (u64, u64) {
+    use std::sync::atomic::Ordering::Relaxed;
+    (PLAYED[0].swap(0, Relaxed), PLAYED[1].swap(0, Relaxed))
+}
+
+/// The calls a list keeps before it records them (`YOTIKZ_MERGE_SMALL`,
+/// 300 by default).
+fn small_calls() -> usize {
+    static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *N.get_or_init(|| std::env::var("YOTIKZ_MERGE_SMALL").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(300))
+}
+
+/// A deferring list records its tape on its own host list and each call as
+/// it comes from here on: a list grown past [`small_calls`], and one whose
+/// hooked call of the title records work of the layer's into the title's
+/// list itself ([`with_state`], [`with_recording`]: the upscalers,
+/// ray-tracing builds).
+fn materialize(this: This) {
+    if this.is_null() {
+        return;
+    }
+    let tape = {
+        // SAFETY: the title passes one of our lists; one thread records
+        // into it at a time.
+        let list = unsafe { &mut *this.cast_mut().cast::<List>() };
+        if !list.deferring {
+            return;
+        }
+        list.deferring = false;
+        if let Some(host) = list.host.as_ref() {
+            host.reset();
+            crate::cardzones::own(host, crate::cardzones::START);
+            list.state.lock().unwrap_or_else(|e| e.into_inner()).reset(list.start);
+        }
+        std::mem::take(&mut list.tape)
+    };
+    for cmd in tape {
+        cmd(this);
+    }
+}
+
+/// The host list of `this` closes, if the title's close left it open (or
+/// it is a player's being recorded into).
+fn close_open(this: This) {
+    if this.is_null() {
+        return;
+    }
+    // SAFETY: one of our lists, which nothing records into now.
+    let list = unsafe { &mut *this.cast_mut().cast::<List>() };
+    if std::mem::take(&mut list.open)
+        && let Some(host) = list.host.as_ref()
+    {
+        host.close();
+    }
+}
+
+/// The lists of a submission that plays none ([`play`]): the deferring
+/// ones record on their own host lists, and every host list is closed.
+pub(crate) fn settle(lists: &[This]) {
+    for &this in lists {
+        if this.is_null() {
+            continue;
+        }
+        // SAFETY: the title passes our lists.
+        let (deferring, played) = unsafe { ((*this.cast::<List>()).deferring, (*this.cast::<List>()).played) };
+        if deferring && !played {
+            materialize(this);
+            if let Some(host) = host_list(this) {
+                host.close();
+            }
+        }
+        close_open(this);
+    }
+}
+
+/// A list of the layer's that records small title lists with no open host
+/// list ahead of them in their submission ([`play`]), kept for the next.
+struct Player(Box<List>);
+// SAFETY: a player is used by one submission at a time, and its host
+// objects are free-threaded.
+unsafe impl Send for Player {}
+
+static PLAYERS: std::sync::Mutex<Vec<Player>> = std::sync::Mutex::new(Vec::new());
+
+/// A player for lists of type `kind`: one kept, or a new one on a closed
+/// host list.
+fn player(kind: u32) -> Option<Box<List>> {
+    let kept = {
+        let mut players = PLAYERS.lock().unwrap_or_else(|e| e.into_inner());
+        players.iter().rposition(|p| p.0.kind == kind).map(|at| players.swap_remove(at).0)
+    };
+    kept.or_else(|| Some(blank(kind, Some(spare_list(crate::queues::list_kind(kind))?), std::ptr::null())))
+}
+
+/// What `player` kept of its last submission goes, as at a title list's
+/// reset; with `open`, its host list is opened at `start`.
+fn rewind(player: &mut List, open: Option<This>) {
+    use std::sync::atomic::Ordering::Relaxed;
+    player.earlier.clear();
+    player.gate.clear();
+    player.uploads.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    player.taken.store(false, Relaxed);
+    player.worked.store(false, Relaxed);
+    player.syncs.store(0, Relaxed);
+    for state in player.retired.drain(..) {
+        spare_again(state);
+    }
+    let Some(host) = player.host.as_ref() else { return };
+    match open {
+        Some(start) => {
+            host.reset();
+            player.open = true;
+            crate::cardzones::own(host, crate::cardzones::START);
+            player.state.lock().unwrap_or_else(|e| e.into_inner()).reset(start);
+        }
+        // Holds nothing, and is not run.
+        None => host.release(),
+    }
+}
+
+/// Records the tape of the small title list `title` at the end of the open
+/// host list of `into` (an open title list or a player); `fresh`: a player
+/// just taken, opened here.
+fn append(into: This, title: This, fresh: bool) {
+    use std::sync::atomic::Ordering::Relaxed;
+    // SAFETY: a title list the submission names, closed: nothing else
+    // records into it while the submission plays it.
+    let t = unsafe { &mut *title.cast_mut().cast::<List>() };
+    let mut tape = std::mem::take(&mut t.tape);
+    t.played = true;
+    t.worked.store(!tape.is_empty(), Relaxed);
+    let uploads = std::mem::take(&mut *t.uploads.lock().unwrap_or_else(|e| e.into_inner()));
+    {
+        // SAFETY: `into` is this submission's to record into.
+        let p = unsafe { &mut *into.cast_mut().cast::<List>() };
+        if fresh {
+            rewind(p, Some(t.start));
+        } else if let Some(host) = p.host.as_ref() {
+            // The list before keeps its state (and its descriptor slots)
+            // until the submission has run; the host list has none of
+            // this one's.
+            let mut next = spare_state();
+            next.reset(t.start);
+            let mut state = p.state.lock().unwrap_or_else(|e| e.into_inner());
+            p.retired.push(std::mem::replace(&mut *state, next));
+            crate::cardzones::own(host, crate::cardzones::START);
+            // What a reset list begins with, which the title may draw
+            // with unset (D3D12's defaults; the NVIDIA driver reads the
+            // factor through a null pointer, which D3D12 allows).
+            if !host.compute() {
+                crate::draw::blend_factor(host, Some(&[1.0; 4]));
+                crate::draw::stencil_ref(host, 0);
+                crate::draw::depth_bounds(host, 0.0, 1.0);
+            }
+            state.after_foreign(host);
+        }
+        p.uploads.lock().unwrap_or_else(|e| e.into_inner()).extend(uploads);
+    }
+    for cmd in tape.drain(..) {
+        cmd(into);
+    }
+    // (Kept with its room for the title's next recording.)
+    t.tape = tape;
+}
+
+/// What a submission runs in place of the title lists it names ([`play`]):
+/// title lists and players, in the submission's order.
+pub(crate) struct Played {
+    lists: Vec<This>,
+    players: Vec<Box<List>>,
+}
+
+impl Played {
+    pub(crate) fn lists(&self) -> &[This] {
+        &self.lists
+    }
+}
+
+impl Drop for Played {
+    /// The submission took what the players recorded: they are kept.
+    fn drop(&mut self) {
+        let mut kept = PLAYERS.lock().unwrap_or_else(|e| e.into_inner());
+        for player in self.players.drain(..) {
+            if kept.len() < IDLE_MOST.0 {
+                kept.push(Player(player));
+            }
+        }
+    }
+}
+
+/// Records the small lists a submission names ([`List::deferring`]) and
+/// closes the host lists left open (`List::open`), if it names any: each
+/// small list goes at the end of the open host list ahead of it in the
+/// submission, of a title list or of a player taken for small lists with
+/// none ahead, and runs as part of it. A list named twice records into a
+/// player alone, which runs at each naming; a list submitted again with no
+/// reset runs nothing again, as before (`taking`), its pipeline syncs
+/// aside. Other lists run as they are.
+pub(crate) fn play(lists: &[This]) -> Option<Played> {
+    // SAFETY: the title passes our lists.
+    let ours = |l: This| -> Option<&mut List> { (!l.is_null()).then(|| unsafe { &mut *l.cast_mut().cast::<List>() }) };
+    if !lists.iter().any(|&l| ours(l).is_some_and(|list| list.deferring || list.open)) {
+        return None;
+    }
+    let _zone = yotikz_tracy::zone!("lists: play");
+    let mut played = Played { lists: Vec::with_capacity(lists.len()), players: Vec::new() };
+    // The open host list small lists go into now: a title list's or a
+    // player's.
+    let mut ahead: Option<This> = None;
+    let end = |ahead: &mut Option<This>| {
+        if let Some(at) = ahead.take() {
+            close_open(at);
+        }
+    };
+    // Lists named twice, and the players they recorded into.
+    let mut twice: Vec<(This, This)> = Vec::new();
+    let (mut small, mut made) = (0u64, 0u64);
+    for (i, &l) in lists.iter().enumerate() {
+        let Some(list) = ours(l) else {
+            played.lists.push(l);
+            continue;
+        };
+        if let Some(&(_, p)) = twice.iter().find(|(t, _)| *t == l) {
+            end(&mut ahead);
+            played.lists.push(p);
+            continue;
+        }
+        if list.open {
+            end(&mut ahead);
+            // (One named twice runs whole at each naming: nothing goes at
+            // its end, and the first naming closes it.)
+            if lists[..i].contains(&l) || lists[i + 1..].contains(&l) {
+                close_open(l);
+            } else {
+                ahead = Some(l);
+            }
+            played.lists.push(l);
+            continue;
+        }
+        if !list.deferring {
+            end(&mut ahead);
+            played.lists.push(l);
+            continue;
+        }
+        if list.played {
+            end(&mut ahead);
+            match player(list.kind) {
+                Some(mut p) => {
+                    rewind(&mut p, None);
+                    use std::sync::atomic::Ordering::Relaxed;
+                    p.taken.store(true, Relaxed);
+                    p.worked.store(list.worked.load(Relaxed), Relaxed);
+                    p.syncs.store(list.syncs.load(Relaxed), Relaxed);
+                    played.lists.push(std::ptr::from_ref::<List>(&p).cast());
+                    played.players.push(p);
+                }
+                None => played.lists.push(l),
+            }
+            continue;
+        }
+        let named_again = lists[i + 1..].contains(&l);
+        // SAFETY: one of our lists, or a player.
+        let into = ahead.filter(|&a| !named_again && unsafe { (*a.cast::<List>()).kind } == list.kind);
+        small += 1;
+        if let Some(a) = into {
+            append(a, l, false);
+            continue;
+        }
+        end(&mut ahead);
+        let Some(p) = player(list.kind) else {
+            // shortcut: without a host list for a player, the list records
+            // on its own.
+            materialize(l);
+            if let Some(host) = host_list(l) {
+                host.close();
+            }
+            played.lists.push(l);
+            continue;
+        };
+        made += 1;
+        let at: This = std::ptr::from_ref::<List>(&p).cast();
+        played.lists.push(at);
+        played.players.push(p);
+        append(at, l, true);
+        if named_again {
+            twice.push((l, at));
+            close_open(at);
+        } else {
+            ahead = Some(at);
+        }
+    }
+    end(&mut ahead);
+    PLAYED[0].fetch_add(small, std::sync::atomic::Ordering::Relaxed);
+    PLAYED[1].fetch_add(made, std::sync::atomic::Ordering::Relaxed);
+    Some(played)
 }
 
 /// One part of a title list cut at its waits: the waits the queue stands
@@ -145,6 +574,7 @@ const _: () = assert!(offset_of!(List, pipeline_shadow) + 32 == 0x560);
 /// Runs `f` with the host list and draw state of a title list, if there
 /// is a host GPU.
 pub(crate) fn with_state(this: This, f: impl FnOnce(&crate::host::HostList, &mut crate::draw::State)) {
+    materialize(this);
     let Some(list) = host_list(this) else { return };
     #[cfg(feature = "diagnostics")]
     let started = std::time::Instant::now();
@@ -164,9 +594,12 @@ pub(crate) fn tables_done(lists: &[This]) {
             continue;
         }
         // SAFETY: the title passes our lists.
-        let list = unsafe { &*this.cast::<List>() };
+        let list = unsafe { &mut *this.cast_mut().cast::<List>() };
         if !waits_in(list) {
             list.state.lock().unwrap_or_else(|e| e.into_inner()).tables_done();
+            for state in &mut list.retired {
+                state.tables_done();
+            }
         }
     }
 }
@@ -226,6 +659,7 @@ pub(crate) fn with_recording<R>(
     if table != LIST_FUNCTIONS.0.as_ptr().cast() && table != NEWER_LIST_FUNCTIONS.0.as_ptr().cast() {
         return None;
     }
+    materialize(this);
     // SAFETY: one of our lists, by its table.
     let list = unsafe { &*this.cast::<List>() };
     let host = list.host.as_ref()?;
@@ -241,8 +675,11 @@ pub(crate) struct Detached {
     host: crate::host::HostList,
     _uploads: Vec<Vec<u8>>,
     /// The recording's draw state; none with an earlier part of a list cut
-    /// at waits (the state goes with the list's last part).
+    /// at waits (the state goes with the list's last part). With a player's
+    /// last part, the states of the title lists it recorded before
+    /// ([`List::retired`]).
     _state: Option<crate::draw::State>,
+    _retired: Vec<crate::draw::State>,
 }
 
 impl Detached {
@@ -292,6 +729,16 @@ fn spare_state() -> crate::draw::State {
     SPARE_STATES.lock().unwrap_or_else(|e| e.into_inner()).pop().unwrap_or_default()
 }
 
+/// A draw state whose lists have run, cleared (its descriptor slots given
+/// back) and kept for [`spare_state`].
+fn spare_again(mut state: crate::draw::State) {
+    state.clear();
+    let mut spare = SPARE_STATES.lock().unwrap_or_else(|e| e.into_inner());
+    if spare.len() < IDLE_MOST.0 {
+        spare.push(state);
+    }
+}
+
 /// A host list of allocator kind `kind` (`crate::allocators`) that has run
 /// and was given back ([`IDLE`]), if one is kept.
 fn idle_list(kind: usize) -> Option<crate::host::HostList> {
@@ -328,15 +775,11 @@ fn spare_list(kind: usize) -> Option<crate::host::HostList> {
 /// (their allocators with them) and kept for [`fresh_list`] and
 /// [`spare_list`].
 pub(crate) fn recycle(lists: Vec<Detached>, ran: &[usize]) {
-    for (i, Detached { host, _uploads, _state }) in lists.into_iter().enumerate() {
+    for (i, Detached { host, _uploads, _state, _retired }) in lists.into_iter().enumerate() {
         // The descriptor slots and the upload memory its commands named
         // (the state cleared as dropping it did, and kept for another).
-        if let Some(mut state) = _state {
-            state.clear();
-            let mut spare = SPARE_STATES.lock().unwrap_or_else(|e| e.into_inner());
-            if spare.len() < IDLE_MOST.0 {
-                spare.push(state);
-            }
+        for state in _state.into_iter().chain(_retired) {
+            spare_again(state);
         }
         drop(_uploads);
         if !ran.contains(&i) {
@@ -615,6 +1058,7 @@ pub(crate) fn detach_parts(lists: &[This]) -> Parts {
                         host: part.host,
                         _uploads: Vec::new(),
                         _state: None,
+                        _retired: Vec::new(),
                     },
                 )
             })
@@ -625,6 +1069,7 @@ pub(crate) fn detach_parts(lists: &[This]) -> Parts {
                 host,
                 _uploads: uploads,
                 _state: Some(state),
+                _retired: std::mem::take(&mut list.retired),
             },
         ));
         let mut places = Vec::new();
@@ -706,6 +1151,7 @@ pub(crate) fn detach(lists: &[This]) -> (Vec<Detached>, Vec<usize>) {
                 host: part.host,
                 _uploads: Vec::new(),
                 _state: None,
+                _retired: Vec::new(),
             });
         }
         places.push(taken.len());
@@ -713,6 +1159,7 @@ pub(crate) fn detach(lists: &[This]) -> (Vec<Detached>, Vec<usize>) {
             host,
             _uploads: uploads,
             _state: Some(state),
+            _retired: std::mem::take(&mut list.retired),
         });
         order.extend_from_slice(&places);
         seen.push((this, places));
@@ -786,7 +1233,20 @@ fn new_list(
         return E_INVALIDARG;
     }
     tracing::debug!(kind, "command lists: made");
-    let list = Box::new(List {
+    let host = crate::host::host().and_then(|h| match h.new_list_of(crate::queues::list_kind(kind)) {
+        Ok(list) => Some(list),
+        Err(e) => {
+            tracing::warn!(error = %e, "command lists: no host command list");
+            None
+        }
+    });
+    let list = blank(kind, host, pipeline);
+    object::hand_out(LIST, list, iid, &LIST_IIDS, out)
+}
+
+/// A list of type `kind` on host list `host`, its draw state at `pipeline`.
+fn blank(kind: u32, host: Option<crate::host::HostList>, pipeline: This) -> Box<List> {
+    Box::new(List {
         object: if crate::device::newer() {
             Object::new(&NEWER_LIST_FUNCTIONS)
         } else {
@@ -800,13 +1260,7 @@ fn new_list(
         pipeline_shadow: [0; 8],
         newer: [0; 256],
         uploads: Default::default(),
-        host: crate::host::host().and_then(|h| match h.new_list_of(crate::queues::list_kind(kind)) {
-            Ok(list) => Some(list),
-            Err(e) => {
-                tracing::warn!(error = %e, "command lists: no host command list");
-                None
-            }
-        }),
+        host,
         state: {
             let mut state = crate::draw::State::default();
             state.set_pipeline(pipeline);
@@ -817,8 +1271,14 @@ fn new_list(
         taken: std::sync::atomic::AtomicBool::new(false),
         worked: std::sync::atomic::AtomicBool::new(false),
         syncs: std::sync::atomic::AtomicU32::new(0),
-    });
-    object::hand_out(LIST, list, iid, &LIST_IIDS, out)
+        deferring: false,
+        tape: Vec::new(),
+        start: pipeline,
+        played: false,
+        start_deferred: false,
+        open: false,
+        retired: Vec::new(),
+    })
 }
 
 extern "system" fn allocator_query(this: This, iid: *const Iid, out: *mut This) -> HRESULT {
@@ -845,6 +1305,20 @@ extern "system" fn list_type(this: This) -> u32 {
 }
 extern "system" fn close(this: This) -> HRESULT {
     let _zone = yotikz_tracy::zone!("list: close");
+    if !this.is_null() {
+        // SAFETY: the title passes one of our lists.
+        let list = unsafe { &mut *this.cast_mut().cast::<List>() };
+        // A deferring list's host list is closed already: a submission
+        // records its tape elsewhere. One reset to defer that recorded
+        // after all stays open for the small lists after it ([`play`]).
+        if list.deferring {
+            return S_OK;
+        }
+        if list.start_deferred && list.host.is_some() {
+            list.open = true;
+            return S_OK;
+        }
+    }
     if let Some(host) = host_list(this) {
         host.close();
     }
@@ -871,6 +1345,22 @@ extern "system" fn reset(this: This, allocator: This, pipeline: This) -> HRESULT
         list.taken.store(false, std::sync::atomic::Ordering::Relaxed);
         list.worked.store(false, std::sync::atomic::Ordering::Relaxed);
         list.syncs.store(0, std::sync::atomic::Ordering::Relaxed);
+        // A host list left open by its close and never submitted.
+        close_open(this);
+        for state in list.retired.drain(..) {
+            spare_again(state);
+        }
+        list.tape.clear();
+        list.played = false;
+        list.start = pipeline;
+        list.deferring = list.host.is_some() && merging();
+        list.start_deferred = list.deferring;
+        if list.deferring {
+            // Its host list stays closed: the tape records elsewhere
+            // ([`play`]), or here if a hooked call needs it ([`materialize`]).
+            list.state.lock().unwrap_or_else(|e| e.into_inner()).reset(pipeline);
+            return S_OK;
+        }
     }
     with_state(this, |host, state| {
         host.reset();
@@ -964,6 +1454,16 @@ const UAV_BARRIER: Barrier = Barrier {
 /// Returns the console's barrier "actions" (none).
 extern "system" fn barrier(this: This, count: u32, barriers: *const Barrier) -> u32 {
     let _zone = yotikz_tracy::zone_fine!("list: barrier");
+    if let Some(tape) = tape(this) {
+        if !barriers.is_null() && count > 0 {
+            // SAFETY: the title passes `count` barriers.
+            let kept = unsafe { std::slice::from_raw_parts(barriers, count as usize) }.to_vec();
+            tape.push(Box::new(move |p| {
+                barrier(p, kept.len() as u32, kept.as_ptr());
+            }));
+        }
+        return 0;
+    }
     if let Some(list) = host_list(this)
         && !barriers.is_null()
     {
@@ -1133,6 +1633,10 @@ extern "system" fn copy_buffer_region(
     len: u64,
 ) {
     let _zone = yotikz_tracy::zone_fine!("list: copy buffer region");
+    if let Some(tape) = tape(this) {
+        tape.push(Box::new(move |p| copy_buffer_region(p, dst, dst_offset, src, src_offset, len)));
+        return;
+    }
     if let Some(list) = host_list(this)
         && let Some(to) = buffer_range(dst, dst_offset, len)
         && let Some(from) = buffer_range(src, src_offset, len)
@@ -1159,6 +1663,10 @@ fn unlike(dst: This, src: This) -> bool {
 
 extern "system" fn copy_resource(this: This, dst: This, src: This) {
     let _zone = yotikz_tracy::zone_fine!("list: copy resource");
+    if let Some(tape) = tape(this) {
+        tape.push(Box::new(move |p| copy_resource(p, dst, src)));
+        return;
+    }
     let Some(list) = host_list(this) else {
         return;
     };
@@ -1221,6 +1729,15 @@ extern "system" fn copy_texture_region(
     use windows::Win32::Graphics::Direct3D12::{D3D12_BOX, D3D12_TEXTURE_COPY_LOCATION};
     use windows::core::Interface;
     const FOOTPRINT: u32 = 1;
+    if let Some(tape) = tape(this) {
+        // SAFETY: the title passes both locations and a box, each or null.
+        let (d, s, b) = unsafe { (dst.as_ref().copied(), src.as_ref().copied(), source_box.as_ref().copied()) };
+        tape.push(Box::new(move |p| {
+            let at = |l: &Option<CopyLocation>| l.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
+            copy_texture_region(p, at(&d), x, y, z, at(&s), b.as_ref().map_or(std::ptr::null(), std::ptr::from_ref));
+        }));
+        return;
+    }
     // SAFETY: the title passes both locations (null is tolerated).
     let (Some(list), Some(&dst), Some(&src)) = (host_list(this), unsafe { dst.as_ref() }, unsafe {
         src.as_ref()
@@ -1567,6 +2084,10 @@ extern "system" fn resolve(
     format: u32,
 ) {
     let _zone = yotikz_tracy::zone_fine!("list: resolve");
+    if let Some(tape) = tape(this) {
+        tape.push(Box::new(move |p| resolve(p, dst, dst_sub, src, src_sub, format)));
+        return;
+    }
     if let Some(list) = host_list(this)
         && let (Some(to), Some(from)) = (
             crate::resource::host_resource(dst),
@@ -1621,11 +2142,21 @@ extern "system" fn resolve(
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub(crate) struct Rect {
     left: i32,
     top: i32,
     right: i32,
     bottom: i32,
+}
+
+/// `count` rectangles at `rects` copied, for a deferring list.
+fn rects_of(count: u32, rects: *const Rect) -> Vec<Rect> {
+    if count == 0 || rects.is_null() {
+        return Vec::new();
+    }
+    // SAFETY: the title passes `count` rectangles.
+    unsafe { std::slice::from_raw_parts(rects, count as usize) }.to_vec()
 }
 
 extern "system" fn clear_rtv(
@@ -1636,8 +2167,31 @@ extern "system" fn clear_rtv(
     rects: *const Rect,
 ) {
     let _zone = yotikz_tracy::zone_fine!("list: clear");
-    let (Some(list), Some(record)) = (host_list(this), crate::descriptor::rtv_record(handle))
-    else {
+    // (The view as the slot holds it now: the title may write another
+    // view there before a deferring list records.)
+    let record = crate::descriptor::rtv_record(handle);
+    if let Some(tape) = tape(this) {
+        // SAFETY: the title passes four floats or null.
+        let color = unsafe { color.as_ref() }.copied();
+        let rects = rects_of(count, rects);
+        tape.push(Box::new(move |p| {
+            let color = color.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
+            clear_rtv_as(p, record, color, rects.len() as u32, rects.as_ptr());
+        }));
+        return;
+    }
+    clear_rtv_as(this, record, color, count, rects);
+}
+
+/// [`clear_rtv`] of the view `record`.
+fn clear_rtv_as(
+    this: This,
+    record: Option<crate::descriptor::RtvRecord>,
+    color: *const [f32; 4],
+    count: u32,
+    rects: *const Rect,
+) {
+    let (Some(list), Some(record)) = (host_list(this), record) else {
         return;
     };
     let (Some(texture), Some(host)) = (
@@ -1686,9 +2240,29 @@ extern "system" fn clear_dsv(
     rects: *const Rect,
 ) {
     let _zone = yotikz_tracy::zone_fine!("list: clear");
+    let record = crate::descriptor::dsv_record(handle);
+    if let Some(tape) = tape(this) {
+        let rects = rects_of(count, rects);
+        tape.push(Box::new(move |p| {
+            clear_dsv_as(p, record, flags, depth, stencil, rects.len() as u32, rects.as_ptr());
+        }));
+        return;
+    }
+    clear_dsv_as(this, record, flags, depth, stencil, count, rects);
+}
+
+/// [`clear_dsv`] of the view `record`.
+fn clear_dsv_as(
+    this: This,
+    record: Option<crate::descriptor::RtvRecord>,
+    flags: u32,
+    depth: f32,
+    stencil: u8,
+    count: u32,
+    rects: *const Rect,
+) {
     use windows::Win32::Graphics::Direct3D12::D3D12_CLEAR_FLAGS;
-    let (Some(list), Some(record)) = (host_list(this), crate::descriptor::dsv_record(handle))
-    else {
+    let (Some(list), Some(record)) = (host_list(this), record) else {
         return;
     };
     let (Some(texture), Some(host)) = (
@@ -1731,6 +2305,10 @@ extern "system" fn clear_dsv(
 /// are title memory, copied at submission like buffer copies (if mapped).
 extern "system" fn copy_memory(this: This, dst: u64, src: u64, len: u64, _flags: u32) {
     let _zone = yotikz_tracy::zone_fine!("list: copy memory");
+    if let Some(tape) = tape(this) {
+        tape.push(Box::new(move |p| copy_memory(p, dst, src, len, _flags)));
+        return;
+    }
     if let Some(list) = host_list(this)
         && dst != 0
         && src != 0
@@ -1809,6 +2387,10 @@ extern "system" fn dispatch_x(this: This, x: u32, y: u32, z: u32, flags: u32) {
 /// `BeginQuery(heap, type, index)`: an occlusion query runs on the host
 /// (`crate::query`).
 extern "system" fn begin_query(this: This, heap: This, kind: u32, index: u32) {
+    if let Some(tape) = tape(this) {
+        tape.push(Box::new(move |p| begin_query(p, heap, kind, index)));
+        return;
+    }
     if let Some(host) = host_list(this) {
         host.ordered();
         crate::query::begin(host, heap, kind, index);
@@ -1817,6 +2399,10 @@ extern "system" fn begin_query(this: This, heap: This, kind: u32, index: u32) {
 
 /// `EndQuery(heap, type, index)`, likewise.
 extern "system" fn end_query(this: This, heap: This, kind: u32, index: u32) {
+    if let Some(tape) = tape(this) {
+        tape.push(Box::new(move |p| end_query(p, heap, kind, index)));
+        return;
+    }
     if let Some(host) = host_list(this) {
         host.ordered();
         crate::query::end(host, heap, kind, index);
@@ -1846,6 +2432,10 @@ extern "system" fn resolve_queries(
 ) {
     let _zone = yotikz_tracy::zone_fine!("list: resolve queries");
     use crate::query::{BINARY_OCCLUSION as BINARY, OCCLUSION, PIPELINE_STATISTICS, TIMESTAMP};
+    if let Some(tape) = tape(this) {
+        tape.push(Box::new(move |p| resolve_queries(p, heap, kind, first, count, buffer, offset)));
+        return;
+    }
     let Some((data, size)) = crate::resource::buffer_bytes(buffer) else {
         return;
     };
@@ -1898,6 +2488,10 @@ static ALLOCATOR_FUNCTIONS: Table<24> = {
 extern "system" fn set_pipeline(this: This, pipeline: This) {
     let _zone = yotikz_tracy::zone_fine!("list: set pipeline");
     crate::pipeline::bound(pipeline);
+    if let Some(tape) = tape(this) {
+        tape.push(Box::new(move |p| with_state(p, |_, state| state.set_pipeline(pipeline))));
+        return;
+    }
     with_state(this, |_, state| state.set_pipeline(pipeline));
 }
 
@@ -1909,6 +2503,10 @@ extern "system" fn set_pipeline(this: This, pipeline: This) {
 /// uses barriers). The cache action records nothing (the host's barriers
 /// make memory visible).
 extern "system" fn sync_cache(this: This, flags: u32, control: u32, _address: u64, _size: u64) {
+    if let Some(tape) = tape(this) {
+        tape.push(Box::new(move |p| sync_cache(p, flags, control, _address, _size)));
+        return;
+    }
     #[cfg(feature = "diagnostics")]
     if let Some(list) = host_list(this) {
         crate::barriers::sync_seen(list, true, flags, control, "nothing recorded");
@@ -1922,6 +2520,11 @@ extern "system" fn sync_wait(this: This, flags: u32, control: u32, _address: u64
     if !this.is_null() {
         // SAFETY: the title passes one of our lists.
         unsafe { &*this.cast::<List>() }.syncs.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    // (Counted on the title's list, then on the player that records it.)
+    if let Some(tape) = tape(this) {
+        tape.push(Box::new(move |p| sync_wait(p, flags, control, _address, _size)));
+        return;
     }
     if let Some(list) = host_list(this) {
         list.ordered();
@@ -1966,6 +2569,13 @@ extern "system" fn allocate_upload(this: This, size: u32, alignment: u32) -> *mu
     let uploads = unsafe { &(*this.cast::<List>()).uploads };
     // Moving the vector keeps its heap block where it is.
     uploads.lock().unwrap_or_else(|e| e.into_inner()).push(block);
+    // (The block itself is handed out now; a player takes the list's
+    // upload memory with its tape.)
+    if let Some(tape) = tape(this) {
+        let start = at as u64;
+        tape.push(Box::new(move |p| with_state(p, |_, s| s.upload_block(start, size))));
+        return at;
+    }
     with_state(this, |_, s| s.upload_block(at as u64, size));
     at
 }
@@ -1992,49 +2602,77 @@ mod state {
         unsafe { std::slice::from_raw_parts(items, count as usize) }
     }
 
+    /// Keeps `f` on list `this`'s tape if it defers its recording
+    /// (`super::tape`), else runs it on `this` now.
+    #[inline]
+    fn now_or_later(this: This, f: impl FnOnce(This) + 'static) {
+        match super::tape(this) {
+            Some(tape) => tape.push(Box::new(f)),
+            None => f(this),
+        }
+    }
+
     pub(super) extern "system" fn topology(this: This, topology: u32) {
-        with_state(this, |list, s| s.set_topology(list, topology));
+        now_or_later(this, move |p| with_state(p, |list, s| s.set_topology(list, topology)));
     }
     pub(super) extern "system" fn viewports(
         this: This,
         count: u32,
         viewports: *const D3D12_VIEWPORT,
     ) {
+        if let Some(tape) = super::tape(this) {
+            let kept = items(viewports, count).to_vec();
+            tape.push(Box::new(move |p| with_state(p, |list, s| s.set_viewports(list, &kept))));
+            return;
+        }
         // (Through the draw state, which keeps them for the host list
         // that continues this one after a cut: `State::replay`.)
         with_state(this, |list, s| s.set_viewports(list, items(viewports, count)));
     }
     pub(super) extern "system" fn scissors(this: This, count: u32, rects: *const RECT) {
+        if let Some(tape) = super::tape(this) {
+            let kept = items(rects, count).to_vec();
+            tape.push(Box::new(move |p| with_state(p, |list, s| s.set_scissors(list, &kept))));
+            return;
+        }
         with_state(this, |list, s| s.set_scissors(list, items(rects, count)));
     }
     pub(super) extern "system" fn blend_factor(this: This, factor: *const [f32; 4]) {
-        with_state(this, |list, s| {
-            // SAFETY: the title passes four floats or null.
-            s.set_blend_factor(list, unsafe { factor.as_ref() })
-        });
+        // SAFETY: the title passes four floats or null.
+        let factor = unsafe { factor.as_ref() }.copied();
+        now_or_later(this, move |p| with_state(p, |list, s| s.set_blend_factor(list, factor.as_ref())));
     }
     pub(super) extern "system" fn stencil_ref(this: This, reference: u32) {
-        with_state(this, |list, s| s.set_stencil_ref(list, reference));
+        now_or_later(this, move |p| with_state(p, |list, s| s.set_stencil_ref(list, reference)));
     }
     pub(super) extern "system" fn depth_bounds(this: This, min: f32, max: f32) {
-        with_state(this, |list, s| s.set_depth_bounds(list, min, max));
+        now_or_later(this, move |p| with_state(p, |list, s| s.set_depth_bounds(list, min, max)));
     }
     pub(super) extern "system" fn quad_mask(this: This, mask: u64) {
-        with_state(this, |_, s| s.set_quad_mask(mask));
+        now_or_later(this, move |p| with_state(p, |_, s| s.set_quad_mask(mask)));
     }
     pub(super) extern "system" fn heaps(this: This, count: u32, heaps: *const This) {
+        if let Some(tape) = super::tape(this) {
+            let kept = items(heaps, count).to_vec();
+            tape.push(Box::new(move |p| with_state(p, |_, s| s.set_heaps(&kept))));
+            return;
+        }
         with_state(this, |_, s| s.set_heaps(items(heaps, count)));
     }
+    // (The fill note is this thread's, taken at the bind:
+    // `crate::tablefill::noted`.)
     pub(super) extern "system" fn compute_table(this: This, slot: u32, handle: u64) {
         let _zone = yotikz_tracy::zone_fine!("list: table");
-        with_state(this, |_, s| s.set_table(true, slot, handle));
+        let noted = crate::tablefill::noted(handle);
+        now_or_later(this, move |p| with_state(p, |_, s| s.set_table_noted(true, slot, handle, noted)));
     }
     pub(super) extern "system" fn graphics_table(this: This, slot: u32, handle: u64) {
         let _zone = yotikz_tracy::zone_fine!("list: table");
-        with_state(this, |_, s| s.set_table(false, slot, handle));
+        let noted = crate::tablefill::noted(handle);
+        now_or_later(this, move |p| with_state(p, |_, s| s.set_table_noted(false, slot, handle, noted)));
     }
     pub(super) extern "system" fn compute_constant(this: This, slot: u32, value: u32, offset: u32) {
-        with_state(this, |_, s| s.set_constants(true, slot, &[value], offset));
+        now_or_later(this, move |p| with_state(p, |_, s| s.set_constants(true, slot, &[value], offset)));
     }
     pub(super) extern "system" fn graphics_constant(
         this: This,
@@ -2042,7 +2680,7 @@ mod state {
         value: u32,
         offset: u32,
     ) {
-        with_state(this, |_, s| s.set_constants(false, slot, &[value], offset));
+        now_or_later(this, move |p| with_state(p, |_, s| s.set_constants(false, slot, &[value], offset)));
     }
     pub(super) extern "system" fn compute_constants(
         this: This,
@@ -2052,6 +2690,11 @@ mod state {
         offset: u32,
     ) {
         let _zone = yotikz_tracy::zone_fine!("list: constants");
+        if let Some(tape) = super::tape(this) {
+            let kept = items(values, count).to_vec();
+            tape.push(Box::new(move |p| with_state(p, |_, s| s.set_constants(true, slot, &kept, offset))));
+            return;
+        }
         with_state(this, |_, s| {
             s.set_constants(true, slot, items(values, count), offset)
         });
@@ -2064,6 +2707,11 @@ mod state {
         offset: u32,
     ) {
         let _zone = yotikz_tracy::zone_fine!("list: constants");
+        if let Some(tape) = super::tape(this) {
+            let kept = items(values, count).to_vec();
+            tape.push(Box::new(move |p| with_state(p, |_, s| s.set_constants(false, slot, &kept, offset))));
+            return;
+        }
         with_state(this, |_, s| {
             s.set_constants(false, slot, items(values, count), offset)
         });
@@ -2073,13 +2721,13 @@ mod state {
         let _zone = yotikz_tracy::zone_fine!("list: root view");
         #[cfg(feature = "diagnostics")]
         crate::writers::view(true, slot, address, false);
-        with_state(this, |_, s| s.set_view(true, slot, address, 0));
+        now_or_later(this, move |p| with_state(p, |_, s| s.set_view(true, slot, address, 0)));
     }
     pub(super) extern "system" fn graphics_view(this: This, slot: u32, address: u64) {
         let _zone = yotikz_tracy::zone_fine!("list: root view");
         #[cfg(feature = "diagnostics")]
         crate::writers::view(false, slot, address, false);
-        with_state(this, |_, s| s.set_view(false, slot, address, 0));
+        now_or_later(this, move |p| with_state(p, |_, s| s.set_view(false, slot, address, 0)));
     }
     /// The size the engine's setter stored for a root view bound now on
     /// this thread (`crate::rootsize::bound`; 0: none, and always 0 on a
@@ -2099,30 +2747,33 @@ mod state {
     /// Root shader resource and unordered access views have entries of
     /// their own: bound as the views above, with the size the engine has
     /// for a shader resource view (`crate::rootsize`).
+    // (The size comes from this thread's setter now, whenever the list
+    // records.)
     pub(super) extern "system" fn compute_srv(this: This, slot: u32, address: u64) {
         let _zone = yotikz_tracy::zone_fine!("list: root view");
         let size = root_size(true, false, slot, address);
-        with_state(this, |_, s| s.set_view(true, slot, address, size));
+        now_or_later(this, move |p| with_state(p, |_, s| s.set_view(true, slot, address, size)));
     }
     pub(super) extern "system" fn graphics_srv(this: This, slot: u32, address: u64) {
         let _zone = yotikz_tracy::zone_fine!("list: root view");
         let size = root_size(false, false, slot, address);
-        with_state(this, |_, s| s.set_view(false, slot, address, size));
+        now_or_later(this, move |p| with_state(p, |_, s| s.set_view(false, slot, address, size)));
     }
     pub(super) extern "system" fn compute_uav(this: This, slot: u32, address: u64) {
         let _zone = yotikz_tracy::zone_fine!("list: root view");
         let size = root_size(true, true, slot, address);
-        with_state(this, |_, s| s.set_view(true, slot, address, size));
+        now_or_later(this, move |p| with_state(p, |_, s| s.set_view(true, slot, address, size)));
     }
     pub(super) extern "system" fn graphics_uav(this: This, slot: u32, address: u64) {
         let _zone = yotikz_tracy::zone_fine!("list: root view");
         let size = root_size(false, true, slot, address);
-        with_state(this, |_, s| s.set_view(false, slot, address, size));
+        now_or_later(this, move |p| with_state(p, |_, s| s.set_view(false, slot, address, size)));
     }
     pub(super) extern "system" fn index_buffer(this: This, view: *const IndexView) {
         let _zone = yotikz_tracy::zone_fine!("list: index buffer");
         // SAFETY: the title passes a view or null.
-        with_state(this, |_, s| s.set_index_buffer(unsafe { view.as_ref() }));
+        let view = unsafe { view.as_ref() }.copied();
+        now_or_later(this, move |p| with_state(p, |_, s| s.set_index_buffer(view.as_ref())));
     }
     pub(super) extern "system" fn vertex_buffers(
         this: This,
@@ -2131,6 +2782,16 @@ mod state {
         views: *const VertexView,
     ) {
         let _zone = yotikz_tracy::zone_fine!("list: vertex buffers");
+        if let Some(tape) = super::tape(this) {
+            let kept = (!views.is_null()).then(|| items(views, count).to_vec());
+            tape.push(Box::new(move |p| {
+                with_state(p, |_, s| match &kept {
+                    None => s.clear_vertex_buffers(start, count),
+                    Some(kept) => s.set_vertex_buffers(start, kept),
+                })
+            }));
+            return;
+        }
         with_state(this, |_, s| {
             if views.is_null() {
                 s.clear_vertex_buffers(start, count);
@@ -2183,6 +2844,17 @@ mod state {
         };
         // SAFETY: the title passes a handle or null.
         let depth = unsafe { depth.as_ref() }.copied().unwrap_or(0);
+        if let Some(tape) = super::tape(this) {
+            // The views the slots hold now: the title may write others
+            // there before the list records.
+            let handles = handles.to_vec();
+            let views: Vec<_> = handles.iter().map(|&h| crate::descriptor::rtv_record(h)).collect();
+            let depth_view = crate::descriptor::dsv_record(depth);
+            tape.push(Box::new(move |p| {
+                with_state(p, |list, s| s.set_target_views(list, &handles, views.into_iter(), depth, depth_view))
+            }));
+            return;
+        }
         with_state(this, |list, s| s.set_targets(list, &handles, depth));
     }
     pub(super) extern "system" fn draw(
@@ -2194,19 +2866,19 @@ mod state {
     ) {
         let _zone = yotikz_tracy::zone_fine!("list: draw");
         super::count_draw();
-        with_state(this, |list, s| {
-            s.draw(list, vertices, instances, first, first_instance)
+        now_or_later(this, move |p| {
+            with_state(p, |list, s| s.draw(list, vertices, instances, first, first_instance))
         });
     }
     pub(super) extern "system" fn dispatch(this: This, x: u32, y: u32, z: u32) {
         let _zone = yotikz_tracy::zone_fine!("list: dispatch");
         super::count_dispatch();
-        with_state(this, |list, s| s.dispatch(list, x, y, z, false));
+        now_or_later(this, move |p| with_state(p, |list, s| s.dispatch(list, x, y, z, false)));
     }
     /// `DispatchX`; `threads`: x, y and z count threads.
     pub(super) fn dispatch_x(this: This, x: u32, y: u32, z: u32, threads: bool) {
         super::count_dispatch();
-        with_state(this, |list, s| s.dispatch(list, x, y, z, threads));
+        now_or_later(this, move |p| with_state(p, |list, s| s.dispatch(list, x, y, z, threads)));
     }
     /// `DispatchMesh(x, y, z)` (the PC method of List6); the title's mesh
     /// programs take `x` groups only.
@@ -2217,7 +2889,7 @@ mod state {
             static ONCE: std::sync::Once = std::sync::Once::new();
             ONCE.call_once(|| tracing::warn!(x, y, z, "mesh dispatches: one with y or z groups; only x is run (said once)"));
         }
-        with_state(this, |list, s| s.dispatch_mesh(list, x));
+        now_or_later(this, move |p| with_state(p, |list, s| s.dispatch_mesh(list, x)));
     }
     /// `DispatchMeshX(x, flags, indirect arguments, payload)`.
     /// shortcut: dispatches whose group count is in GPU memory (indirect)
@@ -2236,7 +2908,7 @@ mod state {
             ONCE.call_once(|| tracing::warn!("mesh dispatches: an indirect one dropped (said once)"));
             return;
         }
-        with_state(this, |list, s| s.dispatch_mesh(list, x));
+        now_or_later(this, move |p| with_state(p, |list, s| s.dispatch_mesh(list, x)));
     }
     pub(super) extern "system" fn draw_indexed(
         this: This,
@@ -2248,8 +2920,8 @@ mod state {
     ) {
         let _zone = yotikz_tracy::zone_fine!("list: draw");
         super::count_draw();
-        with_state(this, |list, s| {
-            s.draw_indexed(list, indices, instances, first, base, first_instance)
+        now_or_later(this, move |p| {
+            with_state(p, |list, s| s.draw_indexed(list, indices, instances, first, base, first_instance))
         });
     }
 }
@@ -2279,6 +2951,15 @@ extern "system" fn execute_indirect(
 ) {
     let _zone = yotikz_tracy::zone_fine!("list: ExecuteIndirect");
     count_draw();
+    if let Some(tape) = tape(this) {
+        tape.push(Box::new(move |p| indirect(p, signature, max, arguments, offset, count, count_offset)));
+        return;
+    }
+    indirect(this, signature, max, arguments, offset, count, count_offset);
+}
+
+/// [`execute_indirect`], counted.
+fn indirect(this: This, signature: This, max: u32, arguments: This, offset: u64, count: This, count_offset: u64) {
     let Some((stride, args)) = crate::signature::layout(signature) else {
         return;
     };
@@ -2462,9 +3143,17 @@ fn wait_for(this: This, address: u64, comparison: u32, reference: u64, wide: boo
     cut(this, wait);
 }
 extern "system" fn wait_value(this: This, address: u64, comparison: u32, reference: u64) {
+    if let Some(tape) = tape(this) {
+        tape.push(Box::new(move |p| wait_for(p, address, comparison, reference, false)));
+        return;
+    }
     wait_for(this, address, comparison, reference, false);
 }
 extern "system" fn wait_value64(this: This, address: u64, comparison: u32, reference: u64) {
+    if let Some(tape) = tape(this) {
+        tape.push(Box::new(move |p| wait_for(p, address, comparison, reference, true)));
+        return;
+    }
     wait_for(this, address, comparison, reference, true);
 }
 
@@ -2475,6 +3164,16 @@ extern "system" fn wait_value64(this: This, address: u64, comparison: u32, refer
 /// which are in the layouts the title states (`crate::barriers`).
 extern "system" fn barrier_groups(this: This, count: u32, groups: *const u8) {
     let _zone = yotikz_tracy::zone_fine!("list: barrier groups");
+    if let Some(tape) = tape(this) {
+        if count > 0 {
+            let kept = crate::barriers::OwnedGroups::of(count, groups);
+            tape.push(Box::new(move |p| {
+                let (count, groups) = kept.call();
+                barrier_groups(p, count, groups);
+            }));
+        }
+        return;
+    }
     // Diagnostics: counted.
     #[cfg(feature = "diagnostics")]
     if count > 0 {
@@ -2505,11 +3204,19 @@ extern "system" fn barrier_groups(this: This, count: u32, groups: *const u8) {
 /// (the clocks a few frames later for its frame statistics, the
 /// watchdog's location markers at a crash).
 extern "system" fn write32(this: This, address: u64, value: u32, _flush: u32, _flags: u32) {
+    if let Some(tape) = tape(this) {
+        tape.push(Box::new(move |p| write32(p, address, value, _flush, _flags)));
+        return;
+    }
     crate::queues::write(crate::queues::WRITE_VALUE32);
     value_written(this, address, u64::from(value));
     write_value(this, address, Written::Value(u64::from(value)), 4);
 }
 extern "system" fn write64(this: This, address: u64, value: u64, _flush: u32, flags: u32) {
+    if let Some(tape) = tape(this) {
+        tape.push(Box::new(move |p| write64(p, address, value, _flush, flags)));
+        return;
+    }
     const GPU_TIMESTAMP: u32 = 1;
     const SYSTEM_TIMESTAMP: u32 = 2;
     let what = match flags {

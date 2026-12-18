@@ -229,6 +229,15 @@ fn submit_cut(this: This, lists: &[This]) {
     let Some(host) = crate::host::host() else {
         return;
     };
+    // An upscaler dispatch among them is the one the next present's frame
+    // generation goes by, whether its list runs now or is held at a wait:
+    // the present runs what the queues still hold before it shows anything.
+    crate::dlssfg::submitted(lists);
+    // Small lists that deferred their recording are recorded now at the
+    // end of the host lists ahead of them (`crate::list::play`); what
+    // follows takes those.
+    let played = crate::list::play(lists);
+    let lists = played.as_ref().map_or(lists, |p| p.lists());
     let first = if lock(&queue(this).held).is_empty() {
         lists
             .iter()
@@ -271,10 +280,6 @@ fn submit_cut(this: This, lists: &[This]) {
         // (one run: 3,143 of 15,942 tables refused in one frame).
         crate::list::tables_done(&lists[..first]);
     }
-    // An upscaler dispatch among them is the one the next present's frame
-    // generation goes by, whether its list runs now or is held at a wait:
-    // the present runs what the queues still hold before it shows anything.
-    crate::dlssfg::submitted(lists);
     if first < lists.len() {
         let parts = crate::list::detach_parts(&lists[first..]);
         static SEEN: AtomicU64 = AtomicU64::new(0);
@@ -789,6 +794,7 @@ extern "system" fn execute(this: This, count: u32, lists: *const This) {
             submit_cut(this, lists);
             return;
         }
+        crate::list::settle(lists);
         let kept = hold(this, || {
             let (taken, order) = crate::list::detach(lists);
             Held::Run(taken, order, [0; 2])

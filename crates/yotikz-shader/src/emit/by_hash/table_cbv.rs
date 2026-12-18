@@ -5,7 +5,11 @@
 // constant buffer against none): each of these took at least 0.05 ms a frame less; 3.65 ms
 // in all. 3b8e20bfbc47af72 and 2561af9577c47289, which take the most time more when driving
 // (1.8 and 0.3 ms a frame more than on foot, 2026-12-18): added untested in that scene.
+// 2af15279e972b948 and 4b3d2c8f7a15e7a1: in the run with every program through it, 1.38 ->
+// 0.71 and 0.31 -> 0.20 ms a frame against the list run, at more draws (2026-12-18).
 &[
+    0x2af15279e972b948,
+    0x4b3d2c8f7a15e7a1,
     0xbe6ce5d849d51127,
     0x87df99711607dd60,
     0xd4f7cbbbf181e452,

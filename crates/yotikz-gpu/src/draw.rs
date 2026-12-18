@@ -2874,14 +2874,18 @@ impl State {
     /// another address is a persistent table's or nothing described it,
     /// and a slot nothing described asks again at its next bind (the
     /// persistent tables are read once the title has made them).
-    pub(crate) fn set_table(&mut self, compute: bool, slot: u32, handle: u64) {
+    ///
+    /// `noted` is the binding thread's fill note for the table
+    /// (`crate::tablefill::noted`), taken at the title's bind: a deferring
+    /// list (`crate::list`) records the bind later, on another thread.
+    pub(crate) fn set_table_noted(&mut self, compute: bool, slot: u32, handle: u64, noted: Option<u64>) {
         let slots = &mut self.table_slots[usize::from(compute)];
         let s = slot as usize;
         if slots.len() <= s {
             slots.resize_with(s + 1, SlotTable::default);
         }
         let at = &mut slots[s];
-        if let Some(layout) = crate::tablefill::noted(handle) {
+        if let Some(layout) = noted {
             // (Whether the list of the fill before stands: a build from it.)
             at.built.prior = at.built.made;
             (at.table, at.described, at.built.made) = (handle, Described::Transient(layout), false);
@@ -2936,13 +2940,36 @@ impl State {
         if crate::host::host().is_none() {
             return;
         }
+        self.set_target_views(
+            list,
+            handles,
+            handles.iter().map(|&h| crate::descriptor::rtv_record(h)),
+            depth,
+            crate::descriptor::dsv_record(depth),
+        );
+    }
+
+    /// [`Self::set_targets`] with the views the handles named when the
+    /// title set them (`crate::list`'s deferred recording: the title may
+    /// write other views into those slots before the list records).
+    pub(crate) fn set_target_views(
+        &mut self,
+        list: &HostList,
+        handles: &[u64],
+        views: impl Iterator<Item = Option<crate::descriptor::RtvRecord>>,
+        depth: u64,
+        depth_view: Option<crate::descriptor::RtvRecord>,
+    ) {
+        if crate::host::host().is_none() {
+            return;
+        }
         self.target_handles.clear();
         self.target_handles.extend_from_slice(handles);
         self.depth_handle = depth;
         self.targets_set = true;
         self.target_views.clear();
-        for &h in handles {
-            match crate::descriptor::rtv_record(h) {
+        for (&h, view) in handles.iter().zip(views) {
+            match view {
                 Some(record) => self.target_views.push(record),
                 None => once!(
                     handle = format_args!("{h:#x}"),
@@ -2950,7 +2977,7 @@ impl State {
                 ),
             }
         }
-        self.depth_view = crate::descriptor::dsv_record(depth);
+        self.depth_view = depth_view;
         if self.depth_view.is_some_and(|record| crate::resource::depth_and_unordered(record.resource)) {
             crate::resource::DEPTH_UNORDERED[1].fetch_add(1, Ordering::Relaxed);
         }

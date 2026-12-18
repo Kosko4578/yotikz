@@ -13349,10 +13349,14 @@ impl Meter {
                 let apart = if crate::draw::heap_pass_turn() { "on" } else { "off" };
                 let empty = EMPTY_LEFT.swap(0, Ordering::Relaxed) as f64 / frames;
                 let leaving = if leave_turn() { "on" } else { "off" };
+                let (played, players) = crate::list::played();
+                let (played, players) = (played as f64 / frames, players as f64 / frames);
+                let merging = if crate::list::merging_turn() { "on" } else { "off" };
                 tracing::info!(
                     "host submissions: {submissions:.1} a frame, {joined:.1} held parts joined the part before (joining {joining}); \
                      {early:.1} buffer objects' copies sent ahead of a submission (early copies {early_on}); (heap pass apart {apart}); \
-                     {empty:.1} empty title lists left out (leaving empty {leaving})"
+                     {empty:.1} empty title lists left out (leaving empty {leaving}); {played:.1} title lists recorded at their \
+                     submission into {players:.1} host lists (merging {merging})"
                 );
             }
             crate::cardzones::report();
