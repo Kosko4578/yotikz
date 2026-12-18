@@ -4032,7 +4032,11 @@ impl State {
         // of one frame is seen a frame late.
         static FRAME: AtomicU64 = AtomicU64::new(u64::MAX);
         let frame = crate::frame::current();
-        if FRAME.swap(frame, Ordering::Relaxed) == frame {
+        // Not on the thread that submits (a small list recorded at its
+        // submission, `crate::list::replaying`): the next draw a recording
+        // thread of the title's records makes the frame's pass (6 ms a
+        // frame in a car on the submitting thread, the card waiting).
+        if crate::list::replaying() || FRAME.swap(frame, Ordering::Relaxed) == frame {
             return Some(gpu);
         }
         if heap_pass_apart() {

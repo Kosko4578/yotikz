@@ -281,7 +281,9 @@ pub(crate) fn played() -> (u64, u64) {
 }
 
 /// The calls a list keeps before it records them (`YOTIKZ_MERGE_SMALL`,
-/// 300 by default).
+/// 100 by default: in town 100 and 300 ran alike, 2000 kept the card
+/// waiting; in a car the submissions' recording was what the card waited
+/// for).
 fn small_calls() -> usize {
     match small_b() {
         Some(b) if merge_mode() == MergeMode::Turns && !MERGE_TURN.load(std::sync::atomic::Ordering::Relaxed) => b,
@@ -293,7 +295,7 @@ fn small_calls() -> usize {
 /// its first call says this, inside the mode's making).
 fn small_a() -> usize {
     static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    *N.get_or_init(|| std::env::var("YOTIKZ_MERGE_SMALL").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(300))
+    *N.get_or_init(|| std::env::var("YOTIKZ_MERGE_SMALL").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(100))
 }
 
 /// A deferring list records its tape on its own host list and each call as
@@ -442,11 +444,26 @@ fn append(into: This, title: This, fresh: bool) {
         }
         p.uploads.lock().unwrap_or_else(|e| e.into_inner()).extend(uploads);
     }
+    REPLAYING.set(true);
     for cmd in tape.drain(..) {
         cmd(into);
     }
+    REPLAYING.set(false);
     // (Kept with its room for the title's next recording.)
     t.tape = tape;
+}
+
+thread_local! {
+    /// This thread records small lists at their submission ([`append`]).
+    static REPLAYING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether this thread records small lists at their submission: work that
+/// can wait for a recording thread of the title's is left to one (the
+/// heap's buffer views pass, `crate::draw`), and the submission is not
+/// held for it.
+pub(crate) fn replaying() -> bool {
+    REPLAYING.get()
 }
 
 /// What a submission runs in place of the title lists it names ([`play`]):
