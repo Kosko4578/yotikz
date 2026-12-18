@@ -307,8 +307,9 @@ const DLSS_MV_JITTERED: i32 = 1 << 2;
 const DLSS_DEPTH_INVERTED: i32 = 1 << 3;
 const DLSS_AUTO_EXPOSURE: i32 = 1 << 6;
 /// `NVSDK_NGX_DLSS_Hint_Render_Preset_K`: the transformer model's default
-/// for DLAA, Quality and Balanced.
-const PRESET_M: u32 = 13;
+/// for DLAA, Quality and Balanced. In town on an RTX 4060 (balanced, card
+/// times, 2026-12-18) its upscale took 0.94 ms a frame against 1.49 for M.
+const PRESET_K: u32 = 11;
 
 /// `NVSDK_NGX_SUCCEED`.
 pub(crate) fn succeeded(result: u32) -> bool {
@@ -590,7 +591,7 @@ fn probe(allocate: GetParams, destroy: DestroyParams) -> Option<Layout> {
     None
 }
 
-/// The preset asked (`YOTIKZ_DLSS_PRESET`: a letter or the number), else M.
+/// The preset asked (`YOTIKZ_DLSS_PRESET`: a letter or the number), else K.
 fn preset() -> u32 {
     match std::env::var("YOTIKZ_DLSS_PRESET") {
         Ok(v) => {
@@ -599,11 +600,11 @@ fn preset() -> u32 {
                 Ok(n) => n,
                 Err(_) => match v.to_ascii_uppercase().as_bytes() {
                     [c @ b'A'..=b'O'] => u32::from(c - b'A') + 1,
-                    _ => PRESET_M,
+                    _ => PRESET_K,
                 },
             }
         }
-        Err(_) => PRESET_M,
+        Err(_) => PRESET_K,
     }
 }
 
@@ -1343,6 +1344,8 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
             return;
         };
         let map = Map { params: feature.params as *mut Params, layout: ngx.layout };
+        // Its own stretch in the card's times, apart from the title's draw before it.
+        crate::cardzones::own(list, "layer: DLSS upscale");
         let result = {
             let _held = lock();
             map.set_resource(c"Color", color);

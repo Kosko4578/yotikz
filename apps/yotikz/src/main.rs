@@ -26,6 +26,8 @@ use clap::{Parser, Subcommand, ValueEnum};
 /// The layer's own allocations (the title's memory is its own): mimalloc, whose per-thread pools
 /// take the many small allocations each submission and draw makes without the system heap's
 /// lock, which the title's recording threads, the submission and the workers all went through.
+/// Not in a diagnostics build, whose counting allocator (`yotikz_gpu::copystat`) takes its place.
+#[cfg(not(feature = "diagnostics"))]
 #[global_allocator]
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
