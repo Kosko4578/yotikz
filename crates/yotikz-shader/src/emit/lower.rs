@@ -2102,7 +2102,8 @@ fn fast_mul_plain() -> bool {
 
 /// Whether a descriptor's handle is made once at the end of the block its load was lowered in
 /// ([`Lower::handle`]) rather than in each block that uses it: off unless
-/// `YOTIKZ_HOIST_HANDLES=1`. Part of a kept translation's key (`crate::SWITCHES`).
+/// `YOTIKZ_HOIST_HANDLES=1`, but for the programs of `by_hash::HOIST`. Part of a kept
+/// translation's key (`crate::SWITCHES`).
 ///
 /// Measured side by side in town (2026-12-17, the A/B folder, 16 programs): the heaviest
 /// 3-4% cheaper on the card, two others 4-8% dearer, about even over all, the host's
@@ -2111,7 +2112,9 @@ fn fast_mul_plain() -> bool {
 /// anyway.
 fn hoist_handles() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("YOTIKZ_HOIST_HANDLES").is_some_and(|v| v == "1")) && !NO_HOIST.get()
+    (*ON.get_or_init(|| std::env::var_os("YOTIKZ_HOIST_HANDLES").is_some_and(|v| v == "1"))
+        || super::by_hash::hoist_of(super::by_hash::current_hash()))
+        && !NO_HOIST.get()
 }
 
 /// Whether the program being lowered reads a view table's slots through a

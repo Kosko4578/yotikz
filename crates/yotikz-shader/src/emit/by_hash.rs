@@ -273,6 +273,18 @@ pub(super) fn table_cbv_of(h: u64) -> bool {
     TABLE_CBV.contains(&h)
 }
 
+/// Programs whose descriptor handles are made once where their load was lowered
+/// (`lower::hoist_handles`) without `YOTIKZ_HOIST_HANDLES=1`: measured side by side in
+/// town (2026-12-18, the A/B folder), the light probes' shading 12% and the irradiance
+/// cache's 4% cheaper on the card, both of which grow the most when driving (2fe0 1.7 ms
+/// and a53a 1.0 ms a frame in a car); the other programs measured gained nothing.
+const HOIST: &[u64] = &[0x2fe078146e7045ff, 0xa53a7977fe762268];
+
+/// Whether program `h` is one of [`HOIST`].
+pub(super) fn hoist_of(h: u64) -> bool {
+    HOIST.contains(&h)
+}
+
 /// Programs that are one console wave per group and keep wave-uniform data in VGPRs: the
 /// lowering asks [`super::alike`] what every lane of the console wave holds alike and which
 /// blocks the wave reaches together, instead of the plainer `lower::lane_uniform` and
@@ -537,6 +549,10 @@ pub fn rules_for(container: &[u8]) -> [u8; 32] {
     any |= super::sites::feed(h, &mut f);
     if table_cbv_of(h) {
         f.u64(8);
+        any = true;
+    }
+    if hoist_of(h) {
+        f.u64(9);
         any = true;
     }
     if any { *f.0.finalize().as_bytes() } else { NO_RULES }
