@@ -3,7 +3,8 @@
 // program's cache key takes what applies to it (`crate::emit::rules_for`).
 // Measured in town on an RTX 4060 (2026-12-18, YOTIKZ_CARD_TIMES, every program through the
 // constant buffer against none): each of these took at least 0.05 ms a frame less; 3.65 ms
-// in all.
+// in all. 3b8e20bfbc47af72 and 2561af9577c47289, which take the most time more when driving
+// (1.8 and 0.3 ms a frame more than on foot, 2026-12-18): added untested in that scene.
 &[
     0xbe6ce5d849d51127,
     0x87df99711607dd60,
@@ -25,4 +26,6 @@
     0x2dc364df5d3278b8,
     0x8f9eb68d0c6dd5cf,
     0x2fe078146e7045ff,
+    0x3b8e20bfbc47af72,
+    0x2561af9577c47289,
 ]
