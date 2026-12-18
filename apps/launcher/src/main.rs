@@ -38,6 +38,7 @@ mod saves;
 mod system;
 mod transfer;
 mod ui;
+mod update;
 
 use lang::{t, tf};
 use options::{ADDONS, FRAME_RATES, Options, RESOLUTIONS, STREAM_BUDGETS};
@@ -128,6 +129,7 @@ enum View {
     Multiplayer,
     Report,
     About,
+    Update,
 }
 
 /// What the pointer is over: what a click there does.
@@ -171,6 +173,8 @@ enum Hit {
     EditMod,
     /// The animation of what is new in this version, again.
     WhatsNew,
+    /// The Update tab's button: look again, or update to the newer version found.
+    Update,
     /// A settings row, and whether the click goes back a value.
     Row(usize, bool),
     /// The animation's button ([`intro`]): closes it.
@@ -191,6 +195,11 @@ struct App {
     /// The libraries' sets with a file missing.
     absent: Vec<&'static str>,
     downloading: Option<String>,
+    /// The Update tab ([`update`]): the newest release, once GitHub answered; what is being done
+    /// or went wrong; whether something is under way.
+    update_latest: Option<update::Latest>,
+    update_status: Option<String>,
+    update_busy: bool,
     driver: Option<Driver>,
     running: bool,
     /// The last note, its kind, and a number for each (the same note again is a new toast).
@@ -349,6 +358,9 @@ fn start() -> Result<(), String> {
         game: GameState::Searching,
         absent: Vec::new(),
         downloading: None,
+        update_latest: None,
+        update_status: None,
+        update_busy: false,
         driver: None,
         running: false,
         note: String::new(),
@@ -376,6 +388,8 @@ fn start() -> Result<(), String> {
     };
     state.absent_now();
     *APP.lock().unwrap_or_else(|e| e.into_inner()) = Some(state);
+    // Whether a newer Yotikz is out, for the Update tab.
+    look_for_update();
     // The PC, then NVIDIA's driver setting, then (the first time) the questions.
     std::thread::spawn(|| {
         let pc = system::pc();
@@ -443,6 +457,72 @@ fn start() -> Result<(), String> {
     });
     window();
     Ok(())
+}
+
+/// Asks GitHub for the newest release on a thread of its own ([`update`]), for the Update tab.
+fn look_for_update() {
+    let busy = app(|a| std::mem::replace(&mut a.update_busy, true));
+    if busy {
+        return;
+    }
+    app(|a| a.update_status = Some(t("Looking for a new version...").to_owned()));
+    repaint();
+    std::thread::spawn(|| {
+        let found = update::latest();
+        app(|a| {
+            a.update_busy = false;
+            match found {
+                Ok(l) => {
+                    a.update_latest = Some(l);
+                    a.update_status = None;
+                }
+                Err(e) => a.update_status = Some(tf("GitHub could not be reached: {0}", &[&e])),
+            }
+        });
+        repaint();
+    });
+}
+
+/// The Update tab's button: with a newer version found, downloads it beside this install,
+/// starts it (it offers to bring everything from here) and closes this launcher; else looks
+/// again.
+fn update_clicked() {
+    let newer = app(|a| a.update_latest.clone().filter(|l| update::newer(&l.version, intro::RELEASE)));
+    let Some(latest) = newer else {
+        look_for_update();
+        return;
+    };
+    let busy = app(|a| a.running || std::mem::replace(&mut a.update_busy, true));
+    if busy {
+        return;
+    }
+    repaint();
+    std::thread::spawn(move || {
+        let here = app(|a| a.layout.here.clone());
+        let progress = |text: String| {
+            app(|a| a.update_status = Some(text));
+            repaint();
+        };
+        let done = update::install(&latest, &here, &progress).and_then(|launcher| {
+            app(|a| a.update_status = Some(t("Starting the new version...").to_owned()));
+            repaint();
+            std::process::Command::new(&launcher)
+                .current_dir(launcher.parent().unwrap_or(&here))
+                .spawn()
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        });
+        match done {
+            Ok(()) => post(WM_CLOSE, 0, 0),
+            Err(e) => {
+                app(|a| {
+                    a.update_busy = false;
+                    a.update_status = Some(tf("The update could not be made: {0}", &[&e]));
+                });
+                repaint();
+            }
+        }
+    });
 }
 
 /// Downloads every set with a file missing, one after the other, on a thread of its own.
@@ -1307,6 +1387,7 @@ fn click(hwnd: HWND, hit: Hit) {
         Hit::Link(url) => open(hwnd, Path::new(url), None),
         Hit::Report => report(hwnd),
         Hit::WhatsNew => start_intro(hwnd, intro::Kind::News, false),
+        Hit::Update => update_clicked(),
         Hit::OpenSaves => {
             let data = app(|a| a.layout.data());
             let _ = std::fs::create_dir_all(&data);

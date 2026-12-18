@@ -14,7 +14,7 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 /// No console window for the tools (`CREATE_NO_WINDOW`).
-const NO_WINDOW: u32 = 0x0800_0000;
+pub(crate) const NO_WINDOW: u32 = 0x0800_0000;
 
 /// Where a set's files come from.
 pub enum Source {
@@ -84,7 +84,7 @@ pub fn missing(bin: &Path, set: &Set) -> Vec<&'static str> {
 }
 
 /// A tool of Windows' own, by its whole path (not one a folder on the path puts first).
-fn system_tool(name: &str) -> PathBuf {
+pub(crate) fn system_tool(name: &str) -> PathBuf {
     let root = std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from("C:\\Windows"), PathBuf::from);
     root.join("System32").join(name)
 }
@@ -148,7 +148,7 @@ pub fn download(bin: &Path, set: &Set, progress: &dyn Fn(String)) -> Result<(), 
 }
 
 /// Downloads `url` into `to`, saying the megabytes so far every half second.
-fn fetch(url: &str, to: &Path, label: &str, progress: &dyn Fn(String)) -> Result<(), String> {
+pub(crate) fn fetch(url: &str, to: &Path, label: &str, progress: &dyn Fn(String)) -> Result<(), String> {
     let _ = std::fs::remove_file(to);
     let mut curl = Command::new(system_tool("curl.exe"))
         .args(["--location", "--fail", "--silent", "--show-error", "--retry", "3", "--output"])
@@ -184,7 +184,7 @@ fn fetch(url: &str, to: &Path, label: &str, progress: &dyn Fn(String)) -> Result
 }
 
 /// Whether `file`'s SHA-256 is `want` (64 hexadecimal digits); the file is deleted if not.
-fn check(file: &Path, want: &str, label: &str) -> Result<(), String> {
+pub(crate) fn check(file: &Path, want: &str, label: &str) -> Result<(), String> {
     let got = sha256_file(file)?;
     if !got.eq_ignore_ascii_case(want) {
         let _ = std::fs::remove_file(file);

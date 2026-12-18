@@ -12,7 +12,7 @@ use std::path::Path;
 use std::time::Duration;
 
 /// The version whose news [`NEWS`] tells. Changed with the news, at each release.
-pub const RELEASE: &str = "2.13";
+pub const RELEASE: &str = "2.14";
 
 /// How long the card takes to go once closed.
 pub const OUT: Duration = Duration::from_millis(400);
@@ -42,12 +42,12 @@ const WELCOME: [Item; 6] = [
 ];
 
 const NEWS: [Item; 6] = [
-    Item { title: "Better on AMD cards", line: "shaders written the way each AMD generation takes them" },
-    Item { title: "Ray tracing safer on AMD", line: "rays and their hits read as the card expects" },
-    Item { title: "Safer memory", line: "room kept for the game, file reads asked again" },
-    Item { title: "After a graphics card reset", line: "the next start skips frame generation, once" },
-    Item { title: "Lighter on the processor", line: "a pipeline change costs less per draw" },
-    Item { title: "NVIDIA: the same shaders", line: "translated again once, in a few minutes" },
+    Item { title: "Faster everywhere", line: "about 4 frames a second more in town on our test PC" },
+    Item { title: "Fewer command lists", line: "small lists join the one before, 200 fewer a frame" },
+    Item { title: "Lighter geometry", line: "mesh shaders send only what they draw" },
+    Item { title: "Faster DLSS", line: "preset K by default, a third less card time" },
+    Item { title: "Smoother in a car", line: "light probes and car paint cost the card less" },
+    Item { title: "Lighter on the processor", line: "a build tuned on a town run, copies sent ahead" },
 ];
 
 /// The card's small line on top, its title and the line under it, and its lines.

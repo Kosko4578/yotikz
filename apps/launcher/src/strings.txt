@@ -2,172 +2,172 @@
 # code writes it (`= text`), then `code text` for each language. \n is a new line; {0}, {1} are
 # the values put in. A text the code shows must have its block (the tests say which are missing).
 
+= Faster everywhere
+fr Plus rapide partout
+de Überall schneller
+es Más rápido en todas partes
+it Più veloce ovunque
+pt Mais rápido em todo lugar
+pl Szybciej wszędzie
+ru Быстрее везде
+uk Швидше всюди
+tr Her yerde daha hızlı
+nl Overal sneller
+ja どこでも高速に
+ko 어디서나 더 빠르게
+zh 处处更快
+
+= about 4 frames a second more in town on our test PC
+fr environ 4 images par seconde de plus en ville sur notre PC de test
+de etwa 4 Bilder pro Sekunde mehr in der Stadt auf unserem Test-PC
+es unos 4 fotogramas por segundo más en la ciudad en nuestro PC de pruebas
+it circa 4 fotogrammi al secondo in più in città sul nostro PC di prova
+pt cerca de 4 quadros por segundo a mais na cidade no nosso PC de teste
+pl około 4 klatki na sekundę więcej w mieście na naszym testowym PC
+ru примерно на 4 кадра в секунду больше в городе на нашем тестовом ПК
+uk приблизно на 4 кадри за секунду більше в місті на нашому тестовому ПК
+tr test bilgisayarımızda şehirde saniyede yaklaşık 4 kare daha fazla
+nl ongeveer 4 beelden per seconde meer in de stad op onze test-pc
+ja テスト PC で街中の毎秒フレーム数が約 4 増加
+ko 테스트 PC에서 시내 초당 약 4프레임 증가
+zh 在我们的测试电脑上城市中每秒约多 4 帧
+
+= Fewer command lists
+fr Moins de listes de commandes
+de Weniger Befehlslisten
+es Menos listas de comandos
+it Meno liste di comandi
+pt Menos listas de comandos
+pl Mniej list poleceń
+ru Меньше списков команд
+uk Менше списків команд
+tr Daha az komut listesi
+nl Minder opdrachtlijsten
+ja コマンドリストを削減
+ko 명령 목록 감소
+zh 更少的命令列表
+
+= small lists join the one before, 200 fewer a frame
+fr les petites listes rejoignent la précédente, 200 de moins par image
+de kleine Listen schließen sich der vorigen an, 200 weniger pro Bild
+es las listas pequeñas se unen a la anterior, 200 menos por fotograma
+it le liste piccole si uniscono alla precedente, 200 in meno per fotogramma
+pt listas pequenas juntam-se à anterior, 200 a menos por quadro
+pl małe listy dołączają do poprzedniej, 200 mniej na klatkę
+ru малые списки присоединяются к предыдущему, на 200 меньше за кадр
+uk малі списки приєднуються до попереднього, на 200 менше за кадр
+tr küçük listeler öncekine katılır, kare başına 200 daha az
+nl kleine lijsten sluiten aan bij de vorige, 200 minder per beeld
+ja 小さなリストを前のリストに結合、1 フレームあたり 200 削減
+ko 작은 목록을 앞 목록에 합쳐 프레임당 200개 감소
+zh 小列表并入前一个列表，每帧少 200 个
+
+= Lighter geometry
+fr Géométrie plus légère
+de Leichtere Geometrie
+es Geometría más ligera
+it Geometria più leggera
+pt Geometria mais leve
+pl Lżejsza geometria
+ru Более лёгкая геометрия
+uk Легша геометрія
+tr Daha hafif geometri
+nl Lichtere geometrie
+ja ジオメトリを軽量化
+ko 더 가벼운 지오메트리
+zh 更轻的几何体
+
+= mesh shaders send only what they draw
+fr les mesh shaders n'envoient que ce qu'ils dessinent
+de Mesh-Shader senden nur, was sie zeichnen
+es los mesh shaders solo envían lo que dibujan
+it i mesh shader inviano solo ciò che disegnano
+pt os mesh shaders enviam só o que desenham
+pl mesh shadery wysyłają tylko to, co rysują
+ru mesh-шейдеры отправляют только то, что рисуют
+uk mesh-шейдери надсилають лише те, що малюють
+tr mesh gölgelendiriciler yalnızca çizdiklerini gönderir
+nl mesh shaders sturen alleen wat ze tekenen
+ja メッシュシェーダーは描画するものだけを送信
+ko 메시 셰이더는 그리는 것만 보냄
+zh 网格着色器只输出要绘制的内容
+
+= Faster DLSS
+fr DLSS plus rapide
+de Schnelleres DLSS
+es DLSS más rápido
+it DLSS più veloce
+pt DLSS mais rápido
+pl Szybszy DLSS
+ru Более быстрый DLSS
+uk Швидший DLSS
+tr Daha hızlı DLSS
+nl Snellere DLSS
+ja DLSS を高速化
+ko 더 빠른 DLSS
+zh 更快的 DLSS
+
+= preset K by default, a third less card time
+fr préréglage K par défaut, un tiers de temps carte en moins
+de Preset K als Standard, ein Drittel weniger Kartenzeit
+es preajuste K por defecto, un tercio menos de tiempo de tarjeta
+it preset K predefinito, un terzo di tempo scheda in meno
+pt predefinição K por padrão, um terço a menos de tempo de placa
+pl domyślnie preset K, o jedną trzecią mniej czasu karty
+ru пресет K по умолчанию, на треть меньше времени карты
+uk пресет K за замовчуванням, на третину менше часу карти
+tr varsayılan K ön ayarı, kart süresi üçte bir daha az
+nl standaard preset K, een derde minder kaarttijd
+ja 既定でプリセット K、カードの処理時間が 3 分の 1 減少
+ko 기본 프리셋 K, 카드 시간 3분의 1 감소
+zh 默认预设 K，显卡耗时减少三分之一
+
+= Smoother in a car
+fr Plus fluide en voiture
+de Flüssiger im Auto
+es Más fluido en coche
+it Più fluido in auto
+pt Mais fluido no carro
+pl Płynniej w samochodzie
+ru Плавнее в машине
+uk Плавніше в машині
+tr Arabada daha akıcı
+nl Vloeiender in de auto
+ja 車内でより滑らかに
+ko 차 안에서 더 부드럽게
+zh 驾车时更流畅
+
+= light probes and car paint cost the card less
+fr les sondes de lumière et la peinture des voitures coûtent moins à la carte
+de Lichtsonden und Autolack kosten die Karte weniger
+es las sondas de luz y la pintura de los coches cuestan menos a la tarjeta
+it sonde di luce e vernice delle auto costano meno alla scheda
+pt sondas de luz e pintura dos carros custam menos à placa
+pl sondy światła i lakier aut mniej obciążają kartę
+ru световые зонды и краска машин меньше нагружают карту
+uk світлові зонди й фарба машин менше навантажують карту
+tr ışık sondaları ve araba boyası karta daha az yük bindirir
+nl lichtsondes en autolak kosten de kaart minder
+ja ライトプローブと車の塗装の負荷を削減
+ko 라이트 프로브와 차량 도장의 카드 부담 감소
+zh 光照探针和车漆对显卡的负担更小
+
+= a build tuned on a town run, copies sent ahead
+fr une compilation optimisée sur une partie en ville, copies envoyées en avance
+de ein an einer Stadtfahrt optimierter Build, Kopien vorab gesendet
+es una compilación ajustada en una partida en la ciudad, copias enviadas antes
+it una build ottimizzata su una partita in città, copie inviate in anticipo
+pt uma compilação ajustada numa partida na cidade, cópias enviadas antes
+pl kompilacja dostrojona na grze w mieście, kopie wysyłane z wyprzedzeniem
+ru сборка, настроенная по игре в городе, копии отправляются заранее
+uk збірка, налаштована за грою в місті, копії надсилаються заздалегідь
+tr şehirde bir oturuma göre ayarlanmış derleme, kopyalar önceden gönderilir
+nl een build afgestemd op een stadsrit, kopieën vooraf verstuurd
+ja 街中のプレイで調整したビルド、コピーを先行送信
+ko 시내 플레이로 조정된 빌드, 복사를 미리 전송
+zh 根据城市游玩调校的版本，复制提前发送
+
 # --- What is new (intro.rs) -----------------------------------------------------------------------
-
-= Better on AMD cards
-fr Mieux sur les cartes AMD
-de Besser auf AMD-Karten
-es Mejor en tarjetas AMD
-it Meglio sulle schede AMD
-pt Melhor em placas AMD
-pl Lepiej na kartach AMD
-ru Лучше на картах AMD
-uk Краще на картах AMD
-tr AMD kartlarda daha iyi
-nl Beter op AMD-kaarten
-ja AMD カードでより良く
-ko AMD 카드에서 더 좋아짐
-zh 在 AMD 显卡上更好
-
-= shaders written the way each AMD generation takes them
-fr des shaders écrits comme chaque génération AMD les attend
-de Shader so geschrieben, wie jede AMD-Generation sie erwartet
-es shaders escritos como los espera cada generación de AMD
-it shader scritti come li attende ogni generazione AMD
-pt shaders escritos como cada geração da AMD os espera
-pl shadery pisane tak, jak oczekuje ich każda generacja AMD
-ru шейдеры пишутся так, как их ждёт каждое поколение AMD
-uk шейдери пишуться так, як їх чекає кожне покоління AMD
-tr her AMD neslinin beklediği biçimde yazılan gölgelendiriciler
-nl shaders geschreven zoals elke AMD-generatie ze verwacht
-ja AMD の各世代が求める形でシェーダーを書き出し
-ko 각 AMD 세대가 기대하는 방식으로 셰이더를 작성
-zh 按每一代 AMD 显卡的要求编写着色器
-
-= Ray tracing safer on AMD
-fr Ray tracing plus sûr sur AMD
-de Raytracing sicherer auf AMD
-es Trazado de rayos más seguro en AMD
-it Ray tracing più sicuro su AMD
-pt Ray tracing mais seguro em AMD
-pl Bezpieczniejszy ray tracing na AMD
-ru Трассировка лучей надёжнее на AMD
-uk Трасування променів надійніше на AMD
-tr AMD'de daha güvenli ışın izleme
-nl Raytracing veiliger op AMD
-ja AMD でレイトレーシングがより安全に
-ko AMD에서 더 안전한 레이 트레이싱
-zh AMD 上的光线追踪更安全
-
-= rays and their hits read as the card expects
-fr les rayons et leurs impacts lus comme la carte l'attend
-de Strahlen und ihre Treffer so gelesen, wie die Karte es erwartet
-es los rayos y sus impactos leídos como la tarjeta espera
-it i raggi e i loro impatti letti come la scheda si aspetta
-pt os raios e seus impactos lidos como a placa espera
-pl promienie i ich trafienia odczytywane tak, jak oczekuje karta
-ru лучи и их попадания читаются так, как ждёт карта
-uk промені та їхні влучання читаються так, як чекає карта
-tr ışınlar ve isabetleri kartın beklediği gibi okunuyor
-nl stralen en hun treffers gelezen zoals de kaart verwacht
-ja 光線とその交差をカードの想定どおりに読み取り
-ko 광선과 충돌을 카드가 기대하는 대로 읽음
-zh 光线及其命中按显卡的预期读取
-
-= Safer memory
-fr Mémoire plus sûre
-de Sichererer Speicher
-es Memoria más segura
-it Memoria più sicura
-pt Memória mais segura
-pl Bezpieczniejsza pamięć
-ru Надёжнее с памятью
-uk Надійніше з пам'яттю
-tr Daha güvenli bellek
-nl Veiliger geheugen
-ja メモリーがより安全に
-ko 더 안전한 메모리
-zh 内存更安全
-
-= room kept for the game, file reads asked again
-fr de la place gardée pour le jeu, les lectures de fichiers refaites
-de Platz für das Spiel freigehalten, Dateilesevorgänge wiederholt
-es espacio reservado para el juego, lecturas de archivos repetidas
-it spazio riservato al gioco, letture dei file ripetute
-pt espaço reservado para o jogo, leituras de arquivos repetidas
-pl miejsce zarezerwowane dla gry, odczyty plików ponawiane
-ru место зарезервировано для игры, чтение файлов повторяется
-uk місце зарезервовано для гри, читання файлів повторюється
-tr oyun için yer ayrılıyor, dosya okumaları yineleniyor
-nl ruimte vrijgehouden voor het spel, bestanden opnieuw gelezen
-ja ゲーム用の領域を確保し、ファイルの読み込みを再試行
-ko 게임을 위한 공간 확보, 파일 읽기 재시도
-zh 为游戏预留空间，文件读取会重试
-
-= After a graphics card reset
-fr Après une réinitialisation de la carte
-de Nach einem Zurücksetzen der Grafikkarte
-es Tras un reinicio de la tarjeta gráfica
-it Dopo un ripristino della scheda video
-pt Após uma reinicialização da placa de vídeo
-pl Po zresetowaniu karty graficznej
-ru После сброса видеокарты
-uk Після скидання відеокарти
-tr Ekran kartı sıfırlandıktan sonra
-nl Na een reset van de videokaart
-ja グラフィックカードのリセット後
-ko 그래픽 카드가 재설정된 후
-zh 显卡重置之后
-
-= the next start skips frame generation, once
-fr le démarrage suivant se fait sans génération d'images, une fois
-de der nächste Start erfolgt einmal ohne Frame-Generierung
-es el siguiente inicio se hace sin generación de fotogramas, una vez
-it il prossimo avvio è senza generazione di fotogrammi, una volta
-pt o próximo início é sem geração de quadros, uma vez
-pl następne uruchomienie jednorazowo bez generowania klatek
-ru следующий запуск — один раз без генерации кадров
-uk наступний запуск — один раз без генерації кадрів
-tr sonraki başlatma bir kez kare oluşturma olmadan yapılır
-nl de volgende start eenmaal zonder framegeneratie
-ja 次回の起動は一度だけフレーム生成なしで
-ko 다음 실행은 한 번 프레임 생성 없이
-zh 下次启动时将关闭帧生成一次
-
-= a pipeline change costs less per draw
-fr un changement de pipeline coûte moins par dessin
-de ein Pipeline-Wechsel kostet pro Zeichenaufruf weniger
-es un cambio de pipeline cuesta menos por dibujado
-it un cambio di pipeline costa meno per disegno
-pt uma troca de pipeline custa menos por desenho
-pl zmiana potoku kosztuje mniej na wywołanie rysowania
-ru смена конвейера дешевле на каждый вызов отрисовки
-uk зміна конвеєра дешевша на кожен виклик малювання
-tr çizim başına boru hattı değişimi daha ucuz
-nl een pipelinewissel kost minder per tekenopdracht
-ja パイプライン切り替えの描画ごとのコストを削減
-ko 드로우마다 파이프라인 전환 비용 감소
-zh 每次绘制时切换管线的开销更低
-
-= NVIDIA: the same shaders
-fr NVIDIA : les mêmes shaders
-de NVIDIA: dieselben Shader
-es NVIDIA: los mismos shaders
-it NVIDIA: gli stessi shader
-pt NVIDIA: os mesmos shaders
-pl NVIDIA: te same shadery
-ru NVIDIA: те же шейдеры
-uk NVIDIA: ті самі шейдери
-tr NVIDIA: aynı gölgelendiriciler
-nl NVIDIA: dezelfde shaders
-ja NVIDIA：シェーダーは同じ
-ko NVIDIA: 셰이더는 동일
-zh NVIDIA：着色器不变
-
-= translated again once, in a few minutes
-fr traduits à nouveau une fois, en quelques minutes
-de einmal neu übersetzt, in wenigen Minuten
-es traducidos de nuevo una vez, en unos minutos
-it tradotti di nuovo una volta, in pochi minuti
-pt traduzidos de novo uma vez, em poucos minutos
-pl jednorazowo tłumaczone ponownie, w kilka minut
-ru один раз переводятся заново, за несколько минут
-uk один раз перекладаються заново, за кілька хвилин
-tr bir kez yeniden çevriliyor, birkaç dakikada
-nl eenmaal opnieuw vertaald, in een paar minuten
-ja 一度だけ数分で再変換
-ko 한 번, 몇 분 안에 다시 변환
-zh 只需重新转换一次，几分钟即可
 
 # --- Tabs and sidebar ---------------------------------------------------------------------------
 
@@ -3216,3 +3216,198 @@ nl De videokaart is tijdens het spel gereset: de volgende start gebeurt één ke
 ja ゲーム中にグラフィックカードがリセットされました。次回の起動は一度だけフレーム生成なしで行います。
 ko 게임 중 그래픽 카드가 재설정되었습니다. 다음 실행은 한 번 프레임 생성 없이 진행됩니다.
 zh 游戏中显卡被重置：下次启动将不使用帧生成，仅此一次。
+
+= Update
+fr Mise à jour
+de Update
+es Actualizar
+it Aggiorna
+pt Atualizar
+pl Aktualizacja
+ru Обновление
+uk Оновлення
+tr Güncelle
+nl Bijwerken
+ja アップデート
+ko 업데이트
+zh 更新
+
+= The newest Yotikz in one click.
+fr La dernière version de Yotikz en un clic.
+de Das neueste Yotikz mit einem Klick.
+es El Yotikz más reciente con un clic.
+it L'ultimo Yotikz con un clic.
+pt O Yotikz mais recente com um clique.
+pl Najnowszy Yotikz jednym kliknięciem.
+ru Новейший Yotikz в один клик.
+uk Найновіший Yotikz в один клік.
+tr En yeni Yotikz tek tıkla.
+nl De nieuwste Yotikz met één klik.
+ja 最新の Yotikz をワンクリックで。
+ko 최신 Yotikz를 클릭 한 번으로.
+zh 一键获取最新 Yotikz。
+
+= Yotikz {0} is out
+fr Yotikz {0} est disponible
+de Yotikz {0} ist da
+es Yotikz {0} ya está disponible
+it Yotikz {0} è disponibile
+pt Yotikz {0} está disponível
+pl Yotikz {0} jest dostępny
+ru Вышел Yotikz {0}
+uk Вийшов Yotikz {0}
+tr Yotikz {0} çıktı
+nl Yotikz {0} is uit
+ja Yotikz {0} が公開されました
+ko Yotikz {0} 출시
+zh Yotikz {0} 已发布
+
+= You have the newest Yotikz
+fr Vous avez la dernière version de Yotikz
+de Sie haben das neueste Yotikz
+es Tienes el Yotikz más reciente
+it Hai l'ultimo Yotikz
+pt Você tem o Yotikz mais recente
+pl Masz najnowszego Yotikz
+ru У вас новейший Yotikz
+uk У вас найновіший Yotikz
+tr En yeni Yotikz sizde
+nl U hebt de nieuwste Yotikz
+ja 最新の Yotikz です
+ko 최신 Yotikz를 사용 중입니다
+zh 你已是最新的 Yotikz
+
+= This is Yotikz {0}
+fr Ceci est Yotikz {0}
+de Dies ist Yotikz {0}
+es Esto es Yotikz {0}
+it Questo è Yotikz {0}
+pt Este é o Yotikz {0}
+pl To jest Yotikz {0}
+ru Это Yotikz {0}
+uk Це Yotikz {0}
+tr Bu Yotikz {0}
+nl Dit is Yotikz {0}
+ja これは Yotikz {0} です
+ko Yotikz {0} 입니다
+zh 这是 Yotikz {0}
+
+= This version: {0}
+fr Cette version : {0}
+de Diese Version: {0}
+es Esta versión: {0}
+it Questa versione: {0}
+pt Esta versão: {0}
+pl Ta wersja: {0}
+ru Эта версия: {0}
+uk Ця версія: {0}
+tr Bu sürüm: {0}
+nl Deze versie: {0}
+ja このバージョン: {0}
+ko 현재 버전: {0}
+zh 当前版本：{0}
+
+= The new version is downloaded, checked and unpacked into a folder of its own beside this one, then started. At its first start it offers to bring everything from here: your settings, your saves and the prepared shaders (moved, not copied), so only what changed is prepared again. This folder stays as it is until you delete it.
+fr La nouvelle version est téléchargée, vérifiée et décompressée dans son propre dossier à côté de celui-ci, puis lancée. À son premier démarrage, elle propose de tout reprendre d'ici : vos réglages, vos sauvegardes et les shaders préparés (déplacés, pas copiés), donc seul ce qui a changé est préparé à nouveau. Ce dossier reste tel quel jusqu'à ce que vous le supprimiez.
+de Die neue Version wird heruntergeladen, geprüft und in einen eigenen Ordner neben diesem entpackt und dann gestartet. Beim ersten Start bietet sie an, alles von hier zu übernehmen: Ihre Einstellungen, Ihre Spielstände und die vorbereiteten Shader (verschoben, nicht kopiert), sodass nur Geändertes neu vorbereitet wird. Dieser Ordner bleibt, bis Sie ihn löschen.
+es La nueva versión se descarga, se comprueba y se descomprime en una carpeta propia junto a esta, y luego se inicia. En su primer inicio ofrece traer todo de aquí: tus ajustes, tus partidas y los shaders preparados (movidos, no copiados), así que solo se prepara de nuevo lo que cambió. Esta carpeta queda como está hasta que la borres.
+it La nuova versione viene scaricata, verificata ed estratta in una cartella propria accanto a questa, poi avviata. Al primo avvio propone di portare tutto da qui: impostazioni, salvataggi e shader preparati (spostati, non copiati), così viene ripreparato solo ciò che è cambiato. Questa cartella resta com'è finché non la elimini.
+pt A nova versão é baixada, verificada e descompactada numa pasta própria ao lado desta, e depois iniciada. No primeiro início ela oferece trazer tudo daqui: suas configurações, seus saves e os shaders preparados (movidos, não copiados), então só o que mudou é preparado de novo. Esta pasta fica como está até você apagá-la.
+pl Nowa wersja zostaje pobrana, sprawdzona i rozpakowana do własnego folderu obok tego, a potem uruchomiona. Przy pierwszym uruchomieniu proponuje przeniesienie wszystkiego stąd: ustawień, zapisów i przygotowanych shaderów (przeniesionych, nie skopiowanych), więc ponownie przygotowywane jest tylko to, co się zmieniło. Ten folder zostaje, dopóki go nie usuniesz.
+ru Новая версия скачивается, проверяется и распаковывается в отдельную папку рядом с этой, затем запускается. При первом запуске она предлагает перенести всё отсюда: настройки, сохранения и подготовленные шейдеры (перемещаются, а не копируются), так что заново готовится только изменённое. Эта папка остаётся как есть, пока вы её не удалите.
+uk Нова версія завантажується, перевіряється й розпаковується в окрему папку поруч із цією, потім запускається. Під час першого запуску вона пропонує перенести все звідси: налаштування, збереження й підготовлені шейдери (переміщуються, а не копіюються), тож заново готується лише змінене. Ця папка лишається як є, доки ви її не видалите.
+tr Yeni sürüm indirilir, denetlenir, bunun yanındaki kendi klasörüne açılır ve başlatılır. İlk açılışında buradaki her şeyi taşımayı önerir: ayarlarınız, kayıtlarınız ve hazırlanmış gölgelendiriciler (kopyalanmaz, taşınır), böylece yalnızca değişenler yeniden hazırlanır. Bu klasör siz silene kadar olduğu gibi kalır.
+nl De nieuwe versie wordt gedownload, gecontroleerd en uitgepakt in een eigen map naast deze, en dan gestart. Bij de eerste start biedt ze aan alles van hier over te nemen: je instellingen, je opslagbestanden en de voorbereide shaders (verplaatst, niet gekopieerd), zodat alleen wat veranderde opnieuw wordt voorbereid. Deze map blijft zoals ze is tot je haar verwijdert.
+ja 新しいバージョンをダウンロードして検証し、このフォルダーの隣にある専用フォルダーに展開してから起動します。初回起動時に、設定・セーブデータ・準備済みシェーダー（コピーではなく移動）をここから引き継ぐか確認するので、変更された部分だけが再準備されます。このフォルダーは削除するまでそのまま残ります。
+ko 새 버전을 내려받아 확인하고 이 폴더 옆의 전용 폴더에 압축을 푼 뒤 실행합니다. 첫 실행 때 이곳의 설정, 저장 파일, 준비된 셰이더(복사가 아닌 이동)를 모두 가져올지 묻기 때문에 바뀐 부분만 다시 준비됩니다. 이 폴더는 삭제할 때까지 그대로 남습니다.
+zh 新版本会被下载、校验并解压到此文件夹旁边的独立文件夹中，然后启动。首次启动时会提议把这里的一切带过去：你的设置、存档和已准备的着色器（移动而非复制），因此只有更改过的部分会重新准备。此文件夹会保持原样，直到你删除它。
+
+= Update to {0}
+fr Mettre à jour vers {0}
+de Auf {0} aktualisieren
+es Actualizar a {0}
+it Aggiorna a {0}
+pt Atualizar para {0}
+pl Zaktualizuj do {0}
+ru Обновить до {0}
+uk Оновити до {0}
+tr {0} sürümüne güncelle
+nl Bijwerken naar {0}
+ja {0} にアップデート
+ko {0}(으)로 업데이트
+zh 更新到 {0}
+
+= Look again
+fr Vérifier à nouveau
+de Erneut prüfen
+es Buscar de nuevo
+it Controlla di nuovo
+pt Verificar de novo
+pl Sprawdź ponownie
+ru Проверить снова
+uk Перевірити знову
+tr Yeniden bak
+nl Opnieuw kijken
+ja もう一度確認
+ko 다시 확인
+zh 再次检查
+
+= Looking for a new version...
+fr Recherche d'une nouvelle version...
+de Suche nach einer neuen Version...
+es Buscando una nueva versión...
+it Ricerca di una nuova versione...
+pt Procurando uma nova versão...
+pl Szukanie nowej wersji...
+ru Поиск новой версии...
+uk Пошук нової версії...
+tr Yeni sürüm aranıyor...
+nl Zoeken naar een nieuwe versie...
+ja 新しいバージョンを確認中...
+ko 새 버전을 찾는 중...
+zh 正在查找新版本...
+
+= GitHub could not be reached: {0}
+fr Impossible de joindre GitHub : {0}
+de GitHub ist nicht erreichbar: {0}
+es No se pudo contactar con GitHub: {0}
+it Impossibile raggiungere GitHub: {0}
+pt Não foi possível acessar o GitHub: {0}
+pl Nie można połączyć się z GitHubem: {0}
+ru Не удалось связаться с GitHub: {0}
+uk Не вдалося зв'язатися з GitHub: {0}
+tr GitHub'a ulaşılamadı: {0}
+nl GitHub is niet bereikbaar: {0}
+ja GitHub に接続できません: {0}
+ko GitHub에 연결할 수 없습니다: {0}
+zh 无法连接 GitHub：{0}
+
+= Starting the new version...
+fr Lancement de la nouvelle version...
+de Die neue Version wird gestartet...
+es Iniciando la nueva versión...
+it Avvio della nuova versione...
+pt Iniciando a nova versão...
+pl Uruchamianie nowej wersji...
+ru Запуск новой версии...
+uk Запуск нової версії...
+tr Yeni sürüm başlatılıyor...
+nl De nieuwe versie wordt gestart...
+ja 新しいバージョンを起動中...
+ko 새 버전을 시작하는 중...
+zh 正在启动新版本...
+
+= The update could not be made: {0}
+fr La mise à jour n'a pas pu être faite : {0}
+de Das Update konnte nicht durchgeführt werden: {0}
+es No se pudo hacer la actualización: {0}
+it Impossibile completare l'aggiornamento: {0}
+pt Não foi possível fazer a atualização: {0}
+pl Nie udało się wykonać aktualizacji: {0}
+ru Не удалось выполнить обновление: {0}
+uk Не вдалося виконати оновлення: {0}
+tr Güncelleme yapılamadı: {0}
+nl De update kon niet worden uitgevoerd: {0}
+ja アップデートできませんでした: {0}
+ko 업데이트할 수 없었습니다: {0}
+zh 无法完成更新：{0}

@@ -143,13 +143,14 @@ fn theme(a: &App) -> Theme {
 }
 
 /// The tabs, top to bottom, with their names.
-pub(crate) const TABS: [(View, &str); 7] = [
+pub(crate) const TABS: [(View, &str); 8] = [
     (View::Home, "Play"),
     (View::Settings, "Settings"),
     (View::Saves, "Saves"),
     (View::Check, "Check"),
     (View::Multiplayer, "Multiplayer"),
     (View::Report, "Report an issue"),
+    (View::Update, "Update"),
     (View::About, "About"),
 ];
 
@@ -407,6 +408,11 @@ pub(crate) fn targets(a: &App) -> Vec<(Hit, [i32; 4])> {
             t.push((Hit::Link(REPOSITORY), card_button(card, 1, Some(162))));
             t.push((Hit::WhatsNew, card_button(card, 2, Some(162))));
         }
+        View::Update => {
+            if !a.update_busy {
+                t.push((Hit::Update, card_button(single_card(w, 208), 0, Some(200))));
+            }
+        }
     }
     t
 }
@@ -540,6 +546,7 @@ pub(crate) fn paint(c: &mut Canvas, a: &App) {
             View::Multiplayer => paint_multiplayer(c, a),
             View::Report => paint_report(c, a),
             View::About => paint_about(c, a),
+            View::Update => paint_update(c, a),
         });
     });
     motion::note(a.note_number, &a.note, a.note_kind);
@@ -836,6 +843,11 @@ fn icon(c: &mut Canvas, v: View, x: f32, y: f32, rgb: u32, alpha: f32) {
             c.ring(x, y, 7.5, rgb, alpha, s);
             c.line((x, y - 0.6), (x, y + 3.6), rgb, alpha, s);
             c.disc(x, y - 3.6, 1.1, rgb, alpha);
+        }
+        View::Update => {
+            c.ring(x, y, 7.5, rgb, alpha, s);
+            c.line((x, y - 4.2), (x, y + 3.4), rgb, alpha, s);
+            c.polyline(&[(x - 3.4, y + 0.2), (x, y + 3.6), (x + 3.4, y + 0.2)], 1.0, rgb, alpha, s);
         }
     }
 }
@@ -1232,6 +1244,41 @@ fn paint_report(c: &mut Canvas, a: &App) {
     );
     button(c, &th, card_button(r, 1, Some(150)), t("Report on GitHub"), hover == Some(Hit::Report), true);
     button(c, &th, card_button(r, 0, Some(150)), t("Open logs"), hover == Some(Hit::OpenLogs), false);
+}
+
+fn paint_update(c: &mut Canvas, a: &App) {
+    let th = theme(a);
+    let hover = a.hover;
+    page_heading(c, a, t("Update"), t("The newest Yotikz in one click."));
+    let r = single_card(a.size.0, 208);
+    card(c, &th, r);
+    let (x, top, right) = (r[0] as f32, r[1] as f32, r[2] as f32 - 24.0);
+    let newer = a.update_latest.as_ref().filter(|l| crate::update::newer(&l.version, intro::RELEASE));
+    let (title, colour) = match (newer, &a.update_latest) {
+        (Some(l), _) => (tf("Yotikz {0} is out", &[&l.version]), th.success),
+        (None, Some(_)) => (t("You have the newest Yotikz").to_owned(), th.text),
+        (None, None) => (tf("This is Yotikz {0}", &[&intro::RELEASE]), th.text),
+    };
+    c.text(&title, [x + 24.0, top + 18.0, right, top + 48.0], 20.0, 800, colour, 1.0, Align::Left);
+    let status = a.update_status.clone().unwrap_or_else(|| tf("This version: {0}", &[&intro::RELEASE]));
+    c.text(&status, [x + 24.0, top + 50.0, right, top + 72.0], 13.0, 600, th.soft, 1.0, Align::Left);
+    c.text_in(
+        t("The new version is downloaded, checked and unpacked into a folder of its own beside this one, then started. At its first start it offers to bring everything from here: your settings, your saves and the prepared shaders (moved, not copied), so only what changed is prepared again. This folder stays as it is until you delete it."),
+        [x + 24.0, top + 76.0, right, top + 150.0],
+        12.5,
+        400,
+        th.soft,
+        1.0,
+        Align::Left,
+        true,
+    );
+    if !a.update_busy {
+        let label = match newer {
+            Some(l) => tf("Update to {0}", &[&l.version]),
+            None => t("Look again").to_owned(),
+        };
+        button(c, &th, card_button(r, 0, Some(200)), &label, hover == Some(Hit::Update), newer.is_some());
+    }
 }
 
 fn paint_about(c: &mut Canvas, a: &App) {

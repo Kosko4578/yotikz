@@ -19,7 +19,26 @@ comes with its own launcher: unpack it, start it, press PLAY.
 **This repository contains no game files, code or assets.** You need your own copy of the
 game. Yotikz is not affiliated with or endorsed by the game's developer or publisher.
 
-## What's new in v2.13
+## What's new in v2.14
+
+Faster everywhere, and updates in one click:
+
+- **About 4 frames a second more in town** on our test PC (RTX 4060: 29.5 before, 33.2 now in the
+  same scene), smoother when driving.
+- **Fewer command lists:** lists with no draw join the list before them at the submission, about
+  200 fewer a frame for the graphics card (`YOTIKZ_MERGE_LISTS=0`: off).
+- **Lighter geometry:** mesh shaders tell the card how much they really make
+  (`YOTIKZ_MESH_COUNTS=0`: as before).
+- **Faster DLSS:** preset K by default (`YOTIKZ_DLSS_PRESET` chooses another).
+- **Faster passes:** the heaviest shaders read their tables through a constant buffer
+  (`YOTIKZ_TABLE_CBV=0`: as before); light probes, irradiance cache and car paint lighter.
+- **Lighter on the processor:** a build tuned on a town run, copies sent ahead.
+- **An Update tab in the launcher:** one click downloads the newest Yotikz, checks it, unpacks it
+  beside this one and starts it, which brings everything over.
+
+**The first start after updating translates the shaders again, once (about ten minutes).**
+
+## What was new in v2.13
 
 Many fixes for AMD cards:
 
