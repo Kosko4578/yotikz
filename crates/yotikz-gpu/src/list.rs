@@ -181,24 +181,21 @@ fn tape<'a>(this: This) -> Option<&'a mut Vec<Cmd>> {
     Some(&mut list.tape)
 }
 
-/// A draw or dispatch about to be kept by list `this` ([`tape`]) weighs
-/// [`DRAW_WEIGHT`] calls: recorded at the submission, on the thread that
-/// submits, each costs what many other calls do (a car capture: the
-/// small lists' recording took a third of that thread, the card waiting).
+/// A draw or dispatch about to be kept by list `this` ([`tape`]): the list
+/// records from here on, on the title's thread. Small lists are those with
+/// no draw nor dispatch (barriers, clears, copies), which a submission
+/// records quickly: with draws they took a third of the submitting thread
+/// in a car (about 40 us a list, 130 lists a frame), the card waiting.
 #[inline]
 fn heavy(this: This) {
     if this.is_null() {
         return;
     }
     // SAFETY: as in [`tape`].
-    let list = unsafe { &mut *this.cast_mut().cast::<List>() };
-    if list.deferring {
-        list.weight += DRAW_WEIGHT - 1;
+    if unsafe { (*this.cast::<List>()).deferring } {
+        materialize(this);
     }
 }
-
-/// What a draw or dispatch weighs in a tape ([`heavy`]).
-const DRAW_WEIGHT: usize = 8;
 
 // Small lists recorded where they are submitted. Each title list recorded
 // into a host list of its own, and a host list on the card costs its start
@@ -442,6 +439,7 @@ fn append(into: This, title: This, fresh: bool) {
     t.worked.store(!tape.is_empty(), Relaxed);
     let uploads = std::mem::take(&mut *t.uploads.lock().unwrap_or_else(|e| e.into_inner()));
     {
+        let _zone = yotikz_tracy::zone!("play: a list's start");
         // SAFETY: `into` is this submission's to record into.
         let p = unsafe { &mut *into.cast_mut().cast::<List>() };
         if fresh {
@@ -468,6 +466,7 @@ fn append(into: This, title: This, fresh: bool) {
         p.uploads.lock().unwrap_or_else(|e| e.into_inner()).extend(uploads);
     }
     REPLAYING.set(true);
+    let _zone = yotikz_tracy::zone!("play: a list's calls");
     for cmd in tape.drain(..) {
         cmd(into);
     }
@@ -535,8 +534,7 @@ pub(crate) fn play(lists: &[This]) -> Option<Played> {
     let mut ahead: Option<This> = None;
     // Each open host list with the small lists recorded at its end, and
     // whether the first is a player taken for them: recorded after the
-    // loop, the groups at once on several threads (one in a car took a
-    // third of the submitting thread recorded one after another).
+    // loop.
     let mut groups: Vec<(This, Vec<(This, bool)>)> = Vec::new();
     let end = |ahead: &mut Option<This>| {
         *ahead = None;
@@ -627,8 +625,7 @@ pub(crate) fn play(lists: &[This]) -> Option<Played> {
 }
 
 /// Records each group of [`play`] (an open host list, then the small lists
-/// to go at its end) and closes its host list: the groups at once, on up to
-/// [`GROUP_THREADS`] threads with this one, each in its order.
+/// to go at its end) and closes its host list.
 fn record_groups(groups: &[(This, Vec<(This, bool)>)]) {
     let run = |(into, items): &(This, Vec<(This, bool)>)| {
         for &(title, fresh) in items {
@@ -636,36 +633,10 @@ fn record_groups(groups: &[(This, Vec<(This, bool)>)]) {
         }
         close_open(*into);
     };
-    let busy = groups.iter().filter(|g| !g.1.is_empty()).count();
-    if busy < 2 {
-        groups.iter().for_each(run);
-        return;
-    }
-    /// The groups for the threads: each is touched by the one that takes
-    /// it, and all are done before this call returns.
-    struct Shared<'a>(&'a [(This, Vec<(This, bool)>)]);
-    // SAFETY: see above; the lists are ours and free-threaded on the host.
-    unsafe impl Sync for Shared<'_> {}
-    let shared = Shared(groups);
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    let work = || {
-        let shared = &shared;
-        loop {
-            let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let Some(g) = shared.0.get(i) else { break };
-            run(g);
-        }
-    };
-    std::thread::scope(|scope| {
-        for _ in 1..busy.min(GROUP_THREADS) {
-            scope.spawn(work);
-        }
-        work();
-    });
+    // (On several threads, made for each submission, it cost more than it
+    // saved: 1 ms a submission on the submitting thread.)
+    groups.iter().for_each(run);
 }
-
-/// The most threads [`record_groups`] records on, this one with them.
-const GROUP_THREADS: usize = 4;
 
 /// One part of a title list cut at its waits: the waits the queue stands
 /// at, then the host list that runs once they are met.
