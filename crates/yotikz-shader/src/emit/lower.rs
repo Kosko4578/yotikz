@@ -203,6 +203,20 @@ const TWO_PI: f32 = std::f32::consts::TAU;
 /// `s_sendmsg` id of a mesh or NGG stage's output allocation request.
 const GS_ALLOC_REQ: u16 = 9;
 
+/// Whether mesh programs pass their own output counts
+/// (`Lower::own_mesh_counts`); `YOTIKZ_MESH_COUNTS=0` keeps the declared
+/// maxima. Part of a kept translation's key (`crate::SWITCHES`).
+fn own_mesh_counts_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("YOTIKZ_MESH_COUNTS").is_none_or(|v| v != "0"))
+}
+
+/// `dx.op` functions with no memory access and the same result in every
+/// lane for the same operands, by their name's start.
+const PURE_OPS: &[&str] = &[
+    "dx.op.unary.", "dx.op.binary.", "dx.op.tertiary.", "dx.op.unaryBits.", "dx.op.quaternary.",
+];
+
 /// The f16 bits of inline float constant `c` (240..=248: 0.5, -0.5, 1.0,
 /// -1.0, 2.0, -2.0, 4.0, -4.0, 1/(2 pi)).
 fn inline_f16(c: u8) -> u32 {
@@ -410,6 +424,11 @@ struct Lower<'a> {
     console_lanes: bool,
     /// Mesh: the thread index in the group (made in the entry block).
     flat: Option<V>,
+    /// Mesh: the stand-ins for the vertex and primitive counts
+    /// ([`Self::mesh_prologue`]), and the m0 of each allocation request as
+    /// lowered (`None`: one did not lower to a number).
+    mesh_counts: Option<[V; 2]>,
+    alloc_m0: Vec<Option<V>>,
     /// Mesh: IR blocks whose `s_barrier` is left out.
     no_barrier: HashSet<usize>,
     /// A group barrier before every LDS access (a console wave run as two host waves), but where
@@ -2910,6 +2929,8 @@ impl<'a> Lower<'a> {
             halves,
             wave_base: None,
             flat: None,
+            mesh_counts: None,
+            alloc_m0: Vec::new(),
             no_barrier,
             half_outputs: half_outputs(&x.native.io, &x.outputs),
             mask_data: match x.native.stage {
@@ -3678,6 +3699,7 @@ impl<'a> Lower<'a> {
         {
             return Err(unsupported(0, "a join made after the joins were filled"));
         }
+        self.own_mesh_counts();
         if LANE_PAIRS.get() {
             self.s.pair_lanes(MEETING_MODE).map_err(|w| unsupported(0, w))?;
         }
@@ -6156,13 +6178,19 @@ impl<'a> Lower<'a> {
     }
 
     /// Mesh: the counts and the primitives no lane exports. The console's
-    /// counts come from one lane's allocation request, which DXIL cannot
-    /// express (one call, dominating every output write).
-    // shortcut: the counts are the declared maxima and each lane first culls
-    // its primitive (all indices 0, zero area), so primitives past the
-    // program's count are culled and vertices past it unused; this costs
-    // the host the unused vertex and primitive slots. Pass the program's own
-    // counts if that shows in frame time.
+    /// counts come from one lane's allocation request (`s_sendmsg`
+    /// GS_ALLOC_REQ, m0 = vertices | primitives << 12), where DXIL wants one
+    /// call ahead of every output write. The call stands in a block of its
+    /// own after the entry block, with the declared maxima as stand-ins
+    /// ([`Self::mesh_counts`]); once the program is lowered, the request's
+    /// m0 made again in the entry block takes their place
+    /// ([`Self::own_mesh_counts`]). Each lane first culls its primitive (all
+    /// indices 0, zero area), for primitives of the count that no lane
+    /// exports.
+    // shortcut: with an m0 that rests on anything else (a join in a loop,
+    // shared memory, two requests), the counts stay the declared maxima:
+    // primitives past the program's count are culled and vertices past it
+    // unused, which costs the host the unused vertex and primitive slots.
     fn mesh_prologue(&mut self, mut mesh: super::shader::Mesh) -> Result<(), Why> {
         let threads = self.s.threads.expect("mesh")[0];
         if mesh.topology != 2 {
@@ -6188,14 +6216,22 @@ impl<'a> Lower<'a> {
             // refuse them here if one hangs.
             self.s.mesh = Some(mesh);
         }
-        let e = self.s.entry;
         let void = self.s.t.void;
-        let (v, p) = (
+        let (mut v, mut p) = (
             self.s.m.i32(mesh.max_vertices),
             self.s.m.i32(mesh.max_primitives),
         );
+        if own_mesh_counts_on() {
+            let counts = self.s.m.new_block();
+            self.s.m.terminate(self.cur, Term::Br(counts));
+            self.cur = counts;
+            let z = self.s.m.i32(0);
+            v = self.s.m.bin(counts, Bin::Add, v, z);
+            p = self.s.m.bin(counts, Bin::Add, p, z);
+            self.mesh_counts = Some([v, p]);
+        }
         self.s
-            .op(e, "setMeshOutputCounts", Attr::NoUnwind, void, 168, &[v, p]);
+            .op(self.cur, "setMeshOutputCounts", Attr::NoUnwind, void, 168, &[v, p]);
         let flat = self.mesh_thread();
         let z = self.s.m.i32(0);
         // Every primitive of the declared count starts culled, also those
@@ -6211,7 +6247,7 @@ impl<'a> Lower<'a> {
                 let past = self.s.m.i32(pass * threads);
                 self.s.m.bin(self.cur, Bin::Add, flat, past)
             };
-            let guard = ((pass + 1) * threads > mesh.max_primitives)
+            let guard = ((pass + 1) * threads > mesh.max_primitives || self.mesh_counts.is_some())
                 .then(|| self.s.m.cmp(self.cur, pred::IULT, index, p));
             let at = self.begin_guarded(guard);
             self.s.op(
@@ -6225,6 +6261,56 @@ impl<'a> Lower<'a> {
             self.end_guarded(at, &[]);
         }
         Ok(())
+    }
+
+    /// Mesh: the counts of the program's one allocation request in place of
+    /// the declared maxima ([`Self::mesh_prologue`]), its m0 made again in
+    /// the entry block from constants, the group id, constant buffers and
+    /// buffer loads. The request is the first wave's (NGG has no other send
+    /// it) and m0 a scalar, so the thread index counts as 0 there (the
+    /// wave index of [`Input::MergedWaveInfo`] is 0, and a wave's
+    /// first-lane read is lane 0's), which every lane of the group makes
+    /// alike. Each count is held to its declared maximum.
+    fn own_mesh_counts(&mut self) {
+        let Some([v, p]) = self.mesh_counts else { return };
+        let [Some(m0)] = self.alloc_m0[..] else {
+            let mesh = self.s.mesh.expect("mesh");
+            let (mv, mp) = (self.s.m.i32(mesh.max_vertices), self.s.m.i32(mesh.max_primitives));
+            self.s.m.replace_uses(v, mv);
+            self.s.m.replace_uses(p, mp);
+            return;
+        };
+        use super::bitcode::Remake;
+        // dx.op opcodes: cbufferLoad(Legacy) 59/60, bufferLoad 68,
+        // rawBufferLoad 139, handles 57/216/217/218, groupId 94; the thread
+        // index 96 (mesh lanes: `Self::mesh_thread`); other thread and lane
+        // ids 93/95/111 are not the console's; waveReadLaneFirst 118.
+        let call = |name: &str, opcode: Option<i64>| match opcode {
+            _ if !name.starts_with("dx.op.") => Remake::No,
+            Some(118) => Remake::Through,
+            Some(96) => Remake::Zero,
+            Some(57 | 59 | 60 | 68 | 94 | 139 | 216 | 217 | 218) => Remake::Clone,
+            Some(93 | 95 | 111) => Remake::No,
+            Some(_) if PURE_OPS.iter().any(|op| name.starts_with(op)) => Remake::Clone,
+            _ => Remake::No,
+        };
+        let e = self.s.entry;
+        let mesh = self.s.mesh.expect("mesh");
+        let made = self.s.m.rebuild_in(m0, e, &call);
+        let (mut cv, mut cp) = (self.s.m.i32(mesh.max_vertices), self.s.m.i32(mesh.max_primitives));
+        if let Some(m0) = made {
+            let field = self.s.m.i32(0xFFF);
+            let twelve = self.s.m.i32(12);
+            let verts = self.s.m.bin(e, Bin::And, m0, field);
+            let high = self.s.m.bin(e, Bin::LShr, m0, twelve);
+            let prims = self.s.m.bin(e, Bin::And, high, field);
+            for (count, most) in [(&mut cv, verts), (&mut cp, prims)] {
+                let over = self.s.m.cmp(e, pred::IULT, *count, most);
+                *count = self.s.m.select(e, over, *count, most);
+            }
+        }
+        self.s.m.replace_uses(v, cv);
+        self.s.m.replace_uses(p, cp);
     }
 
     /// Mesh: the thread's index in the group, which is its vertex and
@@ -7202,6 +7288,11 @@ impl<'a> Lower<'a> {
                 let void = self.s.t.void;
                 self.s
                     .op(self.cur, "barrier", Attr::NoDuplicate, void, 80, &[mode]);
+                Ok(())
+            }
+            Fields::Sopp { imm } if self.mesh_counts.is_some() && name == "s_sendmsg" && imm & 0xF == GS_ALLOC_REQ => {
+                let m0 = inst.read(Reg::S(crate::ir::M0)).and_then(|r| self.i32_of(r).ok());
+                self.alloc_m0.push(m0);
                 Ok(())
             }
             Fields::Sopp { .. } => Ok(()),

@@ -176,6 +176,36 @@ struct Block {
     term: Option<Term>,
 }
 
+/// Where [`Module::rebuild_in`] finds things: each instruction's block,
+/// each block's predecessors and immediate dominator.
+struct Places {
+    home: HashMap<u32, usize>,
+    preds: Vec<Vec<usize>>,
+    /// Each block's immediate dominator from the start (`usize::MAX`: not
+    /// reached from it).
+    idom: Vec<usize>,
+}
+
+/// What [`Module::rebuild_in`] made so far: values, whether blocks ran,
+/// and the blocks whose running it is working out.
+#[derive(Default)]
+struct Made {
+    values: HashMap<u32, V>,
+    reached: HashMap<usize, Option<V>>,
+    walking: std::collections::HashSet<usize>,
+}
+
+/// What [`Module::rebuild_in`] does with a call: clones it, takes the
+/// argument after the opcode for its result (a read of a value every lane
+/// holds alike), takes zero for it, or gives up.
+pub(crate) enum Remake {
+    Clone,
+    Through,
+    /// A zero in its place (the value of one chosen lane).
+    Zero,
+    No,
+}
+
 /// Function attributes of a `dx.op` declaration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Attr {
@@ -483,6 +513,280 @@ impl Module {
     /// How `block` ends, once it does.
     pub fn term(&self, block: usize) -> Option<Term> {
         self.blocks[block].term
+    }
+
+    /// Every use of `old` reads `new` instead (`old` stays, unread).
+    pub fn replace_uses(&mut self, old: V, new: V) {
+        let swap = |x: &mut V| {
+            if *x == old {
+                *x = new;
+            }
+        };
+        for inst in &mut self.insts {
+            match &mut inst.op {
+                Op::Bin(_, a, b) | Op::Cmp(_, a, b) | Op::Store(a, b) | Op::AtomicRmw(_, a, b) => {
+                    swap(a);
+                    swap(b);
+                }
+                Op::Cast(_, a) | Op::Extract(a, _) | Op::Load(a) => swap(a),
+                Op::Select(a, b, c) | Op::CmpXchg(a, b, c) => {
+                    swap(a);
+                    swap(b);
+                    swap(c);
+                }
+                Op::Call(_, args) => args.iter_mut().for_each(swap),
+                Op::Phi(incoming) => incoming.iter_mut().for_each(|(x, _)| swap(x)),
+                Op::Gep(_, p, index) => {
+                    swap(p);
+                    index.iter_mut().for_each(swap);
+                }
+            }
+        }
+        for b in &mut self.blocks {
+            if let Some(Term::CondBr(c, _, _)) = &mut b.term {
+                swap(c);
+            }
+        }
+    }
+
+    /// `v` made again at the end of `block`, for uses that `block` dominates:
+    /// constants and values of `block` as they are (once what they rest on
+    /// passed as below), every other instruction
+    /// cloned there, its operands first; a join becomes selects on whether
+    /// each edge into it was taken ([`Self::edge`], every incoming value
+    /// made). `None` if `v` rests on a join a loop leads to, a memory
+    /// access, or a call that
+    /// `call` refuses (it is given the function's name and the first
+    /// argument's constant, a `dx.op`'s opcode).
+    pub fn rebuild_in(&mut self, v: V, block: usize, call: &dyn Fn(&str, Option<i64>) -> Remake) -> Option<V> {
+        let mut home = HashMap::new();
+        let mut preds = vec![Vec::new(); self.blocks.len()];
+        for (b, blk) in self.blocks.iter().enumerate() {
+            for &i in blk.phis.iter().chain(&blk.body) {
+                home.insert(i, b);
+            }
+            for to in Self::succs(blk.term) {
+                preds[to].push(b);
+            }
+        }
+        let idom = self.idoms(block, &preds);
+        let places = Places { home, preds, idom };
+        self.rebuild(v, block, call, &places, &mut Made::default(), 0)
+    }
+
+    /// The immediate dominator of each block reached from `start`
+    /// (Cooper, Harvey and Kennedy's iteration over reverse postorder).
+    fn idoms(&self, start: usize, preds: &[Vec<usize>]) -> Vec<usize> {
+        let n = self.blocks.len();
+        let (mut order, mut seen, mut stack) = (Vec::new(), vec![false; n], vec![(start, 0)]);
+        seen[start] = true;
+        while let Some((b, k)) = stack.pop() {
+            let succs = Self::succs(self.blocks[b].term);
+            if let Some(&s) = succs.get(k) {
+                stack.push((b, k + 1));
+                if !std::mem::replace(&mut seen[s], true) {
+                    stack.push((s, 0));
+                }
+            } else {
+                order.push(b);
+            }
+        }
+        order.reverse();
+        let mut rank = vec![usize::MAX; n];
+        for (r, &b) in order.iter().enumerate() {
+            rank[b] = r;
+        }
+        let mut idom = vec![usize::MAX; n];
+        idom[start] = start;
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for &b in &order[1..] {
+                let mut new = usize::MAX;
+                for &p in &preds[b] {
+                    if idom[p] == usize::MAX {
+                        continue;
+                    }
+                    new = if new == usize::MAX {
+                        p
+                    } else {
+                        let (mut x, mut y) = (p, new);
+                        while x != y {
+                            while rank[x] > rank[y] {
+                                x = idom[x];
+                            }
+                            while rank[y] > rank[x] {
+                                y = idom[y];
+                            }
+                        }
+                        x
+                    };
+                }
+                if new != idom[b] {
+                    idom[b] = new;
+                    changed = true;
+                }
+            }
+        }
+        idom
+    }
+
+    /// Whether every path from block `from` comes to block `to`.
+    fn always(&self, from: usize, to: usize) -> bool {
+        let mut seen = vec![false; self.blocks.len()];
+        let mut todo = vec![from];
+        while let Some(b) = todo.pop() {
+            let succs = Self::succs(self.blocks[b].term);
+            if succs.is_empty() {
+                return false;
+            }
+            for s in succs {
+                if s == from {
+                    return false;
+                }
+                if s != to && !std::mem::replace(&mut seen[s], true) {
+                    todo.push(s);
+                }
+            }
+        }
+        true
+    }
+
+    fn succs(t: Option<Term>) -> Vec<usize> {
+        match t {
+            Some(Term::Br(b)) => vec![b],
+            Some(Term::CondBr(_, t, f)) => vec![t, f],
+            _ => Vec::new(),
+        }
+    }
+
+    /// Whether block `b` ran, as a value of `block` (the start, where it is
+    /// true); `None` if a loop leads to `b` or a branch's condition does not
+    /// remake.
+    fn ran(&mut self, b: usize, block: usize, call: &dyn Fn(&str, Option<i64>) -> Remake, places: &Places, made: &mut Made, depth: u32) -> Option<V> {
+        if b == block {
+            return Some(self.bool(true));
+        }
+        if let Some(&r) = made.reached.get(&b) {
+            return r;
+        }
+        if depth > 256 || !made.walking.insert(b) {
+            return None;
+        }
+        // Every path from its dominator comes here: it ran if that did.
+        let d = places.idom.get(b).copied().unwrap_or(usize::MAX);
+        if d != usize::MAX && d != b && places.preds[b].len() > 1 && self.always(d, b) {
+            let r = self.ran(d, block, call, places, made, depth + 1);
+            made.walking.remove(&b);
+            made.reached.insert(b, r);
+            return r;
+        }
+        let mut any = None;
+        for p in places.preds[b].clone() {
+            let Some(on) = self.edge(p, b, block, call, places, made, depth + 1) else {
+                made.walking.remove(&b);
+                made.reached.insert(b, None);
+                return None;
+            };
+            any = Some(match any {
+                None => on,
+                Some(a) => self.push(block, self.type_of(a), Op::Bin(Bin::Or, a, on)),
+            });
+        }
+        made.walking.remove(&b);
+        // A block nothing leads to never runs.
+        let r = Some(any.unwrap_or_else(|| self.bool(false)));
+        made.reached.insert(b, r);
+        r
+    }
+
+    /// Whether the edge from block `from` to block `to` was taken, as a
+    /// value of `block` ([`Self::ran`]).
+    fn edge(&mut self, from: usize, to: usize, block: usize, call: &dyn Fn(&str, Option<i64>) -> Remake, places: &Places, made: &mut Made, depth: u32) -> Option<V> {
+        let ran = self.ran(from, block, call, places, made, depth)?;
+        match self.blocks[from].term {
+            Some(Term::CondBr(c, t, f)) if t != f => {
+                let c = self.rebuild(c, block, call, places, made, depth + 1)?;
+                let c = if t == to {
+                    c
+                } else {
+                    let yes = self.bool(true);
+                    self.push(block, self.type_of(c), Op::Bin(Bin::Xor, c, yes))
+                };
+                Some(self.push(block, self.type_of(c), Op::Bin(Bin::And, ran, c)))
+            }
+            _ => Some(ran),
+        }
+    }
+
+    fn rebuild(
+        &mut self,
+        v: V,
+        block: usize,
+        call: &dyn Fn(&str, Option<i64>) -> Remake,
+        places: &Places,
+        made: &mut Made,
+        depth: u32,
+    ) -> Option<V> {
+        let V::Inst(i) = v else { return Some(v) };
+        if let Some(&m) = made.values.get(&i) {
+            return Some(m);
+        }
+        if depth > 256 {
+            return None;
+        }
+        let Inst { ty, op } = self.insts[i as usize].clone();
+        let mut r = |m: &mut Self, x: V| m.rebuild(x, block, call, places, made, depth + 1);
+        let op = match op {
+            Op::Bin(o, a, b) => Op::Bin(o, r(self, a)?, r(self, b)?),
+            Op::Cast(c, a) => Op::Cast(c, r(self, a)?),
+            Op::Cmp(p, a, b) => Op::Cmp(p, r(self, a)?, r(self, b)?),
+            Op::Select(c, t, f) => Op::Select(r(self, c)?, r(self, t)?, r(self, f)?),
+            Op::Extract(a, k) => Op::Extract(r(self, a)?, k),
+            Op::Phi(incoming) => {
+                // The value of the edge taken into the join.
+                let at = *places.home.get(&i)?;
+                let (&(last, _), rest) = incoming.split_last()?;
+                let mut x = self.rebuild(last, block, call, places, made, depth + 1)?;
+                for &(value, from) in rest.iter().rev() {
+                    let value = self.rebuild(value, block, call, places, made, depth + 1)?;
+                    if value != x {
+                        let taken = self.edge(from, at, block, call, places, made, depth + 1)?;
+                        x = self.push(block, ty, Op::Select(taken, value, x));
+                    }
+                }
+                made.values.insert(i, x);
+                return Some(x);
+            }
+            Op::Call(f, args) => {
+                let opcode = args.first().and_then(|&a| self.int_value(a));
+                match call(&self.funcs[f as usize].name, opcode) {
+                    Remake::No => return None,
+                    Remake::Zero => {
+                        let x = self.int_const(ty, 0);
+                        made.values.insert(i, x);
+                        return Some(x);
+                    }
+                    Remake::Through => {
+                        let x = r(self, *args.get(1)?)?;
+                        made.values.insert(i, x);
+                        return Some(x);
+                    }
+                    Remake::Clone => {
+                        let mut out = Vec::with_capacity(args.len());
+                        for a in args {
+                            out.push(r(self, a)?);
+                        }
+                        Op::Call(f, out)
+                    }
+                }
+            }
+            _ => return None,
+        };
+        // One of `block`'s own stays as it is (its operands are, and passed).
+        let x = if places.home.get(&i) == Some(&block) { v } else { self.push(block, ty, op) };
+        made.values.insert(i, x);
+        Some(x)
     }
 
     pub fn md_str(&mut self, s: &str) -> Md {
