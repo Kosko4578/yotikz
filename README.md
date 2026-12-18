@@ -19,7 +19,21 @@ comes with its own launcher: unpack it, start it, press PLAY.
 **This repository contains no game files, code or assets.** You need your own copy of the
 game. Yotikz is not affiliated with or endorsed by the game's developer or publisher.
 
-## What's new in v2.14
+## What's new in v2.15
+
+A clearer Update tab in the launcher:
+
+- **Each step ticked off:** the tab shows this version and the newest on GitHub, then the update's
+  four steps (download, SHA-256 check, unpack, start), each ticked off as it is made.
+- **A dot on the tab** when a new version is out, and an icon for each state: up to date, new
+  version, looking, failed.
+- **Every word in the launcher's 14 languages,** the update's progress and its errors too; a
+  failure says what to do for the step it stopped at.
+- Its button sits inside its card again.
+
+No shader change since v2.14: nothing is prepared again after updating.
+
+## What was new in v2.14
 
 Faster everywhere, and updates in one click:
 

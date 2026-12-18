@@ -32,66 +32,6 @@ ja テスト PC で街中の毎秒フレーム数が約 4 増加
 ko 테스트 PC에서 시내 초당 약 4프레임 증가
 zh 在我们的测试电脑上城市中每秒约多 4 帧
 
-= Fewer command lists
-fr Moins de listes de commandes
-de Weniger Befehlslisten
-es Menos listas de comandos
-it Meno liste di comandi
-pt Menos listas de comandos
-pl Mniej list poleceń
-ru Меньше списков команд
-uk Менше списків команд
-tr Daha az komut listesi
-nl Minder opdrachtlijsten
-ja コマンドリストを削減
-ko 명령 목록 감소
-zh 更少的命令列表
-
-= small lists join the one before, 200 fewer a frame
-fr les petites listes rejoignent la précédente, 200 de moins par image
-de kleine Listen schließen sich der vorigen an, 200 weniger pro Bild
-es las listas pequeñas se unen a la anterior, 200 menos por fotograma
-it le liste piccole si uniscono alla precedente, 200 in meno per fotogramma
-pt listas pequenas juntam-se à anterior, 200 a menos por quadro
-pl małe listy dołączają do poprzedniej, 200 mniej na klatkę
-ru малые списки присоединяются к предыдущему, на 200 меньше за кадр
-uk малі списки приєднуються до попереднього, на 200 менше за кадр
-tr küçük listeler öncekine katılır, kare başına 200 daha az
-nl kleine lijsten sluiten aan bij de vorige, 200 minder per beeld
-ja 小さなリストを前のリストに結合、1 フレームあたり 200 削減
-ko 작은 목록을 앞 목록에 합쳐 프레임당 200개 감소
-zh 小列表并入前一个列表，每帧少 200 个
-
-= Lighter geometry
-fr Géométrie plus légère
-de Leichtere Geometrie
-es Geometría más ligera
-it Geometria più leggera
-pt Geometria mais leve
-pl Lżejsza geometria
-ru Более лёгкая геометрия
-uk Легша геометрія
-tr Daha hafif geometri
-nl Lichtere geometrie
-ja ジオメトリを軽量化
-ko 더 가벼운 지오메트리
-zh 更轻的几何体
-
-= mesh shaders send only what they draw
-fr les mesh shaders n'envoient que ce qu'ils dessinent
-de Mesh-Shader senden nur, was sie zeichnen
-es los mesh shaders solo envían lo que dibujan
-it i mesh shader inviano solo ciò che disegnano
-pt os mesh shaders enviam só o que desenham
-pl mesh shadery wysyłają tylko to, co rysują
-ru mesh-шейдеры отправляют только то, что рисуют
-uk mesh-шейдери надсилають лише те, що малюють
-tr mesh gölgelendiriciler yalnızca çizdiklerini gönderir
-nl mesh shaders sturen alleen wat ze tekenen
-ja メッシュシェーダーは描画するものだけを送信
-ko 메시 셰이더는 그리는 것만 보냄
-zh 网格着色器只输出要绘制的内容
-
 = Faster DLSS
 fr DLSS plus rapide
 de Schnelleres DLSS
@@ -121,51 +61,6 @@ nl standaard preset K, een derde minder kaarttijd
 ja 既定でプリセット K、カードの処理時間が 3 分の 1 減少
 ko 기본 프리셋 K, 카드 시간 3분의 1 감소
 zh 默认预设 K，显卡耗时减少三分之一
-
-= Smoother in a car
-fr Plus fluide en voiture
-de Flüssiger im Auto
-es Más fluido en coche
-it Più fluido in auto
-pt Mais fluido no carro
-pl Płynniej w samochodzie
-ru Плавнее в машине
-uk Плавніше в машині
-tr Arabada daha akıcı
-nl Vloeiender in de auto
-ja 車内でより滑らかに
-ko 차 안에서 더 부드럽게
-zh 驾车时更流畅
-
-= light probes and car paint cost the card less
-fr les sondes de lumière et la peinture des voitures coûtent moins à la carte
-de Lichtsonden und Autolack kosten die Karte weniger
-es las sondas de luz y la pintura de los coches cuestan menos a la tarjeta
-it sonde di luce e vernice delle auto costano meno alla scheda
-pt sondas de luz e pintura dos carros custam menos à placa
-pl sondy światła i lakier aut mniej obciążają kartę
-ru световые зонды и краска машин меньше нагружают карту
-uk світлові зонди й фарба машин менше навантажують карту
-tr ışık sondaları ve araba boyası karta daha az yük bindirir
-nl lichtsondes en autolak kosten de kaart minder
-ja ライトプローブと車の塗装の負荷を削減
-ko 라이트 프로브와 차량 도장의 카드 부담 감소
-zh 光照探针和车漆对显卡的负担更小
-
-= a build tuned on a town run, copies sent ahead
-fr une compilation optimisée sur une partie en ville, copies envoyées en avance
-de ein an einer Stadtfahrt optimierter Build, Kopien vorab gesendet
-es una compilación ajustada en una partida en la ciudad, copias enviadas antes
-it una build ottimizzata su una partita in città, copie inviate in anticipo
-pt uma compilação ajustada numa partida na cidade, cópias enviadas antes
-pl kompilacja dostrojona na grze w mieście, kopie wysyłane z wyprzedzeniem
-ru сборка, настроенная по игре в городе, копии отправляются заранее
-uk збірка, налаштована за грою в місті, копії надсилаються заздалегідь
-tr şehirde bir oturuma göre ayarlanmış derleme, kopyalar önceden gönderilir
-nl een build afgestemd op een stadsrit, kopieën vooraf verstuurd
-ja 街中のプレイで調整したビルド、コピーを先行送信
-ko 시내 플레이로 조정된 빌드, 복사를 미리 전송
-zh 根据城市游玩调校的版本，复制提前发送
 
 # --- What is new (intro.rs) -----------------------------------------------------------------------
 
@@ -2403,21 +2298,6 @@ ja このバージョンのポイント
 ko 이번 버전 한눈에 보기
 zh 本版本一览
 
-= Lighter on the processor
-fr Plus léger pour le processeur
-de Leichter für den Prozessor
-es Más ligero para el procesador
-it Più leggero per il processore
-pt Mais leve para o processador
-pl Lżej dla procesora
-ru Легче для процессора
-uk Легше для процесора
-tr İşlemciye daha hafif
-nl Lichter voor de processor
-ja CPU の負荷を軽減
-ko 프로세서 부담 감소
-zh 处理器负担更轻
-
 = Continue
 fr Continuer
 de Weiter
@@ -3681,3 +3561,93 @@ nl Starten: ze biedt aan alles van hier over te nemen
 ja 起動: ここからすべてを引き継ぐか確認します
 ko 실행: 이곳의 모든 것을 가져올지 묻습니다
 zh 启动：它会提议把这里的一切带过去
+
+= A clearer Update tab
+fr Un onglet Mise à jour plus clair
+de Ein übersichtlicherer Update-Tab
+es Una pestaña Actualizar más clara
+it Una scheda Aggiorna più chiara
+pt Uma aba Atualizar mais clara
+pl Czytelniejsza karta Aktualizacja
+ru Более понятная вкладка «Обновление»
+uk Зрозуміліша вкладка «Оновлення»
+tr Daha anlaşılır bir Güncelle sekmesi
+nl Een duidelijker tabblad Bijwerken
+ja わかりやすくなったアップデートタブ
+ko 더 알기 쉬운 업데이트 탭
+zh 更清晰的更新页
+
+= each step ticked off as it is made
+fr chaque étape cochée dès qu'elle est faite
+de jeder Schritt wird abgehakt, sobald er erledigt ist
+es cada paso se marca en cuanto se hace
+it ogni passaggio spuntato appena fatto
+pt cada etapa marcada assim que é feita
+pl każdy krok odhaczany, gdy tylko zostanie wykonany
+ru каждый шаг отмечается, как только выполнен
+uk кожен крок позначається, щойно виконано
+tr her adım yapılır yapılmaz işaretlenir
+nl elke stap afgevinkt zodra hij klaar is
+ja 各ステップは完了するとチェックされます
+ko 각 단계가 끝나는 대로 체크됩니다
+zh 每一步完成后即打勾
+
+= A dot when a new version is out
+fr Un point quand une nouvelle version sort
+de Ein Punkt, wenn eine neue Version da ist
+es Un punto cuando sale una nueva versión
+it Un punto quando esce una nuova versione
+pt Um ponto quando sai uma nova versão
+pl Kropka, gdy wyjdzie nowa wersja
+ru Точка, когда выходит новая версия
+uk Крапка, коли виходить нова версія
+tr Yeni sürüm çıkınca bir nokta
+nl Een stip als er een nieuwe versie is
+ja 新しいバージョンが出るとドットで表示
+ko 새 버전이 나오면 점으로 표시
+zh 有新版本时显示圆点
+
+= on the Update tab, so you do not miss it
+fr sur l'onglet Mise à jour, pour ne pas la rater
+de auf dem Update-Tab, damit Sie sie nicht verpassen
+es en la pestaña Actualizar, para que no te la pierdas
+it sulla scheda Aggiorna, per non perderla
+pt na aba Atualizar, para você não perder
+pl na karcie Aktualizacja, by jej nie przegapić
+ru на вкладке «Обновление», чтобы вы её не пропустили
+uk на вкладці «Оновлення», щоб ви її не пропустили
+tr Güncelle sekmesinde, kaçırmayasınız diye
+nl op het tabblad Bijwerken, zodat je haar niet mist
+ja アップデートタブに表示されるので見逃しません
+ko 업데이트 탭에 표시되어 놓치지 않습니다
+zh 显示在更新页上，不会错过
+
+= Every word in your language
+fr Chaque mot dans votre langue
+de Jedes Wort in Ihrer Sprache
+es Cada palabra en tu idioma
+it Ogni parola nella tua lingua
+pt Cada palavra no seu idioma
+pl Każde słowo w twoim języku
+ru Каждое слово на вашем языке
+uk Кожне слово вашою мовою
+tr Her kelime sizin dilinizde
+nl Elk woord in je eigen taal
+ja すべての言葉をあなたの言語で
+ko 모든 문구를 사용자의 언어로
+zh 每个字都用你的语言
+
+= the update's progress and its errors too
+fr la progression de la mise à jour et ses erreurs aussi
+de auch der Fortschritt des Updates und seine Fehler
+es también el progreso de la actualización y sus errores
+it anche l'avanzamento dell'aggiornamento e i suoi errori
+pt também o progresso da atualização e seus erros
+pl także postęp aktualizacji i jej błędy
+ru включая ход обновления и его ошибки
+uk зокрема хід оновлення та його помилки
+tr güncellemenin ilerleyişi ve hataları da
+nl ook de voortgang van de update en de fouten
+ja アップデートの進行状況やエラーも
+ko 업데이트 진행 상황과 오류까지
+zh 包括更新进度和错误提示

@@ -12,7 +12,7 @@ use std::path::Path;
 use std::time::Duration;
 
 /// The version whose news [`NEWS`] tells. Changed with the news, at each release.
-pub const RELEASE: &str = "2.14";
+pub const RELEASE: &str = "2.15";
 
 /// How long the card takes to go once closed.
 pub const OUT: Duration = Duration::from_millis(400);
@@ -41,13 +41,12 @@ const WELCOME: [Item; 6] = [
     Item { title: "In the game", line: "F10 for its settings, F9 for performance" },
 ];
 
-const NEWS: [Item; 6] = [
+const NEWS: [Item; 5] = [
+    Item { title: "A clearer Update tab", line: "each step ticked off as it is made" },
+    Item { title: "A dot when a new version is out", line: "on the Update tab, so you do not miss it" },
+    Item { title: "Every word in your language", line: "the update's progress and its errors too" },
     Item { title: "Faster everywhere", line: "about 4 frames a second more in town on our test PC" },
-    Item { title: "Fewer command lists", line: "small lists join the one before, 200 fewer a frame" },
-    Item { title: "Lighter geometry", line: "mesh shaders send only what they draw" },
     Item { title: "Faster DLSS", line: "preset K by default, a third less card time" },
-    Item { title: "Smoother in a car", line: "light probes and car paint cost the card less" },
-    Item { title: "Lighter on the processor", line: "a build tuned on a town run, copies sent ahead" },
 ];
 
 /// The card's small line on top, its title and the line under it, and its lines.
