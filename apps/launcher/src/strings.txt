@@ -3367,21 +3367,6 @@ ja 新しいバージョンを確認中...
 ko 새 버전을 찾는 중...
 zh 正在查找新版本...
 
-= GitHub could not be reached: {0}
-fr Impossible de joindre GitHub : {0}
-de GitHub ist nicht erreichbar: {0}
-es No se pudo contactar con GitHub: {0}
-it Impossibile raggiungere GitHub: {0}
-pt Não foi possível acessar o GitHub: {0}
-pl Nie można połączyć się z GitHubem: {0}
-ru Не удалось связаться с GitHub: {0}
-uk Не вдалося зв'язатися з GitHub: {0}
-tr GitHub'a ulaşılamadı: {0}
-nl GitHub is niet bereikbaar: {0}
-ja GitHub に接続できません: {0}
-ko GitHub에 연결할 수 없습니다: {0}
-zh 无法连接 GitHub：{0}
-
 = Starting the new version...
 fr Lancement de la nouvelle version...
 de Die neue Version wird gestartet...
@@ -3397,17 +3382,302 @@ ja 新しいバージョンを起動中...
 ko 새 버전을 시작하는 중...
 zh 正在启动新版本...
 
-= The update could not be made: {0}
-fr La mise à jour n'a pas pu être faite : {0}
-de Das Update konnte nicht durchgeführt werden: {0}
-es No se pudo hacer la actualización: {0}
-it Impossibile completare l'aggiornamento: {0}
-pt Não foi possível fazer a atualização: {0}
-pl Nie udało się wykonać aktualizacji: {0}
-ru Не удалось выполнить обновление: {0}
-uk Не вдалося виконати оновлення: {0}
-tr Güncelleme yapılamadı: {0}
-nl De update kon niet worden uitgevoerd: {0}
-ja アップデートできませんでした: {0}
-ko 업데이트할 수 없었습니다: {0}
-zh 无法完成更新：{0}
+= Updating to {0}...
+fr Mise à jour vers {0}...
+de Aktualisierung auf {0}...
+es Actualizando a {0}...
+it Aggiornamento a {0}...
+pt Atualizando para {0}...
+pl Aktualizacja do {0}...
+ru Обновление до {0}...
+uk Оновлення до {0}...
+tr {0} sürümüne güncelleniyor...
+nl Bijwerken naar {0}...
+ja {0} にアップデート中...
+ko {0}(으)로 업데이트 중...
+zh 正在更新到 {0}...
+
+= The update could not be made
+fr La mise à jour n'a pas pu être faite
+de Das Update konnte nicht durchgeführt werden
+es No se pudo hacer la actualización
+it Impossibile completare l'aggiornamento
+pt Não foi possível fazer a atualização
+pl Nie udało się wykonać aktualizacji
+ru Не удалось выполнить обновление
+uk Не вдалося виконати оновлення
+tr Güncelleme yapılamadı
+nl De update kon niet worden uitgevoerd
+ja アップデートできませんでした
+ko 업데이트할 수 없었습니다
+zh 无法完成更新
+
+= GitHub could not be reached
+fr Impossible de joindre GitHub
+de GitHub ist nicht erreichbar
+es No se pudo contactar con GitHub
+it Impossibile raggiungere GitHub
+pt Não foi possível acessar o GitHub
+pl Nie można połączyć się z GitHubem
+ru Не удалось связаться с GitHub
+uk Не вдалося зв'язатися з GitHub
+tr GitHub'a ulaşılamadı
+nl GitHub is niet bereikbaar
+ja GitHub に接続できません
+ko GitHub에 연결할 수 없습니다
+zh 无法连接 GitHub
+
+= Asking GitHub for the newest release.
+fr Demande de la dernière version à GitHub.
+de GitHub wird nach der neuesten Version gefragt.
+es Preguntando a GitHub por la versión más reciente.
+it Richiesta dell'ultima versione a GitHub.
+pt Perguntando ao GitHub pela versão mais recente.
+pl Pytanie GitHuba o najnowszą wersję.
+ru Запрос новейшей версии у GitHub.
+uk Запит найновішої версії в GitHub.
+tr GitHub'dan en yeni sürüm isteniyor.
+nl GitHub wordt om de nieuwste versie gevraagd.
+ja GitHub に最新リリースを問い合わせています。
+ko GitHub에 최신 릴리스를 확인하는 중입니다.
+zh 正在向 GitHub 查询最新版本。
+
+= Downloading...
+fr Téléchargement...
+de Wird heruntergeladen...
+es Descargando...
+it Download in corso...
+pt Baixando...
+pl Pobieranie...
+ru Загрузка...
+uk Завантаження...
+tr İndiriliyor...
+nl Downloaden...
+ja ダウンロード中...
+ko 내려받는 중...
+zh 正在下载...
+
+= Downloading: {0} MB
+fr Téléchargement : {0} Mo
+de Wird heruntergeladen: {0} MB
+es Descargando: {0} MB
+it Download in corso: {0} MB
+pt Baixando: {0} MB
+pl Pobieranie: {0} MB
+ru Загрузка: {0} МБ
+uk Завантаження: {0} МБ
+tr İndiriliyor: {0} MB
+nl Downloaden: {0} MB
+ja ダウンロード中: {0} MB
+ko 내려받는 중: {0} MB
+zh 正在下载：{0} MB
+
+= Checking that the package is the one published...
+fr Vérification que le paquet est bien celui publié...
+de Es wird geprüft, ob das Paket das veröffentlichte ist...
+es Comprobando que el paquete es el publicado...
+it Verifica che il pacchetto sia quello pubblicato...
+pt Verificando se o pacote é o publicado...
+pl Sprawdzanie, czy pakiet jest tym opublikowanym...
+ru Проверка, что пакет совпадает с опубликованным...
+uk Перевірка, що пакет збігається з опублікованим...
+tr Paketin yayımlanan paket olduğu denetleniyor...
+nl Controleren of het pakket het gepubliceerde is...
+ja パッケージが公開されたものか確認中...
+ko 패키지가 게시된 것과 같은지 확인하는 중...
+zh 正在校验安装包是否为发布的版本...
+
+= Unpacking it into a folder of its own...
+fr Décompression dans son propre dossier...
+de Wird in einen eigenen Ordner entpackt...
+es Descomprimiendo en una carpeta propia...
+it Estrazione in una cartella propria...
+pt Descompactando numa pasta própria...
+pl Rozpakowywanie do własnego folderu...
+ru Распаковка в отдельную папку...
+uk Розпакування в окрему папку...
+tr Kendi klasörüne açılıyor...
+nl Uitpakken in een eigen map...
+ja 専用フォルダーに展開中...
+ko 전용 폴더에 압축을 푸는 중...
+zh 正在解压到独立文件夹...
+
+= The download stopped: check the internet connection, then try again.
+fr Le téléchargement s'est arrêté : vérifiez la connexion internet, puis réessayez.
+de Der Download wurde abgebrochen: Prüfen Sie die Internetverbindung und versuchen Sie es erneut.
+es La descarga se detuvo: comprueba la conexión a internet y vuelve a intentarlo.
+it Il download si è interrotto: controlla la connessione internet, poi riprova.
+pt O download parou: verifique a conexão com a internet e tente de novo.
+pl Pobieranie zostało przerwane: sprawdź połączenie z internetem i spróbuj ponownie.
+ru Загрузка прервалась: проверьте подключение к интернету и попробуйте снова.
+uk Завантаження перервалося: перевірте підключення до інтернету й спробуйте знову.
+tr İndirme durdu: internet bağlantısını denetleyin, sonra yeniden deneyin.
+nl De download is gestopt: controleer de internetverbinding en probeer het opnieuw.
+ja ダウンロードが止まりました。インターネット接続を確認してから、もう一度お試しください。
+ko 다운로드가 멈췄습니다. 인터넷 연결을 확인한 뒤 다시 시도하세요.
+zh 下载已中断：请检查网络连接，然后重试。
+
+= The package is not the one published, so it was deleted: try again.
+fr Le paquet n'est pas celui publié, il a donc été supprimé : réessayez.
+de Das Paket ist nicht das veröffentlichte und wurde gelöscht: Versuchen Sie es erneut.
+es El paquete no es el publicado, así que se borró: vuelve a intentarlo.
+it Il pacchetto non è quello pubblicato, quindi è stato eliminato: riprova.
+pt O pacote não é o publicado, então foi apagado: tente de novo.
+pl Pakiet nie jest tym opublikowanym, więc został usunięty: spróbuj ponownie.
+ru Пакет не совпадает с опубликованным, поэтому он удалён: попробуйте снова.
+uk Пакет не збігається з опублікованим, тому його видалено: спробуйте знову.
+tr Paket yayımlanan paket değil, bu yüzden silindi: yeniden deneyin.
+nl Het pakket is niet het gepubliceerde en is daarom verwijderd: probeer het opnieuw.
+ja パッケージが公開されたものと一致しないため削除しました。もう一度お試しください。
+ko 패키지가 게시된 것과 달라 삭제했습니다. 다시 시도하세요.
+zh 安装包与发布的版本不一致，已删除：请重试。
+
+= The package could not be unpacked: check the free space on the drive, then try again.
+fr Le paquet n'a pas pu être décompressé : vérifiez l'espace libre sur le disque, puis réessayez.
+de Das Paket konnte nicht entpackt werden: Prüfen Sie den freien Platz auf dem Laufwerk und versuchen Sie es erneut.
+es No se pudo descomprimir el paquete: comprueba el espacio libre en la unidad y vuelve a intentarlo.
+it Impossibile estrarre il pacchetto: controlla lo spazio libero sull'unità, poi riprova.
+pt Não foi possível descompactar o pacote: verifique o espaço livre na unidade e tente de novo.
+pl Nie udało się rozpakować pakietu: sprawdź wolne miejsce na dysku i spróbuj ponownie.
+ru Не удалось распаковать пакет: проверьте свободное место на диске и попробуйте снова.
+uk Не вдалося розпакувати пакет: перевірте вільне місце на диску й спробуйте знову.
+tr Paket açılamadı: sürücüdeki boş alanı denetleyin, sonra yeniden deneyin.
+nl Het pakket kon niet worden uitgepakt: controleer de vrije ruimte op de schijf en probeer het opnieuw.
+ja パッケージを展開できませんでした。ドライブの空き容量を確認してから、もう一度お試しください。
+ko 패키지의 압축을 풀 수 없었습니다. 드라이브의 여유 공간을 확인한 뒤 다시 시도하세요.
+zh 无法解压安装包：请检查磁盘剩余空间，然后重试。
+
+= The new version did not start: start Yotikz.exe in its folder, beside this one.
+fr La nouvelle version n'a pas démarré : lancez Yotikz.exe dans son dossier, à côté de celui-ci.
+de Die neue Version ist nicht gestartet: Starten Sie Yotikz.exe in ihrem Ordner neben diesem.
+es La nueva versión no se inició: abre Yotikz.exe en su carpeta, junto a esta.
+it La nuova versione non si è avviata: avvia Yotikz.exe nella sua cartella, accanto a questa.
+pt A nova versão não iniciou: abra o Yotikz.exe na pasta dela, ao lado desta.
+pl Nowa wersja się nie uruchomiła: uruchom Yotikz.exe w jej folderze, obok tego.
+ru Новая версия не запустилась: запустите Yotikz.exe в её папке рядом с этой.
+uk Нова версія не запустилася: запустіть Yotikz.exe в її папці поруч із цією.
+tr Yeni sürüm başlamadı: bunun yanındaki klasöründe Yotikz.exe'yi başlatın.
+nl De nieuwe versie is niet gestart: start Yotikz.exe in haar map, naast deze.
+ja 新しいバージョンが起動しませんでした。この隣のフォルダーにある Yotikz.exe を起動してください。
+ko 새 버전이 시작되지 않았습니다. 이 폴더 옆의 새 폴더에서 Yotikz.exe를 실행하세요.
+zh 新版本未能启动：请在此文件夹旁边的新文件夹中启动 Yotikz.exe。
+
+= Check the internet connection, then look again.
+fr Vérifiez la connexion internet, puis vérifiez à nouveau.
+de Prüfen Sie die Internetverbindung und prüfen Sie dann erneut.
+es Comprueba la conexión a internet y vuelve a buscar.
+it Controlla la connessione internet, poi controlla di nuovo.
+pt Verifique a conexão com a internet e verifique de novo.
+pl Sprawdź połączenie z internetem, a potem sprawdź ponownie.
+ru Проверьте подключение к интернету и проверьте снова.
+uk Перевірте підключення до інтернету й перевірте знову.
+tr İnternet bağlantısını denetleyin, sonra yeniden bakın.
+nl Controleer de internetverbinding en kijk dan opnieuw.
+ja インターネット接続を確認してから、もう一度確認してください。
+ko 인터넷 연결을 확인한 뒤 다시 확인하세요.
+zh 请检查网络连接，然后再次检查。
+
+= Try again
+fr Réessayer
+de Erneut versuchen
+es Reintentar
+it Riprova
+pt Tentar de novo
+pl Spróbuj ponownie
+ru Повторить
+uk Повторити
+tr Yeniden dene
+nl Opnieuw proberen
+ja 再試行
+ko 다시 시도
+zh 重试
+
+= This version
+fr Cette version
+de Diese Version
+es Esta versión
+it Questa versione
+pt Esta versão
+pl Ta wersja
+ru Эта версия
+uk Ця версія
+tr Bu sürüm
+nl Deze versie
+ja このバージョン
+ko 현재 버전
+zh 当前版本
+
+= Newest on GitHub
+fr La plus récente sur GitHub
+de Neueste auf GitHub
+es La más reciente en GitHub
+it La più recente su GitHub
+pt A mais recente no GitHub
+pl Najnowsza na GitHubie
+ru Новейшая на GitHub
+uk Найновіша на GitHub
+tr GitHub'daki en yeni
+nl Nieuwste op GitHub
+ja GitHub の最新版
+ko GitHub 최신 버전
+zh GitHub 上的最新版
+
+= Download the package
+fr Télécharger le paquet
+de Das Paket herunterladen
+es Descargar el paquete
+it Scaricare il pacchetto
+pt Baixar o pacote
+pl Pobranie pakietu
+ru Скачать пакет
+uk Завантажити пакет
+tr Paketi indir
+nl Het pakket downloaden
+ja パッケージをダウンロード
+ko 패키지 내려받기
+zh 下载安装包
+
+= Check its SHA-256
+fr Vérifier son SHA-256
+de Seine SHA-256 prüfen
+es Comprobar su SHA-256
+it Verificarne lo SHA-256
+pt Verificar o SHA-256
+pl Sprawdzenie jego SHA-256
+ru Проверить его SHA-256
+uk Перевірити його SHA-256
+tr SHA-256'sını denetle
+nl De SHA-256 controleren
+ja SHA-256 を検証
+ko SHA-256 확인
+zh 校验 SHA-256
+
+= Unpack it into a folder of its own
+fr Le décompresser dans son propre dossier
+de In einen eigenen Ordner entpacken
+es Descomprimirlo en una carpeta propia
+it Estrarlo in una cartella propria
+pt Descompactá-lo numa pasta própria
+pl Rozpakowanie do własnego folderu
+ru Распаковать в отдельную папку
+uk Розпакувати в окрему папку
+tr Kendi klasörüne aç
+nl Uitpakken in een eigen map
+ja 専用フォルダーに展開
+ko 전용 폴더에 압축 풀기
+zh 解压到独立文件夹
+
+= Start it: it offers to bring everything from here
+fr Le lancer : il propose de tout reprendre d'ici
+de Starten: Sie bietet an, alles von hier zu übernehmen
+es Iniciarlo: ofrece traer todo de aquí
+it Avviarlo: propone di portare tutto da qui
+pt Iniciá-lo: ele oferece trazer tudo daqui
+pl Uruchomienie: proponuje przeniesienie wszystkiego stąd
+ru Запустить: она предложит перенести всё отсюда
+uk Запустити: вона запропонує перенести все звідси
+tr Başlat: buradaki her şeyi taşımayı önerir
+nl Starten: ze biedt aan alles van hier over te nemen
+ja 起動: ここからすべてを引き継ぐか確認します
+ko 실행: 이곳의 모든 것을 가져올지 묻습니다
+zh 启动：它会提议把这里的一切带过去

@@ -16,6 +16,7 @@ use crate::options::{ADDONS, Options};
 use crate::prefs::Appearance;
 use crate::system::Driver;
 use crate::ui::{Align, Canvas, Rect};
+use crate::update::Stage;
 use crate::{App, GameState, Hit, Note, Showing, View, intro, play};
 
 /// The window's client area at its first showing, and the least it can be made, at 96 dots an
@@ -302,6 +303,23 @@ fn problems_room(h: i32) -> usize {
     ((h - 24 - pc[3]) / PROBLEM_ROW).max(1) as usize
 }
 
+/// The update page's cards: its state with its button, the versions and an update's steps, and
+/// what an update does.
+fn update_page(w: i32) -> [[i32; 4]; 3] {
+    let (x0, x1) = column(w);
+    let state = [x0, CARDS_TOP, x1, CARDS_TOP + 92];
+    let steps = [x0, state[3] + 16, x1, state[3] + 16 + 28 + 6 * 32];
+    let about = [x0, steps[3] + 16, x1, steps[3] + 16 + 88];
+    [state, steps, about]
+}
+
+/// The update page's button, wider than a card's others for "Update to 2.15" in every language.
+fn update_button(w: i32) -> [i32; 4] {
+    let state = update_page(w)[0];
+    let (right, mid) = (state[2] - 24, state[1] + 46);
+    [right - 210, mid - 19, right, mid + 19]
+}
+
 /// The one card of the multiplayer, report and about pages.
 fn single_card(w: i32, height: i32) -> [i32; 4] {
     let (x0, x1) = column(w);
@@ -410,7 +428,7 @@ pub(crate) fn targets(a: &App) -> Vec<(Hit, [i32; 4])> {
         }
         View::Update => {
             if !a.update_busy {
-                t.push((Hit::Update, card_button(single_card(w, 208), 0, Some(200))));
+                t.push((Hit::Update, update_button(w)));
             }
         }
     }
@@ -588,6 +606,33 @@ fn success_check(c: &mut Canvas, th: &Theme, x: f32, y: f32, r: f32, k: f32) {
     c.polyline(&tick, motion::ease_out((k - 0.45) / 0.55), th.success, 1.0, width + 0.4);
 }
 
+/// An arc turning round `(x, y)` once a second, for a wait.
+fn spinner(c: &mut Canvas, x: f32, y: f32, r: f32, rgb: u32, width: f32, since: Instant) {
+    motion::again();
+    let turn = ms_since(since) / 1000.0 * std::f32::consts::TAU;
+    let arc: Vec<(f32, f32)> = (0..=16)
+        .map(|i| {
+            let angle = turn + i as f32 / 16.0 * 4.2;
+            (x + r * angle.cos(), y + r * angle.sin())
+        })
+        .collect();
+    c.polyline(&arc, 1.0, rgb, 1.0, width);
+}
+
+/// An arrow down onto a line, `size` from its middle to its ends: a download.
+fn download_arrow(c: &mut Canvas, rgb: u32, x: f32, y: f32, size: f32, width: f32) {
+    let s = size / 10.0;
+    c.line((x, y - 9.0 * s), (x, y + 4.0 * s), rgb, 1.0, width);
+    c.polyline(&[(x - 5.5 * s, y - 1.5 * s), (x, y + 4.0 * s), (x + 5.5 * s, y - 1.5 * s)], 1.0, rgb, 1.0, width);
+    c.line((x - 8.0 * s, y + 9.0 * s), (x + 8.0 * s, y + 9.0 * s), rgb, 1.0, width);
+}
+
+/// A cross, `size` from its middle to its ends: a step that failed.
+fn cross(c: &mut Canvas, rgb: u32, x: f32, y: f32, size: f32, width: f32) {
+    c.line((x - size, y - size), (x + size, y + size), rgb, 1.0, width);
+    c.line((x - size, y + size), (x + size, y - size), rgb, 1.0, width);
+}
+
 /// A triangle with an exclamation mark, `size` from its middle to its corners.
 fn warning(c: &mut Canvas, colour: u32, x: f32, y: f32, size: f32) {
     let triangle = [(x, y - size), (x + size * 1.06, y + size * 0.82), (x - size * 1.06, y + size * 0.82)];
@@ -734,6 +779,17 @@ fn sidebar(c: &mut Canvas, a: &App) {
                 c.fill(b, colour, 1.0, 10.0);
                 c.text(&n, b, 12.0, 700, 0xFFFFFF, 1.0, Align::Center);
             });
+        }
+        // A newer version found: a dot that pops in, with a ring going out of it now and then.
+        if *v == View::Update && newer_release(a).is_some() {
+            let (since, _) = motion::changed(("badge", 1), "newer", true);
+            let (x, y) = (r[2] - 25.0, mid);
+            motion::pop(c, since, 0.0, (x, y), |c| c.disc(x, y, 5.0, th.accent, 1.0));
+            motion::again();
+            let k = (ms_since(since) % 2400.0) / 1200.0;
+            if k < 1.0 {
+                c.ring(x, y, 5.0 + 7.0 * motion::ease_out(k), th.accent, 0.5 * (1.0 - k), 1.5);
+            }
         }
     }
 
@@ -1119,18 +1175,8 @@ fn paint_check(c: &mut Canvas, a: &App) {
     let (x, y) = (s[0] + 46.0, s[1] + 46.0);
     let since = a.tab_since.max(a.checked_at);
     match (&a.checks, problems.is_empty()) {
-        (None, _) => {
-            // A turning arc while it checks.
-            motion::again();
-            let turn = ms_since(since) / 1000.0 * std::f32::consts::TAU;
-            let arc: Vec<(f32, f32)> = (0..=16)
-                .map(|i| {
-                    let angle = turn + i as f32 / 16.0 * 4.2;
-                    (x + 16.0 * angle.cos(), y + 16.0 * angle.sin())
-                })
-                .collect();
-            c.polyline(&arc, 1.0, th.dim, 1.0, 2.5);
-        }
+        // A turning arc while it checks.
+        (None, _) => spinner(c, x, y, 16.0, th.dim, 2.5, since),
         (Some(_), true) => success_check(c, &th, x, y, 18.0, progress(since, 120.0, 760.0)),
         (Some(_), false) => {
             let colour = if blocking > 0 { th.danger } else { th.warn };
@@ -1246,25 +1292,209 @@ fn paint_report(c: &mut Canvas, a: &App) {
     button(c, &th, card_button(r, 0, Some(150)), t("Open logs"), hover == Some(Hit::OpenLogs), false);
 }
 
+/// The newest release when it is newer than this launcher.
+fn newer_release(a: &App) -> Option<&crate::update::Latest> {
+    a.update_latest.as_ref().filter(|l| crate::update::newer(&l.version, intro::RELEASE))
+}
+
+/// What the update page shows: a look under way, an update under way (at its step), a failure
+/// (at which step, for an update's), a newer version, the newest, or not known yet.
+#[derive(Clone, Copy, PartialEq)]
+enum UpdateState {
+    Looking,
+    Updating(Stage),
+    Failed(Option<Stage>),
+    Newer,
+    Newest,
+    Unknown,
+}
+
+fn update_state(a: &App) -> UpdateState {
+    match (a.update_busy, a.update_failed, a.update_stage) {
+        (true, _, Some(stage)) => UpdateState::Updating(stage),
+        (true, _, None) => UpdateState::Looking,
+        (false, true, stage) => UpdateState::Failed(stage),
+        _ if newer_release(a).is_some() => UpdateState::Newer,
+        _ if a.update_latest.is_some() => UpdateState::Newest,
+        _ => UpdateState::Unknown,
+    }
+}
+
 fn paint_update(c: &mut Canvas, a: &App) {
     let th = theme(a);
     let hover = a.hover;
     page_heading(c, a, t("Update"), t("The newest Yotikz in one click."));
-    let r = single_card(a.size.0, 208);
-    card(c, &th, r);
-    let (x, top, right) = (r[0] as f32, r[1] as f32, r[2] as f32 - 24.0);
-    let newer = a.update_latest.as_ref().filter(|l| crate::update::newer(&l.version, intro::RELEASE));
-    let (title, colour) = match (newer, &a.update_latest) {
-        (Some(l), _) => (tf("Yotikz {0} is out", &[&l.version]), th.success),
-        (None, Some(_)) => (t("You have the newest Yotikz").to_owned(), th.text),
-        (None, None) => (tf("This is Yotikz {0}", &[&intro::RELEASE]), th.text),
+    let [state_card, steps_card, about_card] = update_page(a.size.0);
+    let state = update_state(a);
+    let newer = newer_release(a);
+    let version = newer.map_or(String::new(), |l| l.version.clone());
+    // The state's icon pops in as it changes, and as the page comes.
+    let kind = match state {
+        UpdateState::Looking => "looking",
+        UpdateState::Updating(_) => "updating",
+        UpdateState::Failed(_) => "failed",
+        UpdateState::Newer => "newer",
+        UpdateState::Newest => "newest",
+        UpdateState::Unknown => "unknown",
     };
-    c.text(&title, [x + 24.0, top + 18.0, right, top + 48.0], 20.0, 800, colour, 1.0, Align::Left);
-    let status = a.update_status.clone().unwrap_or_else(|| tf("This version: {0}", &[&intro::RELEASE]));
-    c.text(&status, [x + 24.0, top + 50.0, right, top + 72.0], 13.0, 600, th.soft, 1.0, Align::Left);
+    let since = a.tab_since.max(motion::changed(("update", 0), kind, false).0);
+
+    card(c, &th, state_card);
+    let s = f(state_card);
+    let (x, y) = (s[0] + 46.0, s[1] + 46.0);
+    match state {
+        UpdateState::Looking => spinner(c, x, y, 16.0, th.accent, 2.5, since),
+        UpdateState::Updating(_) => {
+            c.disc(x, y, 18.0, th.accent, 0.14);
+            spinner(c, x, y, 18.0, th.accent, 2.5, since);
+            download_arrow(c, th.accent, x, y, 9.0, 2.0);
+        }
+        UpdateState::Failed(stage) => {
+            let colour = if stage.is_some() { th.danger } else { th.warn };
+            motion::pop(c, since, 80.0, (x, y), |c| warning(c, colour, x, y + 1.0, 17.0));
+        }
+        UpdateState::Newer => {
+            // A blue disc with its arrow, and a ring going out of it now and then.
+            motion::again();
+            let k = (ms_since(since) % 2400.0) / 1400.0;
+            if k < 1.0 {
+                c.ring(x, y, 18.0 + 10.0 * motion::ease_out(k), th.accent, 0.45 * (1.0 - k), 2.0);
+            }
+            motion::pop(c, since, 80.0, (x, y), |c| {
+                c.disc(x, y, 18.0, th.accent, 1.0);
+                download_arrow(c, th.on_accent, x, y, 10.0, 2.2);
+            });
+        }
+        UpdateState::Newest => success_check(c, &th, x, y, 18.0, progress(since, 120.0, 760.0)),
+        UpdateState::Unknown => c.ring(x, y, 17.0, th.dim, 1.0, 2.0),
+    }
+    let title = match state {
+        UpdateState::Looking => t("Looking for a new version...").to_owned(),
+        UpdateState::Updating(_) => tf("Updating to {0}...", &[&version]),
+        UpdateState::Failed(Some(_)) => t("The update could not be made").to_owned(),
+        UpdateState::Failed(None) => t("GitHub could not be reached").to_owned(),
+        UpdateState::Newer => tf("Yotikz {0} is out", &[&version]),
+        UpdateState::Newest => t("You have the newest Yotikz").to_owned(),
+        UpdateState::Unknown => tf("This is Yotikz {0}", &[&intro::RELEASE]),
+    };
+    let line = match state {
+        UpdateState::Looking => t("Asking GitHub for the newest release.").to_owned(),
+        UpdateState::Updating(Stage::Download(0)) => t("Downloading...").to_owned(),
+        UpdateState::Updating(Stage::Download(mb)) => tf("Downloading: {0} MB", &[&mb]),
+        UpdateState::Updating(Stage::Check) => t("Checking that the package is the one published...").to_owned(),
+        UpdateState::Updating(Stage::Unpack) => t("Unpacking it into a folder of its own...").to_owned(),
+        UpdateState::Updating(Stage::Start) => t("Starting the new version...").to_owned(),
+        UpdateState::Failed(Some(Stage::Download(_))) => t("The download stopped: check the internet connection, then try again.").to_owned(),
+        UpdateState::Failed(Some(Stage::Check)) => t("The package is not the one published, so it was deleted: try again.").to_owned(),
+        UpdateState::Failed(Some(Stage::Unpack)) => t("The package could not be unpacked: check the free space on the drive, then try again.").to_owned(),
+        UpdateState::Failed(Some(Stage::Start)) => t("The new version did not start: start Yotikz.exe in its folder, beside this one.").to_owned(),
+        UpdateState::Failed(None) => t("Check the internet connection, then look again.").to_owned(),
+        UpdateState::Newer | UpdateState::Newest | UpdateState::Unknown => tf("This version: {0}", &[&intro::RELEASE]),
+    };
+    let ink = match state {
+        UpdateState::Failed(Some(_)) => th.danger,
+        UpdateState::Failed(None) => th.warn,
+        _ => th.text,
+    };
+    state_text(c, &th, ("update", 1), &title, [s[0] + 84.0, s[1] + 22.0, s[2] - 250.0, s[1] + 48.0], 17.0, 700, ink, Align::Left);
+    // A line too long for one row (a failure's, in some languages) wraps onto a second.
+    let room = [s[0] + 84.0, s[1] + 48.0, s[2] - 250.0, s[1] + 70.0];
+    if c.text_width(&line, 13.0, 400) > room[2] - room[0] {
+        c.text_in(&line, [room[0], room[1] + 2.0, room[2], s[3] - 6.0], 13.0, 400, th.soft, 1.0, Align::Left, true);
+    } else {
+        state_text(c, &th, ("update", 2), &line, room, 13.0, 400, th.soft, Align::Left);
+    }
+    if !a.update_busy {
+        let label = match state {
+            UpdateState::Newer => tf("Update to {0}", &[&version]),
+            UpdateState::Failed(Some(_)) => t("Try again").to_owned(),
+            _ => t("Look again").to_owned(),
+        };
+        button(c, &th, update_button(a.size.0), &label, hover == Some(Hit::Update), state == UpdateState::Newer);
+    }
+
+    // The versions, then an update's four steps, each ticked off once made.
+    card(c, &th, steps_card);
+    let p = f(steps_card);
+    let row = |i: usize| p[1] + 14.0 + i as f32 * 32.0;
+    let newest = match (&a.update_latest, state) {
+        (Some(l), _) => l.version.clone(),
+        (None, UpdateState::Looking) => "...".to_owned(),
+        _ => "-".to_owned(),
+    };
+    let newest_colour = if newer.is_some() {
+        th.accent
+    } else if a.update_latest.is_some() {
+        th.success
+    } else {
+        th.soft
+    };
+    let versions: [(&str, String, u32); 2] = [(t("This version"), intro::RELEASE.to_owned(), th.text), (t("Newest on GitHub"), newest, newest_colour)];
+    for (i, (label, value, colour)) in versions.iter().enumerate() {
+        let top = row(i);
+        c.text(label, [p[0] + 24.0, top, p[0] + 220.0, top + 32.0], 12.0, 700, th.dim, 1.0, Align::Left);
+        // The numbers pop in one after the other as the page comes, and as GitHub answers.
+        let (changed, _) = motion::changed(("update-version", i), value, false);
+        motion::pop(c, a.tab_since.max(changed), 160.0 + i as f32 * 60.0, (p[0] + 244.0, top + 16.0), |c| {
+            c.text(value, [p[0] + 224.0, top, p[2] - 24.0, top + 32.0], 13.0, 700, *colour, 1.0, Align::Left);
+        });
+    }
+    c.fill([p[0] + 24.0, row(2) + 2.0, p[2] - 24.0, row(2) + 3.0], th.text, 0.07, 0.0);
+    let steps = [
+        t("Download the package"),
+        t("Check its SHA-256"),
+        t("Unpack it into a folder of its own"),
+        t("Start it: it offers to bring everything from here"),
+    ];
+    let (at, failed) = match state {
+        UpdateState::Updating(stage) => (Some(stage.index()), false),
+        UpdateState::Failed(Some(stage)) => (Some(stage.index()), true),
+        _ => (None, false),
+    };
+    for (i, label) in steps.iter().enumerate() {
+        let top = row(i + 2) + 4.0;
+        let (mx, my) = (p[0] + 36.0, top + 16.0);
+        let mark = match at {
+            Some(n) if i < n => "done",
+            Some(n) if i == n && failed => "failed",
+            Some(n) if i == n => "now",
+            _ => "waiting",
+        };
+        let (changed, _) = motion::changed(("update-step", i), mark, false);
+        let colour = match mark {
+            "done" => {
+                success_check(c, &th, mx, my, 9.0, progress(changed, 0.0, 600.0));
+                th.text
+            }
+            "failed" => {
+                motion::pop(c, changed, 0.0, (mx, my), |c| {
+                    c.disc(mx, my, 9.0, th.danger, 0.16);
+                    cross(c, th.danger, mx, my, 3.6, 1.8);
+                });
+                th.danger
+            }
+            "now" => {
+                c.disc(mx, my, 9.0, th.accent, 0.14);
+                spinner(c, mx, my, 9.0, th.accent, 1.8, changed);
+                th.text
+            }
+            _ => {
+                c.ring(mx, my, 8.0, th.dim, 0.6, 1.4);
+                th.soft
+            }
+        };
+        let weight = if mark == "now" { 700 } else { 400 };
+        // The steps come in one after the other with the page.
+        motion::pop(c, a.tab_since, 220.0 + i as f32 * 50.0, (p[0] + 58.0, top + 16.0), |c| {
+            c.text(label, [p[0] + 58.0, top, p[2] - 24.0, top + 32.0], 13.0, weight, colour, 1.0, Align::Left);
+        });
+    }
+
+    card(c, &th, about_card);
+    let r = f(about_card);
     c.text_in(
         t("The new version is downloaded, checked and unpacked into a folder of its own beside this one, then started. At its first start it offers to bring everything from here: your settings, your saves and the prepared shaders (moved, not copied), so only what changed is prepared again. This folder stays as it is until you delete it."),
-        [x + 24.0, top + 76.0, right, top + 150.0],
+        [r[0] + 24.0, r[1] + 16.0, r[2] - 24.0, r[3] - 12.0],
         12.5,
         400,
         th.soft,
@@ -1272,13 +1502,6 @@ fn paint_update(c: &mut Canvas, a: &App) {
         Align::Left,
         true,
     );
-    if !a.update_busy {
-        let label = match newer {
-            Some(l) => tf("Update to {0}", &[&l.version]),
-            None => t("Look again").to_owned(),
-        };
-        button(c, &th, card_button(r, 0, Some(200)), &label, hover == Some(Hit::Update), newer.is_some());
-    }
 }
 
 fn paint_about(c: &mut Canvas, a: &App) {
@@ -1402,6 +1625,10 @@ mod tests {
             for height in [236, 196, 208] {
                 assert!(inside(single_card(w, height), w, h));
             }
+            let update = update_page(w);
+            assert!(update.iter().all(|r| inside(*r, w, h)), "the update page in {w}x{h}");
+            let button = update_button(w);
+            assert!(button[1] >= update[0][1] && button[3] <= update[0][3], "the update button in its card");
             assert!(tab(TABS.len() - 1)[3] < logs_link(h)[1], "the tabs above the logs' link at {w}x{h}");
             assert!(logs_link(h)[2] <= theme_button(h)[0], "the logs' link beside the theme's button");
         }

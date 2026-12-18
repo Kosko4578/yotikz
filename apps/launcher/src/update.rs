@@ -7,7 +7,7 @@
 //! both folders are on one drive), as for a version unpacked by hand. This folder is left as it
 //! was, for the player to delete once the new one runs.
 
-use crate::libraries::{NO_WINDOW, check, fetch, system_tool};
+use crate::libraries::{NO_WINDOW, check, fetch_mb, system_tool};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -60,6 +60,31 @@ fn parse(json: &str) -> Option<Latest> {
     Some(Latest { version, zip, sha256 })
 }
 
+/// Where an update is: its steps, in their order, as the Update tab ticks them off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    /// The package being downloaded, with its megabytes so far (its check sum first).
+    Download(u64),
+    /// Its SHA-256 being checked.
+    Check,
+    /// It being unpacked into its folder.
+    Unpack,
+    /// The new version being started.
+    Start,
+}
+
+impl Stage {
+    /// The step's place among the four, from 0.
+    pub fn index(self) -> usize {
+        match self {
+            Stage::Download(_) => 0,
+            Stage::Check => 1,
+            Stage::Unpack => 2,
+            Stage::Start => 3,
+        }
+    }
+}
+
 /// Whether version `a` ("2.15") comes after `b` ("2.14"), number by number.
 pub fn newer(a: &str, b: &str) -> bool {
     let numbers = |v: &str| v.split('.').map(|p| p.trim().parse::<u64>().unwrap_or(0)).collect::<Vec<_>>();
@@ -67,8 +92,8 @@ pub fn newer(a: &str, b: &str) -> bool {
 }
 
 /// Downloads `latest` beside the install at `here`, checks it, unpacks it into a folder of its
-/// own there and returns that folder's launcher, ready to start.
-pub fn install(latest: &Latest, here: &Path, progress: &dyn Fn(String)) -> Result<PathBuf, String> {
+/// own there and returns that folder's launcher, ready to start; `step` is told each step.
+pub fn install(latest: &Latest, here: &Path, step: &dyn Fn(Stage)) -> Result<PathBuf, String> {
     let parent = here.parent().ok_or("this folder has no parent to put the new version in")?;
     let mut dir = parent.join(format!("Yotikz-{}", latest.version));
     for n in 2.. {
@@ -80,15 +105,17 @@ pub fn install(latest: &Latest, here: &Path, progress: &dyn Fn(String)) -> Resul
     let part = parent.join(format!("Yotikz-{}.zip.part", latest.version));
     let sum = parent.join(format!("Yotikz-{}.sha256.part", latest.version));
     let result = (|| {
-        fetch(&latest.sha256, &sum, "the check sum", progress)?;
+        step(Stage::Download(0));
+        fetch_mb(&latest.sha256, &sum, "the check sum", &|_| {})?;
         let want = std::fs::read_to_string(&sum).map_err(|e| format!("the check sum could not be read: {e}"))?;
         let want = want.split_whitespace().next().unwrap_or("").to_owned();
         if want.len() != 64 {
             return Err("the release's check sum is not a SHA-256".to_owned());
         }
-        fetch(&latest.zip, &part, &format!("Yotikz {}", latest.version), progress)?;
+        fetch_mb(&latest.zip, &part, &format!("Yotikz {}", latest.version), &|mb| step(Stage::Download(mb)))?;
+        step(Stage::Check);
         check(&part, &want, "the package")?;
-        progress(format!("Yotikz {}: unpacking", latest.version));
+        step(Stage::Unpack);
         std::fs::create_dir_all(&dir).map_err(|e| format!("{} could not be made: {e}", dir.display()))?;
         let status = Command::new(system_tool("tar.exe"))
             .arg("-xf")

@@ -195,10 +195,11 @@ struct App {
     /// The libraries' sets with a file missing.
     absent: Vec<&'static str>,
     downloading: Option<String>,
-    /// The Update tab ([`update`]): the newest release, once GitHub answered; what is being done
-    /// or went wrong; whether something is under way.
+    /// The Update tab ([`update`]): the newest release, once GitHub answered; the step an update
+    /// is at (or stopped at); whether the last look or update failed, and whether one is under way.
     update_latest: Option<update::Latest>,
-    update_status: Option<String>,
+    update_stage: Option<update::Stage>,
+    update_failed: bool,
     update_busy: bool,
     driver: Option<Driver>,
     running: bool,
@@ -359,7 +360,8 @@ fn start() -> Result<(), String> {
         absent: Vec::new(),
         downloading: None,
         update_latest: None,
-        update_status: None,
+        update_stage: None,
+        update_failed: false,
         update_busy: false,
         driver: None,
         running: false,
@@ -465,18 +467,18 @@ fn look_for_update() {
     if busy {
         return;
     }
-    app(|a| a.update_status = Some(t("Looking for a new version...").to_owned()));
+    app(|a| {
+        a.update_stage = None;
+        a.update_failed = false;
+    });
     repaint();
     std::thread::spawn(|| {
         let found = update::latest();
         app(|a| {
             a.update_busy = false;
             match found {
-                Ok(l) => {
-                    a.update_latest = Some(l);
-                    a.update_status = None;
-                }
-                Err(e) => a.update_status = Some(tf("GitHub could not be reached: {0}", &[&e])),
+                Ok(l) => a.update_latest = Some(l),
+                Err(_) => a.update_failed = true,
             }
         });
         repaint();
@@ -496,16 +498,16 @@ fn update_clicked() {
     if busy {
         return;
     }
+    app(|a| a.update_failed = false);
     repaint();
     std::thread::spawn(move || {
         let here = app(|a| a.layout.here.clone());
-        let progress = |text: String| {
-            app(|a| a.update_status = Some(text));
+        let step = |stage: update::Stage| {
+            app(|a| a.update_stage = Some(stage));
             repaint();
         };
-        let done = update::install(&latest, &here, &progress).and_then(|launcher| {
-            app(|a| a.update_status = Some(t("Starting the new version...").to_owned()));
-            repaint();
+        let done = update::install(&latest, &here, &step).and_then(|launcher| {
+            step(update::Stage::Start);
             std::process::Command::new(&launcher)
                 .current_dir(launcher.parent().unwrap_or(&here))
                 .spawn()
@@ -514,10 +516,10 @@ fn update_clicked() {
         });
         match done {
             Ok(()) => post(WM_CLOSE, 0, 0),
-            Err(e) => {
+            Err(_) => {
                 app(|a| {
                     a.update_busy = false;
-                    a.update_status = Some(tf("The update could not be made: {0}", &[&e]));
+                    a.update_failed = true;
                 });
                 repaint();
             }

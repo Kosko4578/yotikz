@@ -149,6 +149,11 @@ pub fn download(bin: &Path, set: &Set, progress: &dyn Fn(String)) -> Result<(), 
 
 /// Downloads `url` into `to`, saying the megabytes so far every half second.
 pub(crate) fn fetch(url: &str, to: &Path, label: &str, progress: &dyn Fn(String)) -> Result<(), String> {
+    fetch_mb(url, to, label, &|mb| progress(format!("{label}: {mb} MB")))
+}
+
+/// [`fetch`], telling `mb` the megabytes so far.
+pub(crate) fn fetch_mb(url: &str, to: &Path, label: &str, mb: &dyn Fn(u64)) -> Result<(), String> {
     let _ = std::fs::remove_file(to);
     let mut curl = Command::new(system_tool("curl.exe"))
         .args(["--location", "--fail", "--silent", "--show-error", "--retry", "3", "--output"])
@@ -174,8 +179,7 @@ pub(crate) fn fetch(url: &str, to: &Path, label: &str, progress: &dyn Fn(String)
                 return Err(format!("{label} was not downloaded: {}", why.trim()));
             }
             Ok(None) => {
-                let mb = std::fs::metadata(to).map_or(0, |m| m.len()) >> 20;
-                progress(format!("{label}: {mb} MB"));
+                mb(std::fs::metadata(to).map_or(0, |m| m.len()) >> 20);
                 std::thread::sleep(Duration::from_millis(500));
             }
             Err(e) => return Err(format!("{label}: {e}")),
