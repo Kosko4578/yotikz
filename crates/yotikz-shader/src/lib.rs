@@ -95,4 +95,5 @@ pub const SWITCHES: &[&str] = &[
     "YOTIKZ_MESH_EDGE_FLAGS",
     "YOTIKZ_SHADER_LOOP_LIMIT",
     "YOTIKZ_SHADER_OPT",
+    "YOTIKZ_TABLE_CBV",
 ];

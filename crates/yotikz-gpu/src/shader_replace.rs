@@ -602,7 +602,7 @@ fn with_views(host: &HostShader, views: &[View]) -> Result<HostShader, String> {
 /// declares added to the interface. The file's path when it did.
 pub fn apply(hash: &str, stage: &str, host: &mut HostShader) -> Option<&'static Path> {
     let file = file(hash, stage)?;
-    let with = match with_views(host, &file.views) {
+    let mut with = match with_views(host, &file.views) {
         Ok(with) => with,
         Err(why) => {
             REFUSED.fetch_add(1, Relaxed);
@@ -615,6 +615,19 @@ pub fn apply(hash: &str, stage: &str, host: &mut HostShader) -> Option<&'static 
             return None;
         }
     };
+    // A translation that reads its table lists through their constant
+    // buffer (`b<SLOT_TABLES>`): a replacement reads them through their raw
+    // view, as before.
+    if let Some(at) = with.root_cbvs.iter().position(|&s| s == SLOT_TABLES)
+        && file.bindings.iter().any(|b| {
+            b.kind == 4 && b.space == ROOT_CBV_SPACE && (b.lower..=b.upper).contains(&u32::from(SLOT_TABLES))
+        })
+    {
+        with.root_cbvs.remove(at);
+        if !with.root_srvs.contains(&SLOT_TABLES) {
+            with.root_srvs.push(SLOT_TABLES);
+        }
+    }
     let undeclared = file.bindings.iter().find_map(|b| {
         let unbounded = b.upper < b.lower || b.upper - b.lower >= 256;
         (unbounded || (b.lower..=b.upper).any(|r| !declared(&with, b, r))).then_some(b)

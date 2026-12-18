@@ -2095,6 +2095,25 @@ fn hoist_handles() -> bool {
     *ON.get_or_init(|| std::env::var_os("YOTIKZ_HOIST_HANDLES").is_some_and(|v| v == "1")) && !NO_HOIST.get()
 }
 
+/// Whether the program being lowered reads a view table's slots through a
+/// root constant buffer of the stage's lists (`b<SLOT_TABLES>`, a 64 KiB
+/// window the layer points at them) instead of their raw view
+/// (`t<SLOT_TABLES>`): the programs of `by_hash::TABLE_CBV`; none with
+/// `YOTIKZ_TABLE_CBV=0`, every program with `YOTIKZ_TABLE_CBV=all` (to
+/// measure). Part of a kept translation's key (`crate::SWITCHES`).
+pub(crate) fn table_cbv() -> bool {
+    static MODE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    match *MODE.get_or_init(|| match std::env::var("YOTIKZ_TABLE_CBV").as_deref() {
+        Ok("0") => 0,
+        Ok("all") => 2,
+        _ => 1,
+    }) {
+        0 => false,
+        2 => true,
+        _ => super::by_hash::table_cbv_of(super::by_hash::current_hash()),
+    }
+}
+
 thread_local! {
     /// Programs on this thread whose handles were made where used after all
     /// ([`Stop::Unhoist`]).
@@ -9547,7 +9566,7 @@ impl<'a> Lower<'a> {
             .m
             .i32((offset as i32 as u32).wrapping_add(4 * u32::from(first)));
         at = self.s.m.bin(c, Bin::Add, at, k);
-        Ok(self.heap_slot(root, at, sampler))
+        Ok(self.heap_slot(root, at, sampler, false))
     }
 
     /// The heap index of the descriptor at dword `first` of what the scalar
@@ -9586,7 +9605,9 @@ impl<'a> Lower<'a> {
             let so = self.operand(li, soffset)?;
             addr = self.s.m.bin(c, Bin::Add, addr, so);
         }
-        Ok(self.heap_slot(root, addr, sampler))
+        // (A waterfall loop's load reads each lane's own entry.)
+        let uniform = !self.x.res.waterfall.loads.contains(&load);
+        Ok(self.heap_slot(root, addr, sampler, uniform))
     }
 
     /// The heap index of the descriptor at byte `addr` of what a root
@@ -9596,7 +9617,9 @@ impl<'a> Lower<'a> {
     /// ([`super::shader::SLOT_TABLES`]), and an index the program computes
     /// into the view heap stops at the end of the title's slots
     /// ([`super::shader::view_title_limit`], a null slot).
-    fn heap_slot(&mut self, root: RootType, addr: V, sampler: bool) -> V {
+    /// `uniform`: every lane reads the same place (a constant buffer read
+    /// at places that differ between lanes is one read after another).
+    fn heap_slot(&mut self, root: RootType, addr: V, sampler: bool, uniform: bool) -> V {
         let c = self.cur;
         let shift = self.s.m.i32(if sampler { 4 } else { 5 });
         let index = self.s.m.bin(c, Bin::LShr, addr, shift);
@@ -9605,6 +9628,25 @@ impl<'a> Lower<'a> {
         }
         let i32t = self.s.t.i32;
         match root {
+            RootType::Table if uniform && table_cbv() => {
+                // Through the lists' constant buffer: dword `index`, in row
+                // `index / 4` (the card's constant cache, where the raw view's
+                // read is a memory load the access waits on).
+                let two = self.s.m.i32(2);
+                let row = self.s.m.bin(c, Bin::LShr, index, two);
+                let h = self.s.root_cbv_handle(super::shader::SLOT_TABLES);
+                let r = self.s.op(c, "cbufferLoadLegacy.i32", Attr::ReadOnly, self.s.t.cbuf_ret, 59, &[h, row]);
+                let three = self.s.m.i32(3);
+                let lane = self.s.m.bin(c, Bin::And, index, three);
+                let mut word = self.s.m.extract(c, r, 0);
+                for k in 1..4u32 {
+                    let x = self.s.m.extract(c, r, k);
+                    let kv = self.s.m.i32(k);
+                    let at = self.s.m.cmp(c, pred::EQ, lane, kv);
+                    word = self.s.m.select(c, at, x, word);
+                }
+                word
+            }
             RootType::Table => {
                 let two = self.s.m.i32(2);
                 let byte = self.s.m.bin(c, Bin::Shl, index, two);

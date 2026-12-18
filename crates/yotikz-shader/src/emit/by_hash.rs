@@ -261,6 +261,18 @@ fn idle_lds_reads_of(h: u64) -> bool {
     IDLE_LDS_READS.contains(&h)
 }
 
+/// Programs that read their view tables' slots through the constant buffer of their lists
+/// (`lower::table_cbv`) rather than the lists' raw view. The constant cache serves a read
+/// every lane makes at one place faster than a memory load, but it is small: in town the
+/// programs of passes of thousands of draws, each draw's lists elsewhere, ran slower that way
+/// (up to +1.3 ms a frame), while full-screen passes and many compute programs ran faster.
+const TABLE_CBV: &[u64] = include!("by_hash/table_cbv.rs");
+
+/// Whether program `h` is one of [`TABLE_CBV`].
+pub(super) fn table_cbv_of(h: u64) -> bool {
+    TABLE_CBV.contains(&h)
+}
+
 /// Programs that are one console wave per group and keep wave-uniform data in VGPRs: the
 /// lowering asks [`super::alike`] what every lane of the console wave holds alike and which
 /// blocks the wave reaches together, instead of the plainer `lower::lane_uniform` and
@@ -523,6 +535,10 @@ pub fn rules_for(container: &[u8]) -> [u8; 32] {
     }
     // (tag 7)
     any |= super::sites::feed(h, &mut f);
+    if table_cbv_of(h) {
+        f.u64(8);
+        any = true;
+    }
     if any { *f.0.finalize().as_bytes() } else { NO_RULES }
 }
 

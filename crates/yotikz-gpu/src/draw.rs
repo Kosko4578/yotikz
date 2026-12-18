@@ -719,12 +719,16 @@ struct Scratch {
     /// whether the stage read them; and what they stand under.
     entries: crate::host::FastMap<([u64; 4], ResourceType, bool), Entry>,
     entries_under: Option<(u64, u64, u64, usize, Counts)>,
+    /// [`State::table_lists`] of a stage that reads its lists through a
+    /// constant buffer (`b<SLOT_TABLES>`): the address of the 64 KiB window
+    /// that holds them, which its user-data dwords count from.
+    lists_window: u64,
 }
 
 impl Scratch {
     fn clear(&mut self) {
         use crate::host::Reuse;
-        let Scratch { values, made, addresses, constants, rtvs, words, starts, selected, entries, entries_under } = self;
+        let Scratch { values, made, addresses, constants, rtvs, words, starts, selected, entries, entries_under, lists_window } = self;
         values.reuse();
         made.reuse();
         addresses.reuse();
@@ -735,6 +739,7 @@ impl Scratch {
         selected.reuse();
         entries.clear();
         *entries_under = None;
+        *lists_window = 0;
     }
 }
 
@@ -1316,6 +1321,10 @@ const SINGLES_AT_ONCE: u32 = 16;
 /// The most entries a table's list has: a selected entry past it (an index
 /// from a root constant) is not written.
 const LIST_MOST: u32 = 1 << 14;
+
+/// The reach of a constant buffer: a stage that reads its table lists
+/// through one (`b<SLOT_TABLES>`) has them within it ([`State::stage_lists`]).
+const WINDOW: u64 = 64 << 10;
 
 /// How many of the entries of `table`, a handle that lies in `heap`
 /// ([`crate::descriptor::Heap::index`]), lie in the heap: the first so
@@ -3610,6 +3619,15 @@ impl State {
             let mut arrays = [None; yotikz_shader::emit::sites::RTAS_VIEWS as usize];
             for (views, srv) in [(&stage.root_cbvs, false), (&stage.root_srvs, true)] {
                 for &(slot, param) in views {
+                    if !srv && slot == yotikz_shader::emit::SLOT_TABLES {
+                        // Ours: the window of the scratch chunk that holds
+                        // the stage's table lists, as a constant buffer.
+                        if list_view.is_some() && self.scratch.lists_window != 0 {
+                            // SAFETY: an open list; the list holds the chunk.
+                            unsafe { self.sent.set(list, compute, param, Arg::Cbv, self.scratch.lists_window) };
+                        }
+                        continue;
+                    }
                     if srv && slot == yotikz_shader::emit::SLOT_MEMORY {
                         // Ours: the directory of title memory by address.
                         if let Some(m) = &memory {
@@ -5422,6 +5440,52 @@ impl State {
                 crate::shows::listed(list_words, |slot| host.cpu(slot).ptr, || program_of(self.pipeline, t));
             }
         }
+        // Read through a constant buffer: the lists within one 64 KiB window
+        // of the chunk, from a 256-byte boundary, which the user-data dwords
+        // count from; lists spread wider are copied together first.
+        let mut window = 0;
+        if plan.lists_cbv && starts.iter().all(|p| p.chunk == target) {
+            let span = |starts: &[Placed]| {
+                let first = starts.iter().map(|p| p.offset).min().unwrap_or(0) & !255;
+                let end = starts.iter().map(|p| p.offset + p.len as u64 * 4).max().unwrap_or(0);
+                (first, end - first)
+            };
+            if span(starts).1 > WINDOW {
+                let all: usize = starts.iter().map(|p| p.len).sum();
+                let (chunk, offset, to) = self.place(list, heap_key, host, all)?;
+                let mut at = 0;
+                for p in starts.iter_mut() {
+                    {
+                        let from: &[u32] = match p.source {
+                            Source::Table(table) => &self.built_ref(compute, table).words,
+                            Source::Own(start) => &words[start..start + p.len],
+                        };
+                        // SAFETY: room for `all` words at `to`, as above.
+                        unsafe { std::ptr::copy_nonoverlapping(from.as_ptr(), to.add(at), p.len) };
+                    }
+                    (p.chunk, p.offset) = (chunk, offset + at as u64 * 4);
+                    if let Source::Table(table) = p.source {
+                        let built = self.built_mut(compute, table);
+                        (built.chunk, built.offset) = (p.chunk, p.offset);
+                    }
+                    at += p.len;
+                }
+                target = chunk;
+            }
+            let (first, len) = span(starts);
+            if len > WINDOW {
+                once!("draw: dropped, a stage's table lists are larger than a constant buffer");
+                return None;
+            }
+            window = first;
+            let raw = target as *mut std::ffi::c_void;
+            // SAFETY: the chunk's buffer, which the list holds.
+            let Some(buffer) = (unsafe { ID3D12Resource::from_raw_borrowed(&raw) }) else {
+                return None;
+            };
+            // SAFETY: a live buffer.
+            self.scratch.lists_window = unsafe { buffer.GetGPUVirtualAddress() } + first;
+        }
         let view = match self.list_views.get(&(heap_key, target)) {
             Some(&view) if starts.iter().all(|p| p.chunk == target) => view,
             _ => {
@@ -5430,7 +5494,7 @@ impl State {
             }
         };
         if !lone {
-            made.extend(starts.iter().map(|p| (p.slot, (p.offset * 8) as u32)));
+            made.extend(starts.iter().map(|p| (p.slot, ((p.offset - window) * 8) as u32)));
         }
         Some(host.gpu_handle(view))
     }
