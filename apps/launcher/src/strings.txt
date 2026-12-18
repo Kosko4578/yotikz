@@ -32,36 +32,6 @@ ja テスト PC で街中の毎秒フレーム数が約 4 増加
 ko 테스트 PC에서 시내 초당 약 4프레임 증가
 zh 在我们的测试电脑上城市中每秒约多 4 帧
 
-= Faster DLSS
-fr DLSS plus rapide
-de Schnelleres DLSS
-es DLSS más rápido
-it DLSS più veloce
-pt DLSS mais rápido
-pl Szybszy DLSS
-ru Более быстрый DLSS
-uk Швидший DLSS
-tr Daha hızlı DLSS
-nl Snellere DLSS
-ja DLSS を高速化
-ko 더 빠른 DLSS
-zh 更快的 DLSS
-
-= preset K by default, a third less card time
-fr préréglage K par défaut, un tiers de temps carte en moins
-de Preset K als Standard, ein Drittel weniger Kartenzeit
-es preajuste K por defecto, un tercio menos de tiempo de tarjeta
-it preset K predefinito, un terzo di tempo scheda in meno
-pt predefinição K por padrão, um terço a menos de tempo de placa
-pl domyślnie preset K, o jedną trzecią mniej czasu karty
-ru пресет K по умолчанию, на треть меньше времени карты
-uk пресет K за замовчуванням, на третину менше часу карти
-tr varsayılan K ön ayarı, kart süresi üçte bir daha az
-nl standaard preset K, een derde minder kaarttijd
-ja 既定でプリセット K、カードの処理時間が 3 分の 1 減少
-ko 기본 프리셋 K, 카드 시간 3분의 1 감소
-zh 默认预设 K，显卡耗时减少三分之一
-
 # --- What is new (intro.rs) -----------------------------------------------------------------------
 
 # --- Tabs and sidebar ---------------------------------------------------------------------------
@@ -3562,66 +3532,6 @@ ja 各ステップは完了するとチェックされます
 ko 각 단계가 끝나는 대로 체크됩니다
 zh 每一步完成后即打勾
 
-= A dot when a new version is out
-fr Un point quand une nouvelle version sort
-de Ein Punkt, wenn eine neue Version da ist
-es Un punto cuando sale una nueva versión
-it Un punto quando esce una nuova versione
-pt Um ponto quando sai uma nova versão
-pl Kropka, gdy wyjdzie nowa wersja
-ru Точка, когда выходит новая версия
-uk Крапка, коли виходить нова версія
-tr Yeni sürüm çıkınca bir nokta
-nl Een stip als er een nieuwe versie is
-ja 新しいバージョンが出るとドットで表示
-ko 새 버전이 나오면 점으로 표시
-zh 有新版本时显示圆点
-
-= on the Update tab, so you do not miss it
-fr sur l'onglet Mise à jour, pour ne pas la rater
-de auf dem Update-Tab, damit Sie sie nicht verpassen
-es en la pestaña Actualizar, para que no te la pierdas
-it sulla scheda Aggiorna, per non perderla
-pt na aba Atualizar, para você não perder
-pl na karcie Aktualizacja, by jej nie przegapić
-ru на вкладке «Обновление», чтобы вы её не пропустили
-uk на вкладці «Оновлення», щоб ви її не пропустили
-tr Güncelle sekmesinde, kaçırmayasınız diye
-nl op het tabblad Bijwerken, zodat je haar niet mist
-ja アップデートタブに表示されるので見逃しません
-ko 업데이트 탭에 표시되어 놓치지 않습니다
-zh 显示在更新页上，不会错过
-
-= Every word in your language
-fr Chaque mot dans votre langue
-de Jedes Wort in Ihrer Sprache
-es Cada palabra en tu idioma
-it Ogni parola nella tua lingua
-pt Cada palavra no seu idioma
-pl Każde słowo w twoim języku
-ru Каждое слово на вашем языке
-uk Кожне слово вашою мовою
-tr Her kelime sizin dilinizde
-nl Elk woord in je eigen taal
-ja すべての言葉をあなたの言語で
-ko 모든 문구를 사용자의 언어로
-zh 每个字都用你的语言
-
-= the update's progress and its errors too
-fr la progression de la mise à jour et ses erreurs aussi
-de auch der Fortschritt des Updates und seine Fehler
-es también el progreso de la actualización y sus errores
-it anche l'avanzamento dell'aggiornamento e i suoi errori
-pt também o progresso da atualização e seus erros
-pl także postęp aktualizacji i jej błędy
-ru включая ход обновления и его ошибки
-uk зокрема хід оновлення та його помилки
-tr güncellemenin ilerleyişi ve hataları da
-nl ook de voortgang van de update en de fouten
-ja アップデートの進行状況やエラーも
-ko 업데이트 진행 상황과 오류까지
-zh 包括更新进度和错误提示
-
 = Mods
 fr Mods
 de Mods
@@ -3876,3 +3786,78 @@ nl Een multiplayerproject van de community (GPL-3.0) met een eigen team en serve
 ja 独自のチームとサーバーを持つコミュニティのマルチプレイヤープロジェクト（GPL-3.0）です。ページから入手した revived.dll を MOD に入れ、設定でサーバーと名前を指定してください。
 ko 자체 팀과 서버를 갖춘 커뮤니티 멀티플레이 프로젝트(GPL-3.0)입니다. 페이지에서 받은 revived.dll을 모드에 넣은 뒤 설정에서 서버와 이름을 지정하세요.
 zh 一个拥有自己团队和服务器的社区多人项目（GPL-3.0）：把（从其页面获取的）revived.dll 放进模组，然后在其设置中填写服务器和你的名字。
+
+= A Mods tab
+fr Un onglet Mods
+de Ein Mods-Tab
+es Una pestaña Mods
+it Una scheda Mod
+pt Uma aba Mods
+pl Karta Mody
+ru Вкладка «Моды»
+uk Вкладка «Моди»
+tr Bir Modlar sekmesi
+nl Een tabblad Mods
+ja MOD タブ
+ko 모드 탭
+zh 模组页
+
+= drop a mod on the window and it is in
+fr déposez un mod sur la fenêtre et il est installé
+de einen Mod aufs Fenster ziehen, und er ist drin
+es suelta un mod en la ventana y ya está dentro
+it trascina una mod sulla finestra ed è installata
+pt solte um mod na janela e ele já está instalado
+pl upuść mod na okno i gotowe
+ru перетащите мод на окно, и он установлен
+uk перетягніть мод на вікно, і його встановлено
+tr pencereye bir mod bırakın, yüklensin
+nl sleep een mod op het venster en hij staat erin
+ja MOD をウィンドウにドロップするだけで導入
+ko 창에 모드를 놓기만 하면 설치됩니다
+zh 把模组拖到窗口上即可安装
+
+= a site of mods, one click away
+fr un site de mods, à un clic
+de eine Mod-Seite, einen Klick entfernt
+es un sitio de mods, a un clic
+it un sito di mod, a un clic
+pt um site de mods, a um clique
+pl strona z modami, jedno kliknięcie dalej
+ru сайт модов в один клик
+uk сайт модів в один клік
+tr bir mod sitesi, bir tık uzağınızda
+nl een modsite, één klik verderop
+ja MOD サイトへワンクリック
+ko 클릭 한 번으로 모드 사이트로
+zh 一键打开模组网站
+
+= A switch for each mod
+fr Un interrupteur pour chaque mod
+de Ein Schalter für jeden Mod
+es Un interruptor para cada mod
+it Un interruttore per ogni mod
+pt Um botão para cada mod
+pl Przełącznik dla każdego moda
+ru Переключатель для каждого мода
+uk Перемикач для кожного мода
+tr Her mod için bir anahtar
+nl Een schakelaar voor elke mod
+ja MOD ごとのスイッチ
+ko 모드마다 스위치
+zh 每个模组都有开关
+
+= turn one off without deleting it
+fr désactivez-en un sans le supprimer
+de einen ausschalten, ohne ihn zu löschen
+es desactiva uno sin borrarlo
+it disattivane una senza eliminarla
+pt desative um sem apagá-lo
+pl wyłącz go bez usuwania
+ru отключайте мод, не удаляя его
+uk вимикайте мод, не видаляючи його
+tr birini silmeden kapatın
+nl zet er een uit zonder hem te verwijderen
+ja 削除せずにオフにできます
+ko 삭제하지 않고 끌 수 있습니다
+zh 无需删除即可关闭

@@ -19,7 +19,22 @@ comes with its own launcher: unpack it, start it, press PLAY.
 **This repository contains no game files, code or assets.** You need your own copy of the
 game. Yotikz is not affiliated with or endorsed by the game's developer or publisher.
 
-## What's new in v2.15
+## What's new in v3.0
+
+A Mods tab in the launcher, in place of the Multiplayer tab:
+
+- **Adding a mod is a drop:** drop its `.dll`, `.asi` or `.zip` (`.7z`, `.rar`) on the launcher's
+  window, or choose it; it goes into the `mods` folder, the folder with its mod brought whole
+  from an archive, and loads at the next PLAY.
+- **Browse mods** opens a site of mods.
+- **A switch for each mod** turns it off without deleting it, and the sidebar counts the mods
+  turned on.
+- ReVIved-MP's multiplayer keeps its card there: its page and its settings.
+- Every new text is in the launcher's 14 languages.
+
+No shader change since v2.14: nothing is prepared again after updating from v2.14 or v2.15.
+
+## What was new in v2.15
 
 A clearer Update tab in the launcher:
 

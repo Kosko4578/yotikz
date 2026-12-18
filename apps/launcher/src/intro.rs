@@ -12,7 +12,7 @@ use std::path::Path;
 use std::time::Duration;
 
 /// The version whose news [`NEWS`] tells. Changed with the news, at each release.
-pub const RELEASE: &str = "2.15";
+pub const RELEASE: &str = "3.0";
 
 /// How long the card takes to go once closed.
 pub const OUT: Duration = Duration::from_millis(400);
@@ -42,11 +42,11 @@ const WELCOME: [Item; 6] = [
 ];
 
 const NEWS: [Item; 5] = [
+    Item { title: "A Mods tab", line: "drop a mod on the window and it is in" },
+    Item { title: "Browse mods", line: "a site of mods, one click away" },
+    Item { title: "A switch for each mod", line: "turn one off without deleting it" },
     Item { title: "A clearer Update tab", line: "each step ticked off as it is made" },
-    Item { title: "A dot when a new version is out", line: "on the Update tab, so you do not miss it" },
-    Item { title: "Every word in your language", line: "the update's progress and its errors too" },
     Item { title: "Faster everywhere", line: "about 4 frames a second more in town on our test PC" },
-    Item { title: "Faster DLSS", line: "preset K by default, a third less card time" },
 ];
 
 /// The card's small line on top, its title and the line under it, and its lines.
