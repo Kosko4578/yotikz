@@ -855,20 +855,49 @@ extern "system" fn phase_invoke(phase: usize) -> u64 {
     let names = PHASE_NAMES.get().and_then(|names| names.get(id as usize)).copied();
     let _zone = yotikz_tracy::Zone::named(names.map_or("title records a phase", |n| n.1));
     let before = yotikz_hle::cardzones::title_records(names.map(|n| n.0));
+    let phase_before = yotikz_hle::cardzones::title_phase(id);
     let result = original(phase);
+    yotikz_hle::cardzones::title_phase(phase_before);
     yotikz_hle::cardzones::title_records(before);
+    phase_delay(id);
     result
 }
 
-/// In a build that is a profiler's client: detours the title's call of a
-/// render phase in the image at `base`, if it is a build we have it for,
-/// so the zones of the card's time are grouped by the phase whose work
-/// they are. Call before the title runs.
-pub fn render_phases(blake3_hex: &str, base: usize) {
-    if !yotikz_tracy::ON {
+/// Measurement (`YOTIKZ_PHASE_DELAY=<phase>:<us>`): after the phase records,
+/// its thread spins that long, in turns of 20 seconds on, 20 off, each
+/// change said: whether the phase's recording holds the frame back.
+fn phase_delay(id: u32) {
+    static DELAY: std::sync::OnceLock<Option<(u32, std::time::Duration, std::time::Instant)>> = std::sync::OnceLock::new();
+    static ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let Some((phase, delay, start)) = *DELAY.get_or_init(|| {
+        let value = std::env::var("YOTIKZ_PHASE_DELAY").ok()?;
+        let (phase, us) = value.split_once(':')?;
+        Some((phase.trim().parse().ok()?, std::time::Duration::from_micros(us.trim().parse().ok()?), std::time::Instant::now()))
+    }) else {
+        return;
+    };
+    if id != phase {
         return;
     }
-    const WITHOUT: &str = "the zones of the card's time are not grouped by the title's phases";
+    let on = (start.elapsed().as_secs() / 20) % 2 == 1;
+    if ON.swap(on, Ordering::Relaxed) != on {
+        tracing::info!(on, phase, us = delay.as_micros() as u64, "phase delay turn (YOTIKZ_PHASE_DELAY)");
+    }
+    if on {
+        let until = std::time::Instant::now() + delay;
+        while std::time::Instant::now() < until {
+            std::hint::spin_loop();
+        }
+    }
+}
+
+/// Detours the title's call of a render phase in the image at `base`, if
+/// it is a build we have it for: the zones of the card's time are grouped
+/// by the phase whose work they are, and the lists of some phases record
+/// in pieces (`yotikz_gpu::list`, `YOTIKZ_SPLIT`). Call before the title
+/// runs.
+pub fn render_phases(blake3_hex: &str, base: usize) {
+    const WITHOUT: &str = "the zones of the card's time are not grouped by the title's phases, no list records in pieces";
     let Some(phases) = yotikz_game::hooks::hooks(blake3_hex).and_then(|h| h.render_phases) else {
         tracing::warn!("hook: none for this build (render phases): {WITHOUT}");
         return;

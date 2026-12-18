@@ -378,6 +378,10 @@ pub(crate) struct State {
     /// address) that [`State::heap_buffers`] and [`State::view_shifts`] last
     /// asked the list about: a bind of the same takes no lock of the list's.
     heap_tables: [(u64, u64); 2],
+    /// The host list ([`HostList::id`]) and the host pipelines it holds
+    /// already (`HostList::pipeline_set`): a pipeline set again in it takes
+    /// no lock of the list's.
+    pipelines_held: (u64, crate::host::FastSet<usize>),
     /// The dynamic slots the list holds: title heap, first, count; given
     /// back when the list has run, is reset or released.
     dynamic: Vec<(usize, u32, u32)>,
@@ -430,6 +434,10 @@ pub(crate) struct State {
     scratch: Scratch,
     /// Host copies the list's draws found by address ([`Memo`]).
     memo: Memo,
+    /// The state only follows what the title sets, for the pieces of a
+    /// list recorded elsewhere to start from (`crate::list` `Split`): its
+    /// setters record nothing on the host list.
+    dry: bool,
     /// What the host list's vertex buffers and its index buffer were recorded
     /// from ([`InputKey`]); none: the next draw that reads them records them.
     input_vertex: Option<InputKey>,
@@ -2588,6 +2596,7 @@ impl State {
             sent: _,
             host_heaps,
             heap_tables,
+            pipelines_held,
             dynamic,
             held,
             live,
@@ -2603,6 +2612,7 @@ impl State {
             part,
             scratch,
             memo,
+            dry,
             input_vertex,
             input_index,
             input_copies,
@@ -2646,6 +2656,8 @@ impl State {
         *host_roots = [0; 2];
         *host_heaps = [0; 2];
         *heap_tables = [(0, 0); 2];
+        pipelines_held.0 = 0;
+        pipelines_held.1.clear();
         dynamic.reuse();
         held.reuse();
         live.end();
@@ -2662,6 +2674,7 @@ impl State {
         *part = 0;
         scratch.clear();
         memo.clear();
+        *dry = false;
         *input_vertex = None;
         *input_index = None;
         input_copies.clear();
@@ -2715,6 +2728,9 @@ impl State {
             }
             t => t,
         };
+        if self.dry {
+            return;
+        }
         // SAFETY: an open list.
         unsafe {
             list.list
@@ -2981,6 +2997,9 @@ impl State {
         if self.depth_view.is_some_and(|record| crate::resource::depth_and_unordered(record.resource)) {
             crate::resource::DEPTH_UNORDERED[1].fetch_add(1, Ordering::Relaxed);
         }
+        if self.dry {
+            return;
+        }
         self.targets_viewed(list);
     }
 
@@ -3063,28 +3082,38 @@ impl State {
     pub(crate) fn set_viewports(&mut self, list: &HostList, viewports: &[D3D12_VIEWPORT]) {
         self.viewports.clear();
         self.viewports.extend_from_slice(viewports);
-        crate::draw::viewports(list, viewports);
+        if !self.dry {
+            crate::draw::viewports(list, viewports);
+        }
     }
 
     pub(crate) fn set_scissors(&mut self, list: &HostList, rects: &[RECT]) {
         self.scissors.clear();
         self.scissors.extend_from_slice(rects);
-        crate::draw::scissors(list, rects);
+        if !self.dry {
+            crate::draw::scissors(list, rects);
+        }
     }
 
     pub(crate) fn set_blend_factor(&mut self, list: &HostList, factor: Option<&[f32; 4]>) {
         self.blend = factor.copied();
-        crate::draw::blend_factor(list, factor);
+        if !self.dry {
+            crate::draw::blend_factor(list, factor);
+        }
     }
 
     pub(crate) fn set_stencil_ref(&mut self, list: &HostList, reference: u32) {
         self.stencil = Some(reference);
-        crate::draw::stencil_ref(list, reference);
+        if !self.dry {
+            crate::draw::stencil_ref(list, reference);
+        }
     }
 
     pub(crate) fn set_depth_bounds(&mut self, list: &HostList, min: f32, max: f32) {
         self.depth_bounds = Some([min, max]);
-        crate::draw::depth_bounds(list, min, max);
+        if !self.dry {
+            crate::draw::depth_bounds(list, min, max);
+        }
     }
 
     /// Work of the layer's recorded on the host list set its own compute root signature and
@@ -3092,6 +3121,51 @@ impl State {
     pub(crate) fn host_compute_lost(&mut self) {
         self.host_pipeline = 0;
         self.host_roots[1] = 0;
+    }
+
+    /// Whether the state only follows what the title sets ([`State::dry`]).
+    pub(crate) fn set_dry(&mut self, dry: bool) {
+        self.dry = dry;
+    }
+
+    /// `into`, a cleared state, takes what the title set so far, as this
+    /// state has it: a piece of the list recorded on another host list
+    /// starts from there (`crate::list` `Split`), with its own lists,
+    /// descriptor slots and place in the order of lists, and sets it on its
+    /// host list ([`State::after_foreign`]). A transient table's list is
+    /// built anew there; the title keeps its records until the list has run.
+    pub(crate) fn fork(&self, into: &mut State) {
+        into.pipeline = self.pipeline;
+        into.heaps = self.heaps;
+        into.graphics.clone_from(&self.graphics);
+        into.compute.clone_from(&self.compute);
+        into.vertex = self.vertex;
+        into.index = self.index;
+        into.topology = self.topology;
+        into.topology_set = self.topology_set;
+        into.target_handles.clone_from(&self.target_handles);
+        into.depth_handle = self.depth_handle;
+        into.targets_set = self.targets_set;
+        into.target_views.clone_from(&self.target_views);
+        into.depth_view = self.depth_view;
+        into.viewports.clone_from(&self.viewports);
+        into.scissors.clone_from(&self.scissors);
+        into.blend = self.blend;
+        into.stencil = self.stencil;
+        into.depth_bounds = self.depth_bounds;
+        into.quad_mask = self.quad_mask;
+        for (to, from) in into.table_slots.iter_mut().zip(&self.table_slots) {
+            to.iter_mut().for_each(SlotTable::forget);
+            if to.len() < from.len() {
+                to.resize_with(from.len(), SlotTable::default);
+            }
+            for (t, f) in to.iter_mut().zip(from) {
+                (t.table, t.described) = (f.table, f.described);
+                t.built.prior = false;
+            }
+        }
+        into.upload_blocks.clear();
+        into.upload_blocks.extend(self.upload_blocks.iter().map(|b| UploadBlock { start: b.start, len: b.len, copy: None }));
     }
 
     /// `list` is a new host list that continues the title's list (it was
@@ -3514,6 +3588,7 @@ impl State {
         // Heaps first: a root signature with directly indexed heaps must be
         // set after them.
         if self.host_heaps != self.heaps {
+            let _z = yotikz_tracy::zone_fine!("bind: the host's heaps");
             let heaps: Vec<Option<ID3D12DescriptorHeap>> = self
                 .heaps
                 .iter()
@@ -3529,6 +3604,7 @@ impl State {
         }
         let root = p.root.as_raw() as usize;
         if self.host_roots[usize::from(compute)] != root {
+            let _z = yotikz_tracy::zone_fine!("bind: the host's root signature");
             // SAFETY: an open list and a live root signature.
             unsafe {
                 if compute {
@@ -3543,11 +3619,23 @@ impl State {
         // By host object: a title pipeline released and another made at its
         // address is another host pipeline (the list keeps the old one).
         if self.host_pipeline != p.pso.as_raw() as usize {
+            let _z = yotikz_tracy::zone_fine!("bind: the host's pipeline");
             // SAFETY: an open list and a live pipeline.
             unsafe { l.SetPipelineState(&p.pso) };
+            drop(_z);
+            let _z = yotikz_tracy::zone_fine!("bind: pipeline held");
             self.host_pipeline = p.pso.as_raw() as usize;
-            // The title may release the pipeline before it submits the list.
-            list.pipeline_set(&p.pso, &p.root, &p.name);
+            // The title may release the pipeline before it submits the list:
+            // the list holds it (and its root signature) from its first set
+            // until its reset, which gives the list a new number.
+            let id = list.id();
+            if self.pipelines_held.0 != id {
+                self.pipelines_held.0 = id;
+                self.pipelines_held.1.clear();
+            }
+            if self.pipelines_held.1.insert(self.host_pipeline) {
+                list.pipeline_set(&p.pso, &p.root, &p.name);
+            }
         }
         drop(_z_head);
         for stage in &p.stages {
@@ -4255,6 +4343,7 @@ impl State {
         list.note_program(|| self.program_text("dispatch"));
         #[cfg(feature = "diagnostics")]
         let recorded = self.record_before(list, true, || format!("dispatch {x}x{y}x{z}"));
+        let _z_host = yotikz_tracy::zone_fine!("dispatch: the host's Dispatch");
         match group_base(p) {
             Some((param, dword)) if x > crate::indirect::PART => {
                 // More than the host runs in one dimension: in parts.
@@ -4274,6 +4363,7 @@ impl State {
             // SAFETY: an open list with everything set.
             _ => unsafe { list.list.Dispatch(x, y, z) },
         }
+        drop(_z_host);
         #[cfg(feature = "diagnostics")]
         crate::passrec::after(list, recorded);
         #[cfg(feature = "diagnostics")]
@@ -5592,6 +5682,7 @@ impl State {
         let in_heap = entries_in(heap, table);
         let title = |k: u32| (k < in_heap).then_some(first + k);
         let handle = |k: u32| table + u64::from(k) * 32;
+        let _z_build = yotikz_tracy::zone_fine!("stand: built");
         if !stands {
             // Built from the list of the fill before at this root slot
             // ([`Built`]), where that list would stand now but for the new
@@ -5684,37 +5775,50 @@ impl State {
                 if from_before {
                     built.found[k as usize / 64] |= 1 << (k % 64);
                 }
-                let entry = match title(k).and_then(|_| bytes_word(list, host, handle(k))) {
-                    Some(word) => {
-                        built.bytes.push(k);
-                        Entry { word, owed: false, lasts: Lasts::List, own: Own::Place }
-                    }
-                    None => {
-                        let (kind, read) = (entry_kind(e), reads.has(k));
-                        // An entry made for the same record at a build before
-                        // ([`State::reused_entry`]).
-                        let key = record.filter(|_| kept.is_none() && reuse_on()).map(|r| (r, kind, read));
-                        match key.and_then(|key| self.reused_entry(list, heap_key, now, key)) {
-                            Some(entry) => {
-                                if reuse_check() {
-                                    let fresh = self.list_entry(list, title(k), host, heap_key, staged_here, handle(k), kind, read, None)?;
-                                    reuse_compared(&entry, &fresh);
-                                }
-                                REUSED[0].fetch_add(1, Ordering::Relaxed);
-                                entry
-                            }
-                            None => {
-                                let entry =
-                                    self.list_entry(list, title(k), host, heap_key, staged_here, handle(k), kind, read, kept)?;
-                                if let Some(key) = key
-                                    && entry.own == Own::None
-                                {
-                                    self.keep_entry(list, heap_key, now, key, entry);
-                                }
-                                entry
-                            }
+                let (kind, read) = (entry_kind(e), reads.has(k));
+                // An entry made for the same record at a build before
+                // ([`State::reused_entry`]): of a staged view or the null
+                // slot, or bytes named by their place (which lie there for
+                // the run, as a carried entry's).
+                let key = record.filter(|_| kept.is_none() && reuse_on()).map(|r| (r, kind, read));
+                let entry = match key.and_then(|key| self.reused_entry(list, heap_key, now, key)) {
+                    Some(entry) => {
+                        let bytes = entry.own == Own::Place;
+                        if bytes {
+                            built.bytes.push(k);
                         }
+                        if reuse_check() {
+                            let fresh = if bytes {
+                                bytes_word(list, host, handle(k)).map(|word| Entry { word, ..entry })
+                            } else {
+                                self.list_entry(list, title(k), host, heap_key, staged_here, handle(k), kind, read, None)
+                            };
+                            reuse_compared(&entry, &fresh?);
+                        }
+                        REUSED[0].fetch_add(1, Ordering::Relaxed);
+                        entry
                     }
+                    None => match title(k).and_then(|_| bytes_word(list, host, handle(k))) {
+                        Some(word) => {
+                            built.bytes.push(k);
+                            let entry = Entry { word, owed: false, lasts: Lasts::List, own: Own::Place };
+                            if let Some(key) = key {
+                                self.keep_entry(list, heap_key, now, key, entry);
+                            }
+                            entry
+                        }
+                        None => {
+                            let _z_entry = yotikz_tracy::zone_fine!("stand: entry found anew");
+                            let entry = self.list_entry(list, title(k), host, heap_key, staged_here, handle(k), kind, read, kept)?;
+                            drop(_z_entry);
+                            if let Some(key) = key
+                                && entry.own == Own::None
+                            {
+                                self.keep_entry(list, heap_key, now, key, entry);
+                            }
+                            entry
+                        }
+                    },
                 };
                 changed |= entry.word != built.words[k as usize];
                 built.words[k as usize] = entry.word;
@@ -5743,6 +5847,7 @@ impl State {
             // as a standing list's; not that of the entries found anew,
             // whose work this build did.)
         }
+        drop(_z_build);
         if built.counts.moved != now.moved {
             // Taken again by the function that built it: a word that changed
             // (a staged view's slot moved) is written with the rest anew, as
@@ -5813,6 +5918,7 @@ impl State {
         }
         // The work owed by the entries this stage reads: those it names,
         // then those the bind selects beside them.
+        let _z_work = yotikz_tracy::zone_fine!("stand: owed work");
         let mut worked = 0;
         let mut work = |state: &mut Self, built: &mut Built, k: u32| {
             let i = usize::from(built.at[k as usize]) - 1;
@@ -6794,6 +6900,7 @@ impl State {
             return false;
         }
         let len = u64::from(stride) * u64::from(max.max(1));
+        let _z_find = yotikz_tracy::zone_fine!("indirect: copies found");
         let Some(args) = self.memo.find(arguments, len, Asker::Indirect) else {
             why("arguments outside title buffers");
             return false;
@@ -6808,6 +6915,7 @@ impl State {
             },
             None => None,
         };
+        drop(_z_find);
         let Some(signature) = matches!(kind, DRAW | INDEXED | DISPATCH | MESH)
             .then(|| host_signature(kind, stride))
             .flatten()
@@ -6918,6 +7026,7 @@ impl State {
         let recorded = self.record_before(list, kind == DISPATCH, || {
             format!("indirect kind {kind} max {max} stride {stride} at {arguments:#x}{}", if parts.is_some() { " in parts" } else { "" })
         });
+        let _z_host = yotikz_tracy::zone_fine!("indirect: the host's ExecuteIndirect");
         // SAFETY: an open list with everything set; the scratch buffer and
         // host copies are kept alive by the list, and the signature is cached.
         unsafe {
@@ -6940,6 +7049,7 @@ impl State {
                 )
             }
         };
+        drop(_z_host);
         #[cfg(feature = "diagnostics")]
         crate::passrec::after(list, recorded);
         #[cfg(feature = "diagnostics")]

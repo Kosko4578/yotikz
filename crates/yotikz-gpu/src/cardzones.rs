@@ -156,6 +156,25 @@ pub fn title_records(what: Option<&'static str>) -> Option<&'static str> {
     SCOPE.replace(what)
 }
 
+thread_local! {
+    /// The title's render phase this thread records, by number
+    /// ([`title_phase`]); `u32::MAX`: none.
+    static PHASE: std::cell::Cell<u32> = const { std::cell::Cell::new(u32::MAX) };
+}
+
+/// The title's render phase this thread records from now on, by its
+/// number (none: `u32::MAX`), and the one it recorded before (the hook of
+/// the title's call of a phase, `apps/yotikz` `hooks`): lists reset in
+/// some phases record in pieces (`crate::list`).
+pub fn title_phase(id: u32) -> u32 {
+    PHASE.replace(id)
+}
+
+/// The title's render phase this thread records ([`title_phase`]).
+pub(crate) fn phase() -> u32 {
+    PHASE.get()
+}
+
 /// The timestamps of a list and where they are read.
 struct Stamps {
     heap: ID3D12QueryHeap,
