@@ -2234,6 +2234,24 @@ fn dropped(pipeline: usize) {
 /// Dispatches run on the host so far.
 static DISPATCHED: AtomicU64 = AtomicU64::new(0);
 
+/// `YOTIKZ_DISPATCH_PROBE=<text>`: the group counts of direct dispatches of the
+/// pipelines whose name holds the text, one in 64 logged (to compare a program's work
+/// between builds).
+/// An indirect dispatch logs zeros.
+fn dispatch_probe(name: &str, groups: [u32; 3]) {
+    static SEEN: AtomicU64 = AtomicU64::new(0);
+    let Some(probe) = probe() else { return };
+    if name.contains(probe) && SEEN.fetch_add(1, Ordering::Relaxed) % 64 == 0 {
+        tracing::info!(name, x = groups[0], y = groups[1], z = groups[2], "dispatch probe");
+    }
+}
+
+/// The text of `YOTIKZ_DISPATCH_PROBE` ([`dispatch_probe`]).
+fn probe() -> Option<&'static str> {
+    static PROBE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    PROBE.get_or_init(|| std::env::var("YOTIKZ_DISPATCH_PROBE").ok()).as_deref()
+}
+
 pub(crate) fn dispatched() -> u64 {
     DISPATCHED.load(Ordering::Relaxed)
 }
@@ -4194,6 +4212,7 @@ impl State {
         }
         let asked = [x, y, z];
         let [x, y, z] = if threads { groups_of(p, asked) } else { asked };
+        dispatch_probe(&p.name, [x, y, z]);
         #[cfg(feature = "diagnostics")]
         if threads {
             let all = |n: [u32; 3]| n.iter().map(|n| u64::from(*n)).product();
@@ -6844,6 +6863,9 @@ impl State {
         });
         #[cfg(not(feature = "diagnostics"))]
         list.note_program(|| self.program_text("indirect"));
+        if kind == DISPATCH && probe().is_some() {
+            dispatch_probe(&self.program_text("indirect"), [0; 3]);
+        }
         #[cfg(feature = "diagnostics")]
         self.draw_bytes(
             list,
