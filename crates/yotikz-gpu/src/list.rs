@@ -138,6 +138,9 @@ struct List {
     /// reset named; `played`, a submission recorded the tape since.
     deferring: bool,
     tape: Vec<Cmd>,
+    /// What the tape weighs against [`small_calls`]: a call each, more for
+    /// a draw or dispatch ([`heavy`]).
+    weight: usize,
     start: This,
     played: bool,
     /// The last reset deferred the list.
@@ -170,12 +173,32 @@ fn tape<'a>(this: This) -> Option<&'a mut Vec<Cmd>> {
     if !list.deferring {
         return None;
     }
-    if list.tape.len() >= small_calls() {
+    if list.weight >= small_calls() {
         materialize(this);
         return None;
     }
+    list.weight += 1;
     Some(&mut list.tape)
 }
+
+/// A draw or dispatch about to be kept by list `this` ([`tape`]) weighs
+/// [`DRAW_WEIGHT`] calls: recorded at the submission, on the thread that
+/// submits, each costs what many other calls do (a car capture: the
+/// small lists' recording took a third of that thread, the card waiting).
+#[inline]
+fn heavy(this: This) {
+    if this.is_null() {
+        return;
+    }
+    // SAFETY: as in [`tape`].
+    let list = unsafe { &mut *this.cast_mut().cast::<List>() };
+    if list.deferring {
+        list.weight += DRAW_WEIGHT - 1;
+    }
+}
+
+/// What a draw or dispatch weighs in a tape ([`heavy`]).
+const DRAW_WEIGHT: usize = 8;
 
 // Small lists recorded where they are submitted. Each title list recorded
 // into a host list of its own, and a host list on the card costs its start
@@ -510,10 +533,13 @@ pub(crate) fn play(lists: &[This]) -> Option<Played> {
     // The open host list small lists go into now: a title list's or a
     // player's.
     let mut ahead: Option<This> = None;
+    // Each open host list with the small lists recorded at its end, and
+    // whether the first is a player taken for them: recorded after the
+    // loop, the groups at once on several threads (one in a car took a
+    // third of the submitting thread recorded one after another).
+    let mut groups: Vec<(This, Vec<(This, bool)>)> = Vec::new();
     let end = |ahead: &mut Option<This>| {
-        if let Some(at) = ahead.take() {
-            close_open(at);
-        }
+        *ahead = None;
     };
     // Lists named twice, and the players they recorded into.
     let mut twice: Vec<(This, This)> = Vec::new();
@@ -536,6 +562,7 @@ pub(crate) fn play(lists: &[This]) -> Option<Played> {
                 close_open(l);
             } else {
                 ahead = Some(l);
+                groups.push((l, Vec::new()));
             }
             played.lists.push(l);
             continue;
@@ -566,7 +593,9 @@ pub(crate) fn play(lists: &[This]) -> Option<Played> {
         let into = ahead.filter(|&a| !named_again && unsafe { (*a.cast::<List>()).kind } == list.kind);
         small += 1;
         if let Some(a) = into {
-            append(a, l, false);
+            if let Some(g) = groups.last_mut().filter(|g| g.0 == a) {
+                g.1.push((l, false));
+            }
             continue;
         }
         end(&mut ahead);
@@ -584,19 +613,59 @@ pub(crate) fn play(lists: &[This]) -> Option<Played> {
         let at: This = std::ptr::from_ref::<List>(&p).cast();
         played.lists.push(at);
         played.players.push(p);
-        append(at, l, true);
+        groups.push((at, vec![(l, true)]));
         if named_again {
             twice.push((l, at));
-            close_open(at);
         } else {
             ahead = Some(at);
         }
     }
-    end(&mut ahead);
+    record_groups(&groups);
     PLAYED[0].fetch_add(small, std::sync::atomic::Ordering::Relaxed);
     PLAYED[1].fetch_add(made, std::sync::atomic::Ordering::Relaxed);
     Some(played)
 }
+
+/// Records each group of [`play`] (an open host list, then the small lists
+/// to go at its end) and closes its host list: the groups at once, on up to
+/// [`GROUP_THREADS`] threads with this one, each in its order.
+fn record_groups(groups: &[(This, Vec<(This, bool)>)]) {
+    let run = |(into, items): &(This, Vec<(This, bool)>)| {
+        for &(title, fresh) in items {
+            append(*into, title, fresh);
+        }
+        close_open(*into);
+    };
+    let busy = groups.iter().filter(|g| !g.1.is_empty()).count();
+    if busy < 2 {
+        groups.iter().for_each(run);
+        return;
+    }
+    /// The groups for the threads: each is touched by the one that takes
+    /// it, and all are done before this call returns.
+    struct Shared<'a>(&'a [(This, Vec<(This, bool)>)]);
+    // SAFETY: see above; the lists are ours and free-threaded on the host.
+    unsafe impl Sync for Shared<'_> {}
+    let shared = Shared(groups);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let work = || {
+        let shared = &shared;
+        loop {
+            let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let Some(g) = shared.0.get(i) else { break };
+            run(g);
+        }
+    };
+    std::thread::scope(|scope| {
+        for _ in 1..busy.min(GROUP_THREADS) {
+            scope.spawn(work);
+        }
+        work();
+    });
+}
+
+/// The most threads [`record_groups`] records on, this one with them.
+const GROUP_THREADS: usize = 4;
 
 /// One part of a title list cut at its waits: the waits the queue stands
 /// at, then the host list that runs once they are met.
@@ -1309,6 +1378,7 @@ fn blank(kind: u32, host: Option<crate::host::HostList>, pipeline: This) -> Box<
         syncs: std::sync::atomic::AtomicU32::new(0),
         deferring: false,
         tape: Vec::new(),
+        weight: 0,
         start: pipeline,
         played: false,
         start_deferred: false,
@@ -1387,6 +1457,7 @@ extern "system" fn reset(this: This, allocator: This, pipeline: This) -> HRESULT
             spare_again(state);
         }
         list.tape.clear();
+        list.weight = 0;
         list.played = false;
         list.start = pipeline;
         list.deferring = list.host.is_some() && merging();
@@ -2902,6 +2973,7 @@ mod state {
     ) {
         let _zone = yotikz_tracy::zone_fine!("list: draw");
         super::count_draw();
+        super::heavy(this);
         now_or_later(this, move |p| {
             with_state(p, |list, s| s.draw(list, vertices, instances, first, first_instance))
         });
@@ -2909,11 +2981,13 @@ mod state {
     pub(super) extern "system" fn dispatch(this: This, x: u32, y: u32, z: u32) {
         let _zone = yotikz_tracy::zone_fine!("list: dispatch");
         super::count_dispatch();
+        super::heavy(this);
         now_or_later(this, move |p| with_state(p, |list, s| s.dispatch(list, x, y, z, false)));
     }
     /// `DispatchX`; `threads`: x, y and z count threads.
     pub(super) fn dispatch_x(this: This, x: u32, y: u32, z: u32, threads: bool) {
         super::count_dispatch();
+        super::heavy(this);
         now_or_later(this, move |p| with_state(p, |list, s| s.dispatch(list, x, y, z, threads)));
     }
     /// `DispatchMesh(x, y, z)` (the PC method of List6); the title's mesh
@@ -2925,6 +2999,7 @@ mod state {
             static ONCE: std::sync::Once = std::sync::Once::new();
             ONCE.call_once(|| tracing::warn!(x, y, z, "mesh dispatches: one with y or z groups; only x is run (said once)"));
         }
+        super::heavy(this);
         now_or_later(this, move |p| with_state(p, |list, s| s.dispatch_mesh(list, x)));
     }
     /// `DispatchMeshX(x, flags, indirect arguments, payload)`.
@@ -2944,6 +3019,7 @@ mod state {
             ONCE.call_once(|| tracing::warn!("mesh dispatches: an indirect one dropped (said once)"));
             return;
         }
+        super::heavy(this);
         now_or_later(this, move |p| with_state(p, |list, s| s.dispatch_mesh(list, x)));
     }
     pub(super) extern "system" fn draw_indexed(
@@ -2956,6 +3032,7 @@ mod state {
     ) {
         let _zone = yotikz_tracy::zone_fine!("list: draw");
         super::count_draw();
+        super::heavy(this);
         now_or_later(this, move |p| {
             with_state(p, |list, s| s.draw_indexed(list, indices, instances, first, base, first_instance))
         });
@@ -2987,6 +3064,7 @@ extern "system" fn execute_indirect(
 ) {
     let _zone = yotikz_tracy::zone_fine!("list: ExecuteIndirect");
     count_draw();
+    heavy(this);
     if let Some(tape) = tape(this) {
         tape.push(Box::new(move |p| indirect(p, signature, max, arguments, offset, count, count_offset)));
         return;
