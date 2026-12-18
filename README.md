@@ -126,7 +126,9 @@ Releases are numbered since v2.5: [all releases](https://github.com/Kosko4578/yo
   space, video memory and RAM. A missing file stops PLAY with what to do.
 - **Report an issue:** a GitHub issue already written with your PC, settings and the end of the
   log, the whole log copied to paste.
-- **Multiplayer:** the `mods` folder and ReVIved-MP's settings, a click away.
+- **Mods:** drop a mod's `.dll`, `.asi` or `.zip` on the window (or choose it) and it goes into
+  the `mods` folder; each mod has its switch to turn it off without deleting it, and **Browse
+  mods** opens a site of mods. ReVIved-MP's multiplayer settings are a click away there too.
 - A settings page holds every option, saved at once.
 - The window can be resized and maximized, and takes a background picture of yours: choose
   one, or drop it on the window.

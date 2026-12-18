@@ -1846,21 +1846,6 @@ zh 此电脑内存为 {0} GB：游戏需要 16 GB。请关闭其他程序。
 
 # --- Multiplayer, report, about -----------------------------------------------------------------
 
-= Play with others, through ReVIved-MP.
-fr Jouez avec d'autres, grâce à ReVIved-MP.
-de Spiele mit anderen, über ReVIved-MP.
-es Juega con otros, mediante ReVIved-MP.
-it Gioca con altri, tramite ReVIved-MP.
-pt Jogue com outras pessoas pelo ReVIved-MP.
-pl Graj z innymi dzięki ReVIved-MP.
-ru Играйте с другими через ReVIved-MP.
-uk Грайте з іншими через ReVIved-MP.
-tr ReVIved-MP ile başkalarıyla oynayın.
-nl Speel met anderen, via ReVIved-MP.
-ja ReVIved-MP でほかの人と遊べます。
-ko ReVIved-MP로 다른 사람과 함께 플레이하세요.
-zh 通过 ReVIved-MP 与他人一起玩。
-
 = Not installed
 fr Non installé
 de Nicht installiert
@@ -3067,21 +3052,6 @@ ja 設定を編集
 ko 설정 편집
 zh 编辑其设置
 
-= A community multiplayer project, free software (GPL-3.0), made by its own team, with its own servers. Yotikz loads the mods of its mods folder, as larp did: put ReVIved-MP's revived.dll there (from its page), then set the server to join and your name in its settings. Its problems are its team's: report them on its page.
-fr Un projet multijoueur communautaire, logiciel libre (GPL-3.0), fait par sa propre équipe, avec ses propres serveurs. Yotikz charge les mods de son dossier mods, comme le faisait larp : mettez-y le revived.dll de ReVIved-MP (depuis sa page), puis réglez le serveur à rejoindre et votre nom dans ses réglages. Ses problèmes relèvent de son équipe : signalez-les sur sa page.
-de Ein Mehrspielerprojekt der Community, freie Software (GPL-3.0), von einem eigenen Team, mit eigenen Servern. Yotikz lädt die Mods aus seinem mods-Ordner, wie larp es tat: Leg die revived.dll von ReVIved-MP dort ab (von seiner Seite) und trag dann in seinen Einstellungen den Server und deinen Namen ein. Seine Probleme betreffen sein Team: Melde sie auf seiner Seite.
-es Un proyecto multijugador de la comunidad, software libre (GPL-3.0), hecho por su propio equipo, con sus propios servidores. Yotikz carga los mods de su carpeta mods, como hacía larp: pon allí el revived.dll de ReVIved-MP (desde su página) y luego indica en sus ajustes el servidor al que unirte y tu nombre. Sus problemas son de su equipo: infórmalos en su página.
-it Un progetto multigiocatore della community, software libero (GPL-3.0), creato dal suo team, con server propri. Yotikz carica le mod della sua cartella mods, come faceva larp: mettici il revived.dll di ReVIved-MP (dalla sua pagina), poi imposta nelle sue impostazioni il server a cui unirti e il tuo nome. I suoi problemi spettano al suo team: segnalali sulla sua pagina.
-pt Um projeto multijogador da comunidade, software livre (GPL-3.0), feito pela própria equipe, com servidores próprios. O Yotikz carrega os mods da pasta mods, como o larp fazia: coloque lá o revived.dll do ReVIved-MP (pela página dele) e depois defina nas configurações o servidor para entrar e o seu nome. Os problemas dele são da equipe dele: relate-os na página dele.
-pl Społecznościowy projekt wieloosobowy, wolne oprogramowanie (GPL-3.0), tworzony przez własny zespół, z własnymi serwerami. Yotikz wczytuje mody ze swojego folderu mods, tak jak larp: umieść tam revived.dll z ReVIved-MP (z jego strony), a potem ustaw w jego ustawieniach serwer i swoją nazwę. Jego problemy należą do jego zespołu: zgłaszaj je na jego stronie.
-ru Многопользовательский проект сообщества, свободное ПО (GPL-3.0), его делает своя команда, со своими серверами. Yotikz загружает моды из своей папки mods, как это делал larp: положите туда revived.dll из ReVIved-MP (с его страницы), затем укажите в его настройках сервер и своё имя. Его проблемы — забота его команды: сообщайте о них на его странице.
-uk Багатокористувацький проєкт спільноти, вільне ПЗ (GPL-3.0), його робить власна команда, зі своїми серверами. Yotikz завантажує моди зі своєї папки mods, як це робив larp: покладіть туди revived.dll з ReVIved-MP (з його сторінки), потім вкажіть у його налаштуваннях сервер і своє ім'я. Його проблеми — справа його команди: повідомляйте про них на його сторінці.
-tr Topluluğun çok oyunculu projesi, özgür yazılım (GPL-3.0), kendi ekibi tarafından yapılıyor ve kendi sunucuları var. Yotikz, larp gibi mods klasöründeki modları yükler: ReVIved-MP'nin revived.dll dosyasını (sayfasından) oraya koyun, sonra ayarlarında katılacağınız sunucuyu ve adınızı girin. Sorunları kendi ekibine aittir: onları sayfasında bildirin.
-nl Een multiplayerproject van de community, vrije software (GPL-3.0), gemaakt door een eigen team, met eigen servers. Yotikz laadt de mods uit zijn map mods, zoals larp deed: zet de revived.dll van ReVIved-MP daar (van de pagina) en stel daarna in de instellingen de server en je naam in. Problemen ermee zijn voor dat team: meld ze op de pagina.
-ja 独自のチームが作り、独自のサーバーを持つ、コミュニティのマルチプレイ プロジェクトです (自由ソフトウェア、GPL-3.0)。Yotikz は larp と同じく mods フォルダーの Mod を読み込みます。ReVIved-MP の revived.dll (そのページから入手) をそこに置き、設定で参加するサーバーと名前を指定してください。不具合はそのチームの担当です。そのページで報告してください。
-ko 자체 팀이 만들고 자체 서버를 운영하는 커뮤니티 멀티플레이 프로젝트입니다(자유 소프트웨어, GPL-3.0). Yotikz는 larp처럼 mods 폴더의 모드를 불러옵니다. ReVIved-MP의 revived.dll(해당 페이지에서 받기)을 그곳에 넣고, 설정에서 접속할 서버와 이름을 지정하세요. 문제는 해당 팀의 몫이니 그 페이지에 신고하세요.
-zh 一个社区多人游戏项目，自由软件（GPL-3.0），由其独立团队制作，拥有自己的服务器。Yotikz 会像 larp 一样加载其 mods 文件夹中的模组：把 ReVIved-MP 的 revived.dll（从其页面获取）放进去，然后在其设置中填写要加入的服务器和你的名字。它的问题由其团队负责：请在其页面上报告。
-
 = The graphics card was reset during the game: the next start is without frame generation, once.
 fr La carte graphique a été réinitialisée pendant la partie : le prochain lancement se fera sans génération d'images, une fois.
 de Die Grafikkarte wurde während des Spiels zurückgesetzt: Der nächste Start erfolgt einmal ohne Bildgenerierung.
@@ -3651,3 +3621,258 @@ nl ook de voortgang van de update en de fouten
 ja アップデートの進行状況やエラーも
 ko 업데이트 진행 상황과 오류까지
 zh 包括更新进度和错误提示
+
+= Mods
+fr Mods
+de Mods
+es Mods
+it Mod
+pt Mods
+pl Mody
+ru Моды
+uk Моди
+tr Modlar
+nl Mods
+ja MOD
+ko 모드
+zh 模组
+
+= Find mods, drop them here, play.
+fr Trouvez des mods, déposez-les ici, jouez.
+de Mods finden, hier ablegen, spielen.
+es Encuentra mods, suéltalos aquí y juega.
+it Trova le mod, trascinale qui, gioca.
+pt Encontre mods, solte-os aqui e jogue.
+pl Znajdź mody, upuść je tutaj, graj.
+ru Найдите моды, перетащите их сюда, играйте.
+uk Знайдіть моди, перетягніть їх сюди, грайте.
+tr Mod bulun, buraya bırakın, oynayın.
+nl Vind mods, sleep ze hierheen, speel.
+ja MOD を見つけて、ここにドロップして、プレイ。
+ko 모드를 찾아 여기에 놓고 플레이하세요.
+zh 找到模组，拖到这里，开玩。
+
+= Add a mod
+fr Ajouter un mod
+de Einen Mod hinzufügen
+es Añadir un mod
+it Aggiungi una mod
+pt Adicionar um mod
+pl Dodaj mod
+ru Добавить мод
+uk Додати мод
+tr Mod ekle
+nl Een mod toevoegen
+ja MOD を追加
+ko 모드 추가
+zh 添加模组
+
+= Drop its .dll, .asi or .zip on this window, or choose it: it loads at the next PLAY.
+fr Déposez son .dll, .asi ou .zip sur cette fenêtre, ou choisissez-le : il se charge au prochain JOUER.
+de Legen Sie seine .dll, .asi oder .zip auf dieses Fenster oder wählen Sie sie aus: Er wird beim nächsten SPIELEN geladen.
+es Suelta su .dll, .asi o .zip en esta ventana, o elígelo: se carga al próximo JUGAR.
+it Trascina il suo .dll, .asi o .zip su questa finestra, o sceglilo: si carica al prossimo GIOCA.
+pt Solte o .dll, .asi ou .zip nesta janela, ou escolha-o: ele carrega no próximo JOGAR.
+pl Upuść jego .dll, .asi lub .zip na to okno albo go wybierz: wczyta się przy następnym GRAJ.
+ru Перетащите его .dll, .asi или .zip на это окно или выберите его: он загрузится при следующем запуске ИГРАТЬ.
+uk Перетягніть його .dll, .asi або .zip на це вікно або виберіть його: він завантажиться під час наступного запуску ГРАТИ.
+tr .dll, .asi veya .zip dosyasını bu pencereye bırakın ya da seçin: bir sonraki OYNA'da yüklenir.
+nl Sleep de .dll, .asi of .zip op dit venster, of kies hem: hij laadt bij de volgende keer SPELEN.
+ja .dll、.asi、.zip をこのウィンドウにドロップするか選択してください。次のプレイで読み込まれます。
+ko .dll, .asi 또는 .zip 파일을 이 창에 놓거나 선택하세요. 다음 플레이 때 불러옵니다.
+zh 把它的 .dll、.asi 或 .zip 拖到此窗口，或选择它：下次开始游戏时加载。
+
+= Browse mods
+fr Parcourir les mods
+de Mods durchsuchen
+es Explorar mods
+it Sfoglia le mod
+pt Explorar mods
+pl Przeglądaj mody
+ru Обзор модов
+uk Огляд модів
+tr Modlara göz at
+nl Mods bekijken
+ja MOD を探す
+ko 모드 둘러보기
+zh 浏览模组
+
+= Choose a mod
+fr Choisir un mod
+de Mod auswählen
+es Elegir un mod
+it Scegli una mod
+pt Escolher um mod
+pl Wybierz mod
+ru Выбрать мод
+uk Вибрати мод
+tr Mod seç
+nl Mod kiezen
+ja MOD を選択
+ko 모드 선택
+zh 选择模组
+
+= Installed mods
+fr Mods installés
+de Installierte Mods
+es Mods instalados
+it Mod installate
+pt Mods instalados
+pl Zainstalowane mody
+ru Установленные моды
+uk Встановлені моди
+tr Yüklü modlar
+nl Geïnstalleerde mods
+ja インストール済みの MOD
+ko 설치된 모드
+zh 已安装的模组
+
+= No mod yet
+fr Aucun mod pour l'instant
+de Noch keine Mods
+es Aún no hay mods
+it Ancora nessuna mod
+pt Nenhum mod ainda
+pl Brak modów
+ru Модов пока нет
+uk Модів поки немає
+tr Henüz mod yok
+nl Nog geen mods
+ja MOD はまだありません
+ko 아직 모드가 없습니다
+zh 还没有模组
+
+= Drop one on this window, or browse the mods site.
+fr Déposez-en un sur cette fenêtre, ou parcourez le site des mods.
+de Legen Sie einen auf dieses Fenster oder durchsuchen Sie die Mod-Seite.
+es Suelta uno en esta ventana o explora el sitio de mods.
+it Trascinane una su questa finestra, o sfoglia il sito delle mod.
+pt Solte um nesta janela ou explore o site de mods.
+pl Upuść jakiś na to okno albo przejrzyj stronę z modami.
+ru Перетащите мод на это окно или откройте сайт модов.
+uk Перетягніть мод на це вікно або відкрийте сайт модів.
+tr Bu pencereye bir tane bırakın ya da mod sitesine göz atın.
+nl Sleep er een op dit venster, of bekijk de modsite.
+ja このウィンドウにドロップするか、MOD サイトを探してください。
+ko 이 창에 하나를 놓거나 모드 사이트를 둘러보세요.
+zh 拖一个到此窗口，或浏览模组网站。
+
+= {0} more: open the mods folder to see them all
+fr {0} de plus : ouvrez le dossier des mods pour tous les voir
+de {0} weitere: Öffnen Sie den Mod-Ordner, um alle zu sehen
+es {0} más: abre la carpeta de mods para verlos todos
+it Altre {0}: apri la cartella delle mod per vederle tutte
+pt Mais {0}: abra a pasta de mods para ver todos
+pl Jeszcze {0}: otwórz folder modów, aby zobaczyć wszystkie
+ru Ещё {0}: откройте папку модов, чтобы увидеть все
+uk Ще {0}: відкрийте папку модів, щоб побачити всі
+tr {0} tane daha: hepsini görmek için mod klasörünü açın
+nl Nog {0}: open de modmap om ze allemaal te zien
+ja ほか {0} 件: MOD フォルダーを開くとすべて表示されます
+ko {0}개 더: 모드 폴더를 열어 모두 보세요
+zh 还有 {0} 个：打开模组文件夹查看全部
+
+= {0} added: it loads at the next PLAY
+fr {0} ajouté : il se charge au prochain JOUER
+de {0} hinzugefügt: Er wird beim nächsten SPIELEN geladen
+es {0} añadido: se carga al próximo JUGAR
+it {0} aggiunta: si carica al prossimo GIOCA
+pt {0} adicionado: carrega no próximo JOGAR
+pl Dodano {0}: wczyta się przy następnym GRAJ
+ru {0} добавлен: загрузится при следующем запуске ИГРАТЬ
+uk {0} додано: завантажиться під час наступного запуску ГРАТИ
+tr {0} eklendi: bir sonraki OYNA'da yüklenir
+nl {0} toegevoegd: laadt bij de volgende keer SPELEN
+ja {0} を追加しました。次のプレイで読み込まれます
+ko {0} 추가됨: 다음 플레이 때 불러옵니다
+zh 已添加 {0}：下次开始游戏时加载
+
+= {0} mods added: they load at the next PLAY
+fr {0} mods ajoutés : ils se chargent au prochain JOUER
+de {0} Mods hinzugefügt: Sie werden beim nächsten SPIELEN geladen
+es {0} mods añadidos: se cargan al próximo JUGAR
+it {0} mod aggiunte: si caricano al prossimo GIOCA
+pt {0} mods adicionados: carregam no próximo JOGAR
+pl Dodano modów: {0}; wczytają się przy następnym GRAJ
+ru Добавлено модов: {0}; загрузятся при следующем запуске ИГРАТЬ
+uk Додано модів: {0}; завантажаться під час наступного запуску ГРАТИ
+tr {0} mod eklendi: bir sonraki OYNA'da yüklenir
+nl {0} mods toegevoegd: ze laden bij de volgende keer SPELEN
+ja {0} 個の MOD を追加しました。次のプレイで読み込まれます
+ko 모드 {0}개 추가됨: 다음 플레이 때 불러옵니다
+zh 已添加 {0} 个模组：下次开始游戏时加载
+
+= No mod could be added from {0}
+fr Aucun mod n'a pu être ajouté depuis {0}
+de Aus {0} konnte kein Mod hinzugefügt werden
+es No se pudo añadir ningún mod desde {0}
+it Nessuna mod aggiunta da {0}
+pt Nenhum mod pôde ser adicionado de {0}
+pl Nie udało się dodać żadnego moda z {0}
+ru Из {0} не удалось добавить ни одного мода
+uk З {0} не вдалося додати жодного мода
+tr {0} içinden hiç mod eklenemedi
+nl Er kon geen mod worden toegevoegd uit {0}
+ja {0} から MOD を追加できませんでした
+ko {0}에서 모드를 추가할 수 없었습니다
+zh 无法从 {0} 添加模组
+
+= {0} turned off: the game starts without it
+fr {0} désactivé : le jeu démarre sans lui
+de {0} deaktiviert: Das Spiel startet ohne ihn
+es {0} desactivado: el juego se inicia sin él
+it {0} disattivata: il gioco parte senza
+pt {0} desativado: o jogo inicia sem ele
+pl Wyłączono {0}: gra uruchomi się bez niego
+ru {0} отключён: игра запустится без него
+uk {0} вимкнено: гра запуститься без нього
+tr {0} kapatıldı: oyun onsuz başlar
+nl {0} uitgezet: het spel start zonder
+ja {0} をオフにしました。ゲームはこれなしで起動します
+ko {0} 끔: 게임이 이 모드 없이 시작됩니다
+zh 已关闭 {0}：游戏将不加载它
+
+= {0} turned on
+fr {0} activé
+de {0} aktiviert
+es {0} activado
+it {0} attivata
+pt {0} ativado
+pl Włączono {0}
+ru {0} включён
+uk {0} увімкнено
+tr {0} açıldı
+nl {0} aangezet
+ja {0} をオンにしました
+ko {0} 켬
+zh 已开启 {0}
+
+= {0} could not be changed: is the game running?
+fr {0} n'a pas pu être modifié : le jeu est-il lancé ?
+de {0} konnte nicht geändert werden: Läuft das Spiel?
+es No se pudo cambiar {0}: ¿está el juego en marcha?
+it Impossibile modificare {0}: il gioco è avviato?
+pt Não foi possível alterar {0}: o jogo está aberto?
+pl Nie udało się zmienić {0}: czy gra jest uruchomiona?
+ru Не удалось изменить {0}: игра запущена?
+uk Не вдалося змінити {0}: гру запущено?
+tr {0} değiştirilemedi: oyun açık mı?
+nl {0} kon niet worden gewijzigd: draait het spel?
+ja {0} を変更できませんでした。ゲームが起動中ではありませんか？
+ko {0}을(를) 바꿀 수 없었습니다. 게임이 실행 중인가요?
+zh 无法更改 {0}：游戏是否正在运行？
+
+= A community multiplayer project (GPL-3.0) with its own team and servers: put its revived.dll in the mods (from its page), then set the server and your name in its settings.
+fr Un projet multijoueur communautaire (GPL-3.0), avec sa propre équipe et ses serveurs : mettez son revived.dll dans les mods (depuis sa page), puis réglez le serveur et votre nom dans ses réglages.
+de Ein Community-Mehrspielerprojekt (GPL-3.0) mit eigenem Team und eigenen Servern: Legen Sie seine revived.dll zu den Mods (von seiner Seite) und stellen Sie dann Server und Namen in seinen Einstellungen ein.
+es Un proyecto multijugador de la comunidad (GPL-3.0) con su propio equipo y servidores: pon su revived.dll en los mods (desde su página) y luego ajusta el servidor y tu nombre en sus ajustes.
+it Un progetto multigiocatore della community (GPL-3.0) con il suo team e i suoi server: metti il suo revived.dll tra le mod (dalla sua pagina), poi imposta server e nome nelle sue impostazioni.
+pt Um projeto multijogador da comunidade (GPL-3.0) com equipe e servidores próprios: coloque o revived.dll nos mods (pela página dele) e depois defina o servidor e seu nome nas configurações dele.
+pl Społecznościowy projekt wieloosobowy (GPL-3.0) z własnym zespołem i serwerami: włóż jego revived.dll do modów (z jego strony), a potem ustaw serwer i swoją nazwę w jego ustawieniach.
+ru Сообщественный мультиплеерный проект (GPL-3.0) со своей командой и серверами: положите его revived.dll в моды (с его страницы), затем укажите сервер и своё имя в его настройках.
+uk Спільнотний мультиплеєрний проєкт (GPL-3.0) із власною командою та серверами: покладіть його revived.dll у моди (з його сторінки), потім укажіть сервер і своє ім'я в його налаштуваннях.
+tr Kendi ekibi ve sunucuları olan bir topluluk çok oyunculu projesi (GPL-3.0): revived.dll dosyasını (sayfasından) modlara koyun, sonra ayarlarında sunucuyu ve adınızı girin.
+nl Een multiplayerproject van de community (GPL-3.0) met een eigen team en servers: zet de revived.dll bij de mods (van de pagina), en stel daarna de server en je naam in bij de instellingen.
+ja 独自のチームとサーバーを持つコミュニティのマルチプレイヤープロジェクト（GPL-3.0）です。ページから入手した revived.dll を MOD に入れ、設定でサーバーと名前を指定してください。
+ko 자체 팀과 서버를 갖춘 커뮤니티 멀티플레이 프로젝트(GPL-3.0)입니다. 페이지에서 받은 revived.dll을 모드에 넣은 뒤 설정에서 서버와 이름을 지정하세요.
+zh 一个拥有自己团队和服务器的社区多人项目（GPL-3.0）：把（从其页面获取的）revived.dll 放进模组，然后在其设置中填写服务器和你的名字。

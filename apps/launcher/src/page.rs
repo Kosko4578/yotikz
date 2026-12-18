@@ -34,6 +34,8 @@ const PAGE_MS: f32 = 260.0;
 pub(crate) const REPOSITORY: &str = "https://github.com/Kosko4578/yotikz";
 pub(crate) const CREDITS: &str = "https://github.com/Kosko4578/yotikz/blob/main/CREDITS.md";
 pub(crate) const REVIVED: &str = "https://github.com/ReVIvedMP/ReVIved-MP";
+/// The site the Mods tab's "Browse mods" opens.
+pub(crate) const MODS_SITE: &str = "https://portwatch-vi.xyz/mods/";
 
 /// The launcher's colours (`0xRRGGBB`) and see-through shares, as Apple's systems have theirs:
 /// greys rather than black, a blue for what is clicked, and the usual green, orange and red for
@@ -149,7 +151,7 @@ pub(crate) const TABS: [(View, &str); 8] = [
     (View::Settings, "Settings"),
     (View::Saves, "Saves"),
     (View::Check, "Check"),
-    (View::Multiplayer, "Multiplayer"),
+    (View::Mods, "Mods"),
     (View::Report, "Report an issue"),
     (View::Update, "Update"),
     (View::About, "About"),
@@ -407,12 +409,19 @@ pub(crate) fn targets(a: &App) -> Vec<(Hit, [i32; 4])> {
                 t.push((Hit::Download, row(5)));
             }
         }
-        View::Multiplayer => {
-            let r = single_card(w, 236);
-            t.push((Hit::Link(REVIVED), card_button(r, 0, Some(196))));
-            t.push((Hit::OpenMods, card_button(r, 1, Some(196))));
+        View::Mods => {
+            let g = mods_page(w, h, a.mods.len());
+            t.push((Hit::Link(MODS_SITE), card_button(g.add, 0, Some(46))));
+            t.push((Hit::AddMod, card_button(g.add, 1, Some(46))));
+            t.push((Hit::OpenMods, mods_folder_link(g.list)));
+            let more = a.mods.len() > g.shown;
+            for i in 0..g.shown {
+                let hit = if more && i + 1 == g.shown { Hit::OpenMods } else { Hit::ModSwitch(i) };
+                t.push((hit, mod_row(g.list, i)));
+            }
+            t.push((Hit::Link(REVIVED), card_button(g.revived, 0, Some(52))));
             if revived_installed(a) {
-                t.push((Hit::EditMod, card_button(r, 2, Some(196))));
+                t.push((Hit::EditMod, card_button(g.revived, 1, Some(52))));
             }
         }
         View::Report => {
@@ -561,7 +570,7 @@ pub(crate) fn paint(c: &mut Canvas, a: &App) {
             View::Settings => paint_settings(c, a),
             View::Saves => paint_saves(c, a),
             View::Check => paint_check(c, a),
-            View::Multiplayer => paint_multiplayer(c, a),
+            View::Mods => paint_mods(c, a),
             View::Report => paint_report(c, a),
             View::About => paint_about(c, a),
             View::Update => paint_update(c, a),
@@ -780,6 +789,17 @@ fn sidebar(c: &mut Canvas, a: &App) {
                 c.text(&n, b, 12.0, 700, 0xFFFFFF, 1.0, Align::Center);
             });
         }
+        // The mods turned on, in a grey badge that pops in as their number changes.
+        let on = a.mods.iter().filter(|m| m.on).count();
+        if *v == View::Mods && on > 0 {
+            let n = on.to_string();
+            let (since, _) = motion::changed(("badge", 2), &n, true);
+            let b = [r[2] - 38.0, mid - 10.0, r[2] - 12.0, mid + 10.0];
+            motion::pop(c, since, 0.0, ((b[0] + b[2]) / 2.0, mid), |c| {
+                c.fill(b, th.text, 0.12, 10.0);
+                c.text(&n, b, 12.0, 700, th.soft, 1.0, Align::Center);
+            });
+        }
         // A newer version found: a dot that pops in, with a ring going out of it now and then.
         if *v == View::Update && newer_release(a).is_some() {
             let (since, _) = motion::changed(("badge", 1), "newer", true);
@@ -884,11 +904,8 @@ fn icon(c: &mut Canvas, v: View, x: f32, y: f32, rgb: u32, alpha: f32) {
             c.ring(x, y, 7.5, rgb, alpha, s);
             c.polyline(&[(x - 3.6, y + 0.2), (x - 1.0, y + 2.8), (x + 3.8, y - 2.6)], 1.0, rgb, alpha, s);
         }
-        View::Multiplayer => {
-            c.ring(x - 3.6, y - 3.2, 2.8, rgb, alpha, s);
-            c.ring(x + 4.0, y - 3.2, 2.8, rgb, alpha, s);
-            c.polyline(&[(x - 8.6, y + 7.0), (x - 7.4, y + 3.0), (x - 3.6, y + 1.8), (x + 0.2, y + 3.0)], 1.0, rgb, alpha, s);
-            c.polyline(&[(x + 0.6, y + 7.0), (x + 0.8, y + 3.0), (x + 4.0, y + 1.8), (x + 7.8, y + 3.0), (x + 8.8, y + 7.0)], 1.0, rgb, alpha, s);
+        View::Mods => {
+            addons(c, rgb, alpha, x + 0.2, y + 0.6, 1.0, Some(s));
         }
         View::Report => {
             c.polygon(&[(x, y - 7.5), (x + 8.2, y + 6.8), (x - 8.2, y + 6.8)], rgb, alpha, s);
@@ -1237,7 +1254,7 @@ fn paint_check(c: &mut Canvas, a: &App) {
 
 /// The mods folder beside the launcher, where the layer loads them from (`yotikz::mods`).
 pub(crate) fn mods_folder(a: &App) -> std::path::PathBuf {
-    a.layout.here.join("mods")
+    crate::mods::folder(&a.layout.here)
 }
 
 /// Whether ReVIved-MP's DLL is in the mods folder.
@@ -1245,29 +1262,89 @@ fn revived_installed(a: &App) -> bool {
     mods_folder(a).join("revived.dll").is_file()
 }
 
-fn paint_multiplayer(c: &mut Canvas, a: &App) {
+/// The height of a mod's row on the Mods page.
+const MOD_ROW: i32 = 36;
+
+/// Where things are on the Mods page, for `count` mods: the card to add mods, the list (and how
+/// many of the mods it shows), ReVIved-MP's card.
+struct ModsPage {
+    add: [i32; 4],
+    list: [i32; 4],
+    shown: usize,
+    revived: [i32; 4],
+}
+
+fn mods_page(w: i32, h: i32, count: usize) -> ModsPage {
+    let (x0, x1) = column(w);
+    let add = [x0, CARDS_TOP, x1, CARDS_TOP + 92];
+    let top = add[3] + 16;
+    let revived_h = 120;
+    let room = ((h - 24 - revived_h - 16 - top - 64) / MOD_ROW).max(1) as usize;
+    let shown = count.min(room);
+    let body = if count == 0 { 96 } else { shown as i32 * MOD_ROW };
+    let list = [x0, top, x1, top + 52 + body + 12];
+    let revived = [x0, list[3] + 16, x1, list[3] + 16 + revived_h];
+    ModsPage { add, list, shown, revived }
+}
+
+/// Mod `i`'s row in the list.
+fn mod_row(list: [i32; 4], i: usize) -> [i32; 4] {
+    let y = list[1] + 52 + i as i32 * MOD_ROW;
+    [list[0] + 12, y, list[2] - 12, y + MOD_ROW]
+}
+
+/// The list's link to the mods folder, at its top right.
+fn mods_folder_link(list: [i32; 4]) -> [i32; 4] {
+    [list[2] - 24 - 190, list[1] + 12, list[2] - 24, list[1] + 42]
+}
+
+/// Add-ons around `(x, y)`, `s` of their size: three squares, and a fourth set apart from them
+/// as one added; filled, or drawn in lines `width` wide.
+fn addons(c: &mut Canvas, rgb: u32, alpha: f32, x: f32, y: f32, s: f32, width: Option<f32>) {
+    let squares = [(-7.5, 0.5), (0.5, 0.5), (-7.5, -7.5), (1.8, -8.8)];
+    for (dx, dy) in squares {
+        let r = [x + dx * s, y + dy * s, x + (dx + 6.6) * s, y + (dy + 6.6) * s];
+        match width {
+            Some(width) => c.outline(r, rgb, alpha, 1.6 * s, width),
+            None => c.fill(r, rgb, alpha, 1.6 * s),
+        }
+    }
+}
+
+/// An on and off switch in `r`: its knob slides and its track fills with blue as it turns on.
+fn switch(c: &mut Canvas, th: &Theme, r: Rect, on: bool, since: Instant) {
+    let k = motion::ease_out(progress(since, 0.0, 240.0));
+    let k = if on { k } else { 1.0 - k };
+    let round = (r[3] - r[1]) / 2.0;
+    c.fill(r, th.text, 0.16 * (1.0 - k), round);
+    c.fill(r, th.accent, k, round);
+    let x = lerp(r[0] + round, r[2] - round, k);
+    let mid = (r[1] + r[3]) / 2.0;
+    c.disc(x, mid + 1.0, round - 2.5, 0x000000, 0.18);
+    c.disc(x, mid, round - 2.5, 0xFFFFFF, 1.0);
+}
+
+fn paint_mods(c: &mut Canvas, a: &App) {
     let th = theme(a);
     let hover = a.hover;
-    page_heading(c, a, t("Multiplayer"), t("Play with others, through ReVIved-MP."));
-    let r = single_card(a.size.0, 236);
-    card(c, &th, r);
-    let (x, top) = (r[0] as f32, r[1] as f32);
-    c.text("ReVIved-MP", [x + 24.0, top + 18.0, x + 400.0, top + 46.0], 18.0, 800, th.text, 1.0, Align::Left);
-    // Its state, in a pill: there or not in the mods folder.
-    let installed = revived_installed(a);
-    let (state, colour) = if installed { (t("Installed"), th.success) } else { (t("Not installed"), th.warn) };
-    let width = c.text_width(state, 12.0, 700) + 28.0;
-    let pill = [x + 150.0, top + 22.0, x + 150.0 + width, top + 44.0];
-    c.fill(pill, colour, 0.14, 11.0);
-    c.text(state, pill, 12.0, 700, colour, 1.0, Align::Center);
-    button(c, &th, card_button(r, 0, Some(196)), t("Open its page"), hover == Some(Hit::Link(REVIVED)), false);
-    button(c, &th, card_button(r, 1, Some(196)), t("Open mods folder"), hover == Some(Hit::OpenMods), !installed);
-    if installed {
-        button(c, &th, card_button(r, 2, Some(196)), t("Edit its settings"), hover == Some(Hit::EditMod), true);
-    }
+    page_heading(c, a, t("Mods"), t("Find mods, drop them here, play."));
+    let g = mods_page(a.size.0, a.size.1, a.mods.len());
+
+    // Adding: a blue disc with its puzzle piece, which floats a little.
+    card(c, &th, g.add);
+    let s = f(g.add);
+    let (x, y) = (s[0] + 46.0, s[1] + 46.0);
+    motion::again();
+    let float = (ms_since(a.tab_since) / 650.0).sin() * 1.5;
+    motion::pop(c, a.tab_since, 80.0, (x, y), |c| {
+        c.disc(x, y + float, 18.0, th.accent, 1.0);
+        addons(c, th.on_accent, 1.0, x + 0.4, y + float + 0.6, 1.1, None);
+    });
+    let text_right = s[2] - 24.0 - 2.0 * 154.0 - 16.0;
+    c.text(t("Add a mod"), [s[0] + 84.0, s[1] + 20.0, text_right, s[1] + 46.0], 17.0, 700, th.text, 1.0, Align::Left);
     c.text_in(
-        t("A community multiplayer project, free software (GPL-3.0), made by its own team, with its own servers. Yotikz loads the mods of its mods folder, as larp did: put ReVIved-MP's revived.dll there (from its page), then set the server to join and your name in its settings. Its problems are its team's: report them on its page."),
-        [x + 24.0, top + 60.0, r[2] as f32 - 24.0, top + 170.0],
+        t("Drop its .dll, .asi or .zip on this window, or choose it: it loads at the next PLAY."),
+        [s[0] + 84.0, s[1] + 48.0, text_right, s[3] - 8.0],
         13.0,
         400,
         th.soft,
@@ -1275,6 +1352,111 @@ fn paint_multiplayer(c: &mut Canvas, a: &App) {
         Align::Left,
         true,
     );
+    button(c, &th, card_button(g.add, 0, Some(46)), t("Browse mods"), hover == Some(Hit::Link(MODS_SITE)), true);
+    button(c, &th, card_button(g.add, 1, Some(46)), t("Choose a mod"), hover == Some(Hit::AddMod), false);
+
+    // The mods there, each with its switch.
+    card(c, &th, g.list);
+    let l = f(g.list);
+    c.text(t("Installed mods"), [l[0] + 24.0, l[1] + 14.0, l[0] + 260.0, l[1] + 40.0], 15.0, 700, th.text, 1.0, Align::Left);
+    let count = a.mods.len().to_string();
+    let title_w = c.text_width(t("Installed mods"), 15.0, 700);
+    let pill_w = c.text_width(&count, 12.0, 700) + 18.0;
+    let pill = [l[0] + 34.0 + title_w, l[1] + 17.0, l[0] + 34.0 + title_w + pill_w, l[1] + 37.0];
+    let (since, _) = motion::changed(("mods-count", 0), &count, false);
+    motion::pop(c, a.tab_since.max(since), 120.0, ((pill[0] + pill[2]) / 2.0, (pill[1] + pill[3]) / 2.0), |c| {
+        c.fill(pill, th.accent, 0.16, 10.0);
+        c.text(&count, pill, 12.0, 700, th.accent, 1.0, Align::Center);
+    });
+    let link = f(mods_folder_link(g.list));
+    let over = hover == Some(Hit::OpenMods);
+    let ink = if over { th.accent } else { th.soft };
+    // A folder, then the link's words, at the right.
+    let words_w = c.text_width(t("Open mods folder"), 13.0, 600);
+    let fx = link[2] - words_w - 18.0;
+    let fy = (link[1] + link[3]) / 2.0;
+    c.outline([fx - 8.0, fy - 5.0, fx + 8.0, fy + 6.0], ink, 1.0, 2.0, 1.4);
+    c.line((fx - 8.0, fy - 2.0), (fx - 1.0, fy - 2.0), ink, 1.0, 1.4);
+    c.text(t("Open mods folder"), [link[2] - words_w - 4.0, link[1], link[2], link[3]], 13.0, 600, ink, 1.0, Align::Left);
+    c.fill([l[0] + 24.0, l[1] + 50.0, l[2] - 24.0, l[1] + 51.0], th.text, 0.07, 0.0);
+
+    if a.mods.is_empty() {
+        // A place to drop them, its arrow bobbing.
+        let zone = [l[0] + 24.0, l[1] + 62.0, l[2] - 24.0, l[1] + 62.0 + 80.0];
+        c.fill(zone, th.text, 0.03, 12.0);
+        c.outline(zone, th.text, 0.14, 12.0, 1.2);
+        let bob = (ms_since(a.tab_since) / 420.0).sin() * 3.0;
+        let (ax, ay) = (zone[0] + 44.0, (zone[1] + zone[3]) / 2.0);
+        c.disc(ax, ay, 20.0, th.accent, 0.12);
+        download_arrow(c, th.accent, ax, ay + bob * 0.6, 9.0, 2.0);
+        c.text(t("No mod yet"), [zone[0] + 80.0, zone[1] + 16.0, zone[2] - 16.0, zone[1] + 40.0], 14.0, 700, th.text, 1.0, Align::Left);
+        c.text(
+            t("Drop one on this window, or browse the mods site."),
+            [zone[0] + 80.0, zone[1] + 40.0, zone[2] - 16.0, zone[1] + 62.0],
+            13.0,
+            400,
+            th.soft,
+            1.0,
+            Align::Left,
+        );
+    }
+    let more = a.mods.len() - g.shown;
+    for (i, m) in a.mods.iter().take(g.shown).enumerate() {
+        let r = f(mod_row(g.list, i));
+        let mid = (r[1] + r[3]) / 2.0;
+        // The rows come in one after the other with the page.
+        motion::pop(c, a.tab_since, 160.0 + i as f32 * 50.0, (r[0] + 40.0, mid), |c| {
+            if i + 1 == g.shown && more > 0 {
+                let over = hover == Some(Hit::OpenMods);
+                let text = tf("{0} more: open the mods folder to see them all", &[&(more + 1)]);
+                c.text(&text, [r[0] + 16.0, r[1], r[2] - 12.0, r[3]], 13.0, 600, if over { th.accent } else { th.soft }, 1.0, Align::Left);
+                return;
+            }
+            if hover == Some(Hit::ModSwitch(i)) {
+                c.fill(r, th.text, 0.04, 10.0);
+            }
+            let tile = [r[0] + 12.0, mid - 13.0, r[0] + 38.0, mid + 13.0];
+            c.fill(tile, if m.on { th.accent } else { th.text }, if m.on { 0.14 } else { 0.07 }, 7.0);
+            addons(c, if m.on { th.accent } else { th.dim }, 1.0, r[0] + 25.0, mid + 0.4, 0.78, Some(1.3));
+            let ink = if m.on { th.text } else { th.soft };
+            c.text(&m.name, [r[0] + 52.0, r[1], r[2] - 140.0, r[3]], 13.0, 600, ink, 1.0, Align::Left);
+            let (since, _) = motion::changed(("mod-switch", i), if m.on { "on" } else { "off" }, false);
+            let state = if m.on { t("On") } else { t("Off") };
+            state_text(c, &th, ("mod-state", i), state, [r[2] - 130.0, r[1], r[2] - 66.0, r[3]], 12.0, 600, th.dim, Align::Right);
+            switch(c, &th, [r[2] - 56.0, mid - 12.0, r[2] - 12.0, mid + 12.0], m.on, since);
+        });
+        if i + 1 < g.shown {
+            c.fill([r[0] + 52.0, r[3], r[2] - 12.0, r[3] + 1.0], th.text, 0.05, 0.0);
+        }
+    }
+
+    // Multiplayer through ReVIved-MP, a mod with its own settings.
+    card(c, &th, g.revived);
+    let v = f(g.revived);
+    let installed = revived_installed(a);
+    c.text(t("Multiplayer"), [v[0] + 24.0, v[1] + 14.0, v[0] + 300.0, v[1] + 30.0], 11.0, 700, th.dim, 1.0, Align::Left);
+    c.text("ReVIved-MP", [v[0] + 24.0, v[1] + 30.0, v[0] + 300.0, v[1] + 54.0], 16.0, 800, th.text, 1.0, Align::Left);
+    let (state, colour) = if installed { (t("Installed"), th.success) } else { (t("Not installed"), th.warn) };
+    let name_w = c.text_width("ReVIved-MP", 16.0, 800);
+    let width = c.text_width(state, 11.0, 700) + 22.0;
+    let pill = [v[0] + 36.0 + name_w, v[1] + 32.0, v[0] + 36.0 + name_w + width, v[1] + 52.0];
+    c.fill(pill, colour, 0.14, 10.0);
+    c.text(state, pill, 11.0, 700, colour, 1.0, Align::Center);
+    let k = if installed { 2 } else { 1 };
+    c.text_in(
+        t("A community multiplayer project (GPL-3.0) with its own team and servers: put its revived.dll in the mods (from its page), then set the server and your name in its settings."),
+        [v[0] + 24.0, v[1] + 56.0, v[2] - 24.0 - k as f32 * 154.0 - 8.0, v[3] - 8.0],
+        12.0,
+        400,
+        th.soft,
+        1.0,
+        Align::Left,
+        true,
+    );
+    button(c, &th, card_button(g.revived, 0, Some(52)), t("Open its page"), hover == Some(Hit::Link(REVIVED)), false);
+    if installed {
+        button(c, &th, card_button(g.revived, 1, Some(52)), t("Edit its settings"), hover == Some(Hit::EditMod), false);
+    }
 }
 
 fn paint_report(c: &mut Canvas, a: &App) {
@@ -1624,6 +1806,11 @@ mod tests {
             assert!(inside(summary, w, h) && inside(pc, w, h), "the check page in {w}x{h}");
             for height in [236, 196, 208] {
                 assert!(inside(single_card(w, height), w, h));
+            }
+            for count in [0, 3, 40] {
+                let g = mods_page(w, h, count);
+                assert!(inside(g.add, w, h) && inside(g.list, w, h) && inside(g.revived, w, h), "the mods page with {count} mods in {w}x{h}");
+                assert!((0..g.shown).all(|i| mod_row(g.list, i)[3] <= g.list[3]), "the mods' rows in their card");
             }
             let update = update_page(w);
             assert!(update.iter().all(|r| inside(*r, w, h)), "the update page in {w}x{h}");

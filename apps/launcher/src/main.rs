@@ -10,7 +10,7 @@
 //!   saved at once; the game's graphics (DLSS, FSR, frame generation, Reflex) are in its own menu,
 //!   F10, and the performance panel is F9.
 //! - The window is a launcher's ([`page`], drawn with Direct2D: [`ui`]): resizable and
-//!   maximizable, tabs down its left side (Play, Settings, Saves, Check, Multiplayer, Report an
+//!   maximizable, tabs down its left side (Play, Settings, Saves, Check, Mods, Report an
 //!   issue, About), a picture of the user's behind every page ([`picture`]: chosen, or dropped on
 //!   the window).
 //! - Report an issue: a new issue on Yotikz's GitHub, written with this PC, the settings and the
@@ -28,6 +28,7 @@ mod find;
 mod intro;
 mod lang;
 mod libraries;
+mod mods;
 mod motion;
 mod options;
 mod page;
@@ -75,7 +76,7 @@ const FAILED_START: Duration = Duration::from_secs(60);
 /// one of its pipelines (`play::driver_crashed`), each start without the pipelines it crashed on.
 const DRIVER_RESTARTS: u32 = 10;
 
-/// ReVIved-MP's settings as the Multiplayer tab first writes them (`mods\revived.toml`, read by
+/// ReVIved-MP's settings as the Mods tab first writes them (`mods\revived.toml`, read by
 /// its DLL): no server, so it stays off until one is set.
 const REVIVED_SETTINGS: &str = "\
 # ReVIved-MP's settings (its page: https://github.com/ReVIvedMP/ReVIved-MP).
@@ -126,7 +127,7 @@ enum View {
     Settings,
     Saves,
     Check,
-    Multiplayer,
+    Mods,
     Report,
     About,
     Update,
@@ -169,6 +170,10 @@ enum Hit {
     Theme,
     /// The mods folder (made if it is not there).
     OpenMods,
+    /// A mod chosen in Windows' open-file box, added to the mods folder ([`mods`]).
+    AddMod,
+    /// The switch of the Mods tab's mod `i`: it turns it on or off.
+    ModSwitch(usize),
     /// ReVIved-MP's settings, `mods\revived.toml`, in Notepad (written first if there are none).
     EditMod,
     /// The animation of what is new in this version, again.
@@ -198,6 +203,8 @@ struct App {
     /// The Update tab ([`update`]): the newest release, once GitHub answered; the step an update
     /// is at (or stopped at); whether the last look or update failed, and whether one is under way.
     update_latest: Option<update::Latest>,
+    /// The mods folder's mods, for the Mods tab ([`mods`]), read again as it shows.
+    mods: Vec<mods::Mod>,
     update_stage: Option<update::Stage>,
     update_failed: bool,
     update_busy: bool,
@@ -301,6 +308,11 @@ impl App {
         self.checked_at = Instant::now();
     }
 
+    /// The mods folder's mods, read again.
+    fn mods_now(&mut self) {
+        self.mods = mods::list(&mods::folder(&self.layout.here));
+    }
+
     /// A note, shown as a toast.
     fn tell(&mut self, kind: Note, text: impl Into<String>) {
         self.note = text.into();
@@ -361,6 +373,7 @@ fn start() -> Result<(), String> {
         downloading: None,
         update_latest: None,
         update_stage: None,
+        mods: Vec::new(),
         update_failed: false,
         update_busy: false,
         driver: None,
@@ -389,6 +402,7 @@ fn start() -> Result<(), String> {
         intro: None,
     };
     state.absent_now();
+    state.mods_now();
     *APP.lock().unwrap_or_else(|e| e.into_inner()) = Some(state);
     // Whether a newer Yotikz is out, for the Update tab.
     look_for_update();
@@ -459,6 +473,30 @@ fn start() -> Result<(), String> {
     });
     window();
     Ok(())
+}
+
+/// Adds `files` (mods, or archives with mods) to the mods folder on a thread of its own, and says
+/// what came in.
+fn add_mods(files: Vec<PathBuf>) {
+    std::thread::spawn(move || {
+        let dir = app(|a| mods::folder(&a.layout.here));
+        let (mut added, mut failed) = (Vec::new(), Vec::new());
+        for file in &files {
+            match mods::add(&dir, file) {
+                Ok(names) => added.extend(names),
+                Err(_) => failed.push(file.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned())),
+            }
+        }
+        app(|a| {
+            a.mods_now();
+            match (added.len(), failed.first()) {
+                (_, Some(name)) => a.tell(Note::Warn, tf("No mod could be added from {0}", &[name])),
+                (1, None) => a.tell(Note::Done, tf("{0} added: it loads at the next PLAY", &[&added[0]])),
+                (n, None) => a.tell(Note::Done, tf("{0} mods added: they load at the next PLAY", &[&n])),
+            }
+        });
+        repaint();
+    });
 }
 
 /// Asks GitHub for the newest release on a thread of its own ([`update`]), for the Update tab.
@@ -1012,6 +1050,9 @@ fn show_tab(hwnd: HWND, view: View) {
             a.view = view;
             a.tab_since = Instant::now();
         }
+        if view == View::Mods {
+            a.mods_now();
+        }
         changed
     });
     if changed {
@@ -1470,6 +1511,21 @@ fn click(hwnd: HWND, hit: Hit) {
             let _ = std::fs::create_dir_all(&dir);
             open(hwnd, &dir, None);
         }
+        Hit::AddMod => {
+            let patterns: Vec<String> = ["dll", "asi"].iter().chain(mods::ARCHIVES.iter()).map(|e| format!("*.{e}")).collect();
+            if let Some(file) = pick_file(hwnd, &format!("{}\0{}\0", t("Mods"), patterns.join(";")), t("Choose a mod")) {
+                add_mods(vec![file]);
+            }
+        }
+        Hit::ModSwitch(i) => app(|a| {
+            let Some(m) = a.mods.get(i).cloned() else { return };
+            match mods::set_on(&mods::folder(&a.layout.here), &m.name, !m.on) {
+                Ok(()) if m.on => a.tell(Note::Info, tf("{0} turned off: the game starts without it", &[&m.name])),
+                Ok(()) => a.tell(Note::Done, tf("{0} turned on", &[&m.name])),
+                Err(_) => a.tell(Note::Warn, tf("{0} could not be changed: is the game running?", &[&m.name])),
+            }
+            a.mods_now();
+        }),
         Hit::EditMod => {
             let file = app(|a| page::mods_folder(a).join("revived.toml"));
             if !file.is_file() {
@@ -1564,13 +1620,25 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                 }
                 return 0;
             }
+            // Mods dropped go to the mods folder (and the Mods tab shows); a picture, behind the pages.
             WM_DROPFILES => {
                 let drop = wparam as HDROP;
-                let mut name = [0u16; 1024];
-                let len = DragQueryFileW(drop, 0, name.as_mut_ptr(), name.len() as u32) as usize;
+                let count = DragQueryFileW(drop, u32::MAX, std::ptr::null_mut(), 0);
+                let mut files = Vec::new();
+                for i in 0..count {
+                    let mut name = [0u16; 1024];
+                    let len = DragQueryFileW(drop, i, name.as_mut_ptr(), name.len() as u32) as usize;
+                    if len > 0 {
+                        files.push(PathBuf::from(String::from_utf16_lossy(&name[..len.min(name.len())])));
+                    }
+                }
                 DragFinish(drop);
-                if len > 0 {
-                    set_background(PathBuf::from(String::from_utf16_lossy(&name[..len.min(name.len())])));
+                let (dropped_mods, others): (Vec<PathBuf>, Vec<PathBuf>) = files.into_iter().partition(|f| mods::is_mod_file(f));
+                if !dropped_mods.is_empty() {
+                    show_tab(hwnd, View::Mods);
+                    add_mods(dropped_mods);
+                } else if let Some(picture) = others.into_iter().next() {
+                    set_background(picture);
                 }
                 return 0;
             }
