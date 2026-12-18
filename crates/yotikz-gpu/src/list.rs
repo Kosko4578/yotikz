@@ -224,11 +224,13 @@ fn merge_mode() -> MergeMode {
         };
         match mode {
             MergeMode::On => tracing::info!(
-                small = small_calls(),
+                small = small_a(),
+                small_b = ?small_b(),
                 "command lists: small lists recorded at their submission into the host list ahead (YOTIKZ_MERGE_LISTS=1)"
             ),
             MergeMode::Turns => tracing::info!(
-                small = small_calls(),
+                small = small_a(),
+                small_b = ?small_b(),
                 "command lists: small lists recorded at their submission in turns, one frame-rate line on, the next off \
                  (YOTIKZ_MERGE_LISTS=ab)"
             ),
@@ -241,13 +243,21 @@ fn merge_mode() -> MergeMode {
 /// With `YOTIKZ_MERGE_LISTS=ab`: whether lists reset now defer.
 static MERGE_TURN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
-/// Whether a list reset now defers its recording.
+/// Whether a list reset now defers its recording. With
+/// `YOTIKZ_MERGE_SMALL_B` the turns of `YOTIKZ_MERGE_LISTS=ab` compare two
+/// sizes of small lists instead ([`small_calls`]).
 fn merging() -> bool {
     match merge_mode() {
         MergeMode::Off => false,
         MergeMode::On => true,
-        MergeMode::Turns => MERGE_TURN.load(std::sync::atomic::Ordering::Relaxed),
+        MergeMode::Turns => small_b().is_some() || MERGE_TURN.load(std::sync::atomic::Ordering::Relaxed),
     }
+}
+
+/// `YOTIKZ_MERGE_SMALL_B`: the size of small lists in the "off" turns.
+fn small_b() -> Option<usize> {
+    static N: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+    *N.get_or_init(|| std::env::var("YOTIKZ_MERGE_SMALL_B").ok().and_then(|v| v.trim().parse().ok()))
 }
 
 /// For the frame-rate line: whether lists deferred since the last one, and
@@ -273,6 +283,15 @@ pub(crate) fn played() -> (u64, u64) {
 /// The calls a list keeps before it records them (`YOTIKZ_MERGE_SMALL`,
 /// 300 by default).
 fn small_calls() -> usize {
+    match small_b() {
+        Some(b) if merge_mode() == MergeMode::Turns && !MERGE_TURN.load(std::sync::atomic::Ordering::Relaxed) => b,
+        _ => small_a(),
+    }
+}
+
+/// `YOTIKZ_MERGE_SMALL` (not [`small_calls`], which asks [`merge_mode`]:
+/// its first call says this, inside the mode's making).
+fn small_a() -> usize {
     static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *N.get_or_init(|| std::env::var("YOTIKZ_MERGE_SMALL").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(300))
 }
