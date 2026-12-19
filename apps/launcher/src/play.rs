@@ -52,24 +52,13 @@ impl Layout {
     }
 }
 
-/// A card with less video memory than this gets a stream budget of its own unless one was chosen
-/// ([`stream_budget`]): 3000 MB, or 2500 with frame generation.
-const ROOMY_MB: u64 = 10 * 1024;
-pub const SMALL_CARD_BUDGET_MB: u64 = 3000;
-pub const FRAME_GENERATION_BUDGET_MB: u64 = 2500;
-
-/// The game's stream budget a start asks for: the one chosen, else on a card of less than 10 GB of
-/// video memory (`vram_mb`, when known) 3000 MB, and 2500 MB with frame generation on at the
-/// start (`frame_generation`). The game's own (3977 MB as a Series S) left an 8 GB card past its
-/// budget: in one run (RTX 4060, 1920x1080) Streamline counted 6,891 MB in use of a 6,811 MB
-/// budget with frame generation off, which Windows meets by moving memory to the PC's, and
-/// 7,008 MB when the menu turned frame generation on, which then generated nothing (out of video
-/// memory). At 2500 MB a run with frame generation on had neither, and no freeze. A number at or
-/// above the game's own (4000 and up in the app) gives the game its own.
-pub fn stream_budget(o: &Options, vram_mb: Option<u64>, frame_generation: bool) -> Option<u64> {
-    o.stream_budget.or_else(|| {
-        vram_mb.filter(|&mb| mb < ROOMY_MB).map(|_| if frame_generation { FRAME_GENERATION_BUDGET_MB } else { SMALL_CARD_BUDGET_MB })
-    })
+/// The game's stream budget a start asks for: the one chosen, else the game's own (3977 MB as a
+/// Series S, its textures at their full detail). A card short of video memory has the budget
+/// lowered as it runs, never under what the game's streaming holds (the layer's
+/// `YOTIKZ_STREAM_FOLLOW`); a fixed 3000 MB (2500 with frame generation) on cards under 10 GB
+/// made textures blurrier than the game's own (2026-12-19).
+pub fn stream_budget(o: &Options, _vram_mb: Option<u64>, _frame_generation: bool) -> Option<u64> {
+    o.stream_budget
 }
 
 /// The layer's arguments for the game at `exe`, on a card of `vram_mb` of video memory, with
@@ -334,10 +323,10 @@ mod tests {
     }
 
     #[test]
-    fn an_8_gb_card_keeps_under_its_budget() {
+    fn the_game_keeps_its_own_budget_unless_one_is_chosen() {
         let o = Options::default();
-        assert_eq!(stream_budget(&o, Some(8000), false), Some(SMALL_CARD_BUDGET_MB));
-        assert_eq!(stream_budget(&o, Some(8000), true), Some(FRAME_GENERATION_BUDGET_MB), "frame generation needs more room");
+        assert_eq!(stream_budget(&o, Some(8000), false), None, "the game's own, lowered as it runs");
+        assert_eq!(stream_budget(&o, Some(8000), true), None);
         assert_eq!(stream_budget(&o, Some(16_000), true), None, "a 16 GB card has room");
         assert_eq!(stream_budget(&o, None, true), None, "the card not known yet");
         let chosen = Options { stream_budget: Some(6000), ..o.clone() };

@@ -405,7 +405,7 @@ struct Split {
 fn split_phases() -> &'static [u32] {
     static PHASES: std::sync::OnceLock<Vec<u32>> = std::sync::OnceLock::new();
     PHASES.get_or_init(|| {
-        let value = std::env::var("YOTIKZ_SPLIT").unwrap_or_else(|_| "0".to_owned());
+        let value = std::env::var("YOTIKZ_SPLIT").unwrap_or_else(|_| "1".to_owned());
         let phases: Vec<u32> = if value.trim() == "all" {
             vec![ALL_PHASES]
         } else {
@@ -453,9 +453,20 @@ fn split_small() -> bool {
 fn split_here() -> bool {
     let phases = split_phases();
     let phase = crate::cardzones::phase();
-    !phases.is_empty()
-        && (phases.contains(&phase) || phases[0] == ALL_PHASES && phase != u32::MAX)
-        && (!split_ab() || SPLIT_TURN.load(std::sync::atomic::Ordering::Relaxed))
+    let turn_a = !split_ab() || SPLIT_TURN.load(std::sync::atomic::Ordering::Relaxed);
+    // `YOTIKZ_SPLIT_AB=1` with `YOTIKZ_SPLIT_B`: those phases in the other
+    // turns, in place of none.
+    let phases = if turn_a { phases } else { split_phases_b() };
+    !phases.is_empty() && (phases.contains(&phase) || phases[0] == ALL_PHASES && phase != u32::MAX)
+}
+
+/// `YOTIKZ_SPLIT_B`: the phases recording in pieces in the "off" turns of
+/// `YOTIKZ_SPLIT_AB=1` (none by default).
+fn split_phases_b() -> &'static [u32] {
+    static PHASES: std::sync::OnceLock<Vec<u32>> = std::sync::OnceLock::new();
+    PHASES.get_or_init(|| {
+        std::env::var("YOTIKZ_SPLIT_B").map_or_else(|_| Vec::new(), |v| v.split(',').filter_map(|p| p.trim().parse().ok()).collect())
+    })
 }
 
 /// `YOTIKZ_SPLIT_AB=1`: pieces in turns, one frame-rate line on, the next
