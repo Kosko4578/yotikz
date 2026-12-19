@@ -229,6 +229,7 @@ fn submit_cut(this: This, lists: &[This]) {
     let Some(host) = crate::host::host() else {
         return;
     };
+    submit_delay();
     // An upscaler dispatch among them is the one the next present's frame
     // generation goes by, whether its list runs now or is held at a wait:
     // the present runs what the queues still hold before it shows anything.
@@ -1263,3 +1264,28 @@ const fn queue_table(newer: bool) -> [*const (); 38] {
 
 static FUNCTIONS: Table<38> = Table(queue_table(false));
 static NEWER_FUNCTIONS: Table<38> = Table(queue_table(true));
+
+/// Measurement (`YOTIKZ_SUBMIT_DELAY=<us>`): each submission spins that
+/// long first, in turns of 20 seconds on, 20 off, each change said:
+/// whether the submitting thread holds the frame back.
+fn submit_delay() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static DELAY: std::sync::OnceLock<Option<(std::time::Duration, std::time::Instant)>> = std::sync::OnceLock::new();
+    static ON: AtomicBool = AtomicBool::new(false);
+    let Some((delay, start)) = *DELAY.get_or_init(|| {
+        let us: u64 = std::env::var("YOTIKZ_SUBMIT_DELAY").ok()?.trim().parse().ok()?;
+        Some((std::time::Duration::from_micros(us), std::time::Instant::now()))
+    }) else {
+        return;
+    };
+    let on = (start.elapsed().as_secs() / 20) % 2 == 1;
+    if ON.swap(on, Ordering::Relaxed) != on {
+        tracing::info!(on, us = delay.as_micros() as u64, "phase delay turn (YOTIKZ_SUBMIT_DELAY)");
+    }
+    if on {
+        let until = std::time::Instant::now() + delay;
+        while std::time::Instant::now() < until {
+            std::hint::spin_loop();
+        }
+    }
+}

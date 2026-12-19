@@ -34,7 +34,7 @@ pub struct Set {
     pub files: &'static [(&'static str, &'static str)],
 }
 
-pub const SETS: [Set; 3] = [
+pub const SETS: [Set; 4] = [
     Set {
         name: "dlss",
         what: "NVIDIA DLSS 310.9.16 (upscaling on RTX cards)",
@@ -74,6 +74,17 @@ pub const SETS: [Set; 3] = [
             ("amd_fidelityfx_upscaler_dx12.dll", "aad4fccccb29084a655f9a4f9f613bd22c8c03fb4a0f8840148cc6543b4ccace"),
             ("amd_fidelityfx_framegeneration_dx12.dll", "e6843252f58b0341a0d80f6a20bc0d840643ee95bc48c22cac08745344577bb6"),
         ],
+    },
+    Set {
+        name: "mfg",
+        what: "MFG Unlocker 1.7.3 by dashdogy, MIT (DLSS 3x to 6x frame generation on RTX 20, 30 and 40 cards)",
+        size: "5 MB",
+        source: Source::Archive {
+            url: "https://github.com/dashdogy/MFG-Unlocker/releases/download/v1.7.3/MFGUnlocker-v1.7.3.zip",
+            sha256: "004a22747fd00aa0ea906b5d9a6f2f7ef35578631b7f3849da73cba811cd1222",
+            inside: "",
+        },
+        files: &[("MFGUnlocker.dll", "")],
     },
 ];
 

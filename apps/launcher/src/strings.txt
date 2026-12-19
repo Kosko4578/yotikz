@@ -3937,3 +3937,17 @@ ja キャンセル
 ko 취소
 zh 取消
 
+= MFG Unlocker 1.7.3 by dashdogy, MIT (DLSS 3x to 6x frame generation on RTX 20, 30 and 40 cards)
+fr MFG Unlocker 1.7.3 de dashdogy, MIT (génération d'images DLSS 3x à 6x sur les cartes RTX 20, 30 et 40)
+de MFG Unlocker 1.7.3 von dashdogy, MIT (DLSS-Bildgenerierung 3x bis 6x auf RTX-20-, 30- und 40-Karten)
+es MFG Unlocker 1.7.3 de dashdogy, MIT (generación de fotogramas DLSS 3x a 6x en tarjetas RTX 20, 30 y 40)
+it MFG Unlocker 1.7.3 di dashdogy, MIT (generazione di fotogrammi DLSS da 3x a 6x sulle schede RTX 20, 30 e 40)
+pt MFG Unlocker 1.7.3 de dashdogy, MIT (geração de quadros DLSS de 3x a 6x em placas RTX 20, 30 e 40)
+pl MFG Unlocker 1.7.3 autorstwa dashdogy, MIT (generowanie klatek DLSS 3x do 6x na kartach RTX 20, 30 i 40)
+ru MFG Unlocker 1.7.3 от dashdogy, MIT (генерация кадров DLSS от 3x до 6x на картах RTX 20, 30 и 40)
+uk MFG Unlocker 1.7.3 від dashdogy, MIT (генерація кадрів DLSS від 3x до 6x на картах RTX 20, 30 і 40)
+tr dashdogy'nin MFG Unlocker 1.7.3'ü, MIT (RTX 20, 30 ve 40 kartlarda 3x ile 6x arası DLSS kare üretimi)
+nl MFG Unlocker 1.7.3 van dashdogy, MIT (DLSS-framegeneratie van 3x tot 6x op RTX 20-, 30- en 40-kaarten)
+ja dashdogy の MFG Unlocker 1.7.3、MIT（RTX 20・30・40 カードで DLSS フレーム生成 3x〜6x）
+ko dashdogy의 MFG Unlocker 1.7.3, MIT (RTX 20, 30, 40 카드에서 DLSS 프레임 생성 3x~6x)
+zh dashdogy 的 MFG Unlocker 1.7.3，MIT 许可（在 RTX 20、30 和 40 显卡上实现 DLSS 3x 至 6x 帧生成）

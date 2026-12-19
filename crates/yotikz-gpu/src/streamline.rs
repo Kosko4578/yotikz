@@ -376,9 +376,32 @@ unsafe extern "C" fn log_message(kind: u32, message: *const c_char) {
     }
 }
 
+/// MFG Unlocker (dashdogy, MIT; the launcher downloads it into `bin\\mfg`): loaded before
+/// Streamline, it lets DLSS generate up to five frames to each of the title's on RTX 20, 30 and
+/// 40 cards, which NVIDIA's own runtime keeps to one there. Its multiplier follows the one asked
+/// for (its "Follow game" mode). `YOTIKZ_MFG_UNLOCK=0`: not loaded.
+fn unlock_multi_frames(streamline: &std::path::Path) {
+    use windows_sys::Win32::System::LibraryLoader::LoadLibraryW;
+    if std::env::var("YOTIKZ_MFG_UNLOCK").is_ok_and(|v| v.trim() == "0") {
+        return;
+    }
+    let Some(dll) = streamline.parent().map(|bin| bin.join("mfg").join("MFGUnlocker.dll")).filter(|p| p.is_file()) else {
+        return;
+    };
+    let path = wide(dll.as_os_str());
+    // SAFETY: a terminated full path to the library the launcher checked by its SHA-256.
+    let module = unsafe { LoadLibraryW(path.as_ptr()) };
+    if module.is_null() {
+        tracing::warn!(dll = %dll.display(), "frame generation: MFG Unlocker would not load; DLSS generates as NVIDIA's runtime allows");
+    } else {
+        tracing::info!(dll = %dll.display(), "frame generation: MFG Unlocker loaded (up to 6x on RTX 20, 30 and 40 cards)");
+    }
+}
+
 fn load(device: &ID3D12Device) -> Result<Api, String> {
     use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
     let dir = folder().ok_or("no folder for its files")?;
+    unlock_multi_frames(&dir);
     let interposer = dir.join("sl.interposer.dll");
     if !interposer.is_file() {
         return Err(format!("no {}", interposer.display()));
