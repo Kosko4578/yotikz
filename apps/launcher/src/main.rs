@@ -58,7 +58,7 @@ use windows_sys::Win32::UI::HiDpi::GetDpiForSystem;
 use windows_sys::Win32::UI::Shell::{DragFinish, DragQueryFileW, HDROP};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AdjustWindowRect, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
-    GetMessageW, GetSystemMetrics, IDC_ARROW, IDC_HAND, IDNO, IDYES, LoadCursorW, LoadIconW, MB_ICONERROR, MB_ICONINFORMATION,
+    GetMessageW, GetSystemMetrics, IDC_ARROW, IDC_HAND, IDCANCEL, IDNO, IDOK, IDYES, LoadCursorW, LoadIconW, MB_ICONERROR, MB_ICONINFORMATION,
     MB_ICONQUESTION, MB_OK, MB_YESNO, MB_YESNOCANCEL,
     IsIconic, MINMAXINFO, PM_REMOVE, PeekMessageW, MSG, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW, SM_CXSCREEN, SM_CYSCREEN,
     SW_MINIMIZE, SW_RESTORE, SW_SHOW, SetCursor, SetForegroundWindow, SetProcessDPIAware, ShowWindow,
@@ -184,6 +184,18 @@ enum Hit {
     Row(usize, bool),
     /// The animation's button ([`intro`]): closes it.
     CloseIntro,
+    /// A button of the dialog over the page ([`Dialog`]), by its place.
+    Dialog(usize),
+}
+
+/// A notice or a question of the launcher's, drawn over the page ([`page`]) in place of
+/// Windows' message box: its text, its buttons (the label, the answer it gives), the answer
+/// Escape gives, and the answer once one is given.
+pub(crate) struct Dialog {
+    pub text: String,
+    pub buttons: Vec<(&'static str, i32)>,
+    pub escape: i32,
+    pub answer: Option<i32>,
 }
 
 struct App {
@@ -248,6 +260,8 @@ struct App {
     earlier_found: Option<Vec<transfer::Earlier>>,
     /// The animation over the page, while it lasts.
     intro: Option<Showing>,
+    /// The dialog over the page, while it waits for an answer ([`dialog`]).
+    dialog: Option<Dialog>,
 }
 
 /// The animation shown over the page ([`intro`]): which, since when, since when it is closing (its
@@ -400,6 +414,7 @@ fn start() -> Result<(), String> {
         saves_found: None,
         earlier_found: None,
         intro: None,
+        dialog: None,
     };
     state.absent_now();
     state.mods_now();
@@ -808,9 +823,43 @@ fn pick_saves(hwnd: HWND, configuration: &str) -> Option<saves::Found> {
 
 /// A question with Yes, No and Cancel: the button pressed.
 fn ask_three(hwnd: HWND, text: &str) -> i32 {
-    let (text, title) = (wide(text), wide(TITLE));
-    // SAFETY: NUL-terminated strings that outlive the call.
-    unsafe { MessageBoxW(hwnd, text.as_ptr(), title.as_ptr(), MB_YESNOCANCEL | MB_ICONQUESTION) }
+    dialog(hwnd, text, vec![("Yes", IDYES), ("No", IDNO), ("Cancel", IDCANCEL)], IDCANCEL).unwrap_or_else(|| {
+        let (text, title) = (wide(text), wide(TITLE));
+        // SAFETY: NUL-terminated strings that outlive the call.
+        unsafe { MessageBoxW(hwnd, text.as_ptr(), title.as_ptr(), MB_YESNOCANCEL | MB_ICONQUESTION) }
+    })
+}
+
+/// Shows `text` with `buttons` in the launcher's own dialog over the page and waits for an
+/// answer, the window's messages running meanwhile (as Windows' message box runs them): the
+/// answer of the button pressed, `escape`'s for Escape or a closed window. None without the
+/// launcher's window (Windows' box then).
+fn dialog(hwnd: HWND, text: &str, buttons: Vec<(&'static str, i32)>, escape: i32) -> Option<i32> {
+    if hwnd.is_null() || WINDOW.load(Ordering::Relaxed) == 0 || APP.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
+        return None;
+    }
+    app(|a| a.dialog = Some(Dialog { text: text.to_owned(), buttons, escape, answer: None }));
+    // SAFETY: our window.
+    unsafe { InvalidateRect(hwnd, std::ptr::null(), 0) };
+    let answer = loop {
+        if let Some(answer) = app(|a| a.dialog.as_ref().and_then(|d| d.answer)) {
+            break answer;
+        }
+        // SAFETY: a message struct of ours, on the window's own thread.
+        unsafe {
+            let mut msg: MSG = std::mem::zeroed();
+            if GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) <= 0 {
+                PostQuitMessage(msg.wParam as i32);
+                break escape;
+            }
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    };
+    app(|a| a.dialog = None);
+    // SAFETY: our window.
+    unsafe { InvalidateRect(hwnd, std::ptr::null(), 0) };
+    Some(answer)
 }
 
 /// Windows' folder box with `title`: the folder chosen.
@@ -1272,10 +1321,13 @@ fn encoded(text: &str) -> String {
 // --- The window ----------------------------------------------------------------------------
 
 fn message(hwnd: HWND, text: &str, icon: u32) -> i32 {
-    let (text, title) = (wide(text), wide(TITLE));
-    let buttons = if icon == MB_ICONQUESTION { MB_YESNO } else { MB_OK };
-    // SAFETY: NUL-terminated strings that outlive the call.
-    unsafe { MessageBoxW(hwnd, text.as_ptr(), title.as_ptr(), buttons | icon) }
+    let (shown, escape) = if icon == MB_ICONQUESTION { (vec![("Yes", IDYES), ("No", IDNO)], IDNO) } else { (vec![("OK", IDOK)], IDOK) };
+    dialog(hwnd, text, shown, escape).unwrap_or_else(|| {
+        let (text, title) = (wide(text), wide(TITLE));
+        let buttons = if icon == MB_ICONQUESTION { MB_YESNO } else { MB_OK };
+        // SAFETY: NUL-terminated strings that outlive the call.
+        unsafe { MessageBoxW(hwnd, text.as_ptr(), title.as_ptr(), buttons | icon) }
+    })
 }
 
 /// Opens `what` (a folder, or a file with the program `with`) the way Explorer would.
@@ -1543,6 +1595,11 @@ fn click(hwnd: HWND, hit: Hit) {
         }),
         Hit::ImportSaves => import_saves(),
         Hit::CloseIntro => close_intro(hwnd),
+        Hit::Dialog(i) => app(|a| {
+            if let Some(d) = a.dialog.as_mut() {
+                d.answer = d.buttons.get(i).map(|b| b.1);
+            }
+        }),
         Hit::Check => {
             app(|a| a.check_now());
             show_tab(hwnd, View::Check);
@@ -1647,6 +1704,15 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                 return 0;
             }
             // Escape closes a settings value's menu.
+            // The dialog over the page: Enter gives its first button's answer, Escape its own.
+            WM_KEYDOWN if matches!(wparam, 0x0D | 0x1B) && app(|a| a.dialog.is_some()) => {
+                app(|a| {
+                    if let Some(d) = a.dialog.as_mut() {
+                        d.answer = Some(if wparam == 0x0D { d.buttons[0].1 } else { d.escape });
+                    }
+                });
+                return 0;
+            }
             WM_KEYDOWN if wparam == 0x1B && app(|a| a.menu.as_ref().is_some_and(|m| m.closing.is_none())) => {
                 close_menu(hwnd);
                 return 0;

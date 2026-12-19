@@ -71,9 +71,9 @@ const DARK: Theme = Theme {
     shade: 0x141416,
     shade_alpha: 0.8,
     side: 0x262628,
-    side_alpha: 0.84,
+    side_alpha: 1.0,
     card: 0x2C2C2E,
-    card_alpha: 0.74,
+    card_alpha: 1.0,
     intro: 0x2C2C2E,
     veil: 0.55,
     text: 0xF5F5F7,
@@ -93,9 +93,9 @@ const LIGHT: Theme = Theme {
     shade: 0xF2F2F7,
     shade_alpha: 0.85,
     side: 0xFFFFFF,
-    side_alpha: 0.72,
+    side_alpha: 1.0,
     card: 0xFFFFFF,
-    card_alpha: 0.88,
+    card_alpha: 1.0,
     intro: 0xFFFFFF,
     veil: 0.28,
     text: 0x1C1C1E,
@@ -445,10 +445,11 @@ pub(crate) fn targets(a: &App) -> Vec<(Hit, [i32; 4])> {
 }
 
 pub(crate) fn hit_at(a: &App, x: i32, y: i32) -> Option<Hit> {
-    // Under the animation only its button is clicked.
-    let targets = match &a.intro {
-        Some(showing) => vec![(Hit::CloseIntro, intro_place(a, showing).1)],
-        None => targets(a),
+    // Under the dialog only its buttons, under the animation only its button, are clicked.
+    let targets = match (&a.dialog, &a.intro) {
+        (Some(d), _) => dialog_place(a, d).1.into_iter().enumerate().map(|(i, r)| (Hit::Dialog(i), r)).collect(),
+        (None, Some(showing)) => vec![(Hit::CloseIntro, intro_place(a, showing).1)],
+        (None, None) => targets(a),
     };
     targets
         .into_iter()
@@ -581,6 +582,9 @@ pub(crate) fn paint(c: &mut Canvas, a: &App) {
     paint_menu(c, a);
     if let Some(showing) = &a.intro {
         paint_intro(c, a, showing);
+    }
+    if let Some(d) = &a.dialog {
+        paint_dialog(c, a, d);
     }
 }
 
@@ -1729,6 +1733,51 @@ pub(crate) fn intro_place(a: &App, showing: &Showing) -> ([i32; 4], [i32; 4]) {
 
 /// The animation over the page ([`intro`]) where it is now: the page dimmed, the card risen into
 /// place, its heading, its lines coming in one after the other, and its button.
+/// The dialog's card and its buttons' places ([`crate::Dialog`]): as tall as its text needs
+/// (a line every 21 pixels, at most 560 wide), the buttons at its foot, the first on the right.
+pub(crate) fn dialog_place(a: &App, d: &crate::Dialog) -> ([i32; 4], Vec<[i32; 4]>) {
+    let (pw, ph) = a.size;
+    let w = 560.min(pw - 2 * PAD);
+    // About 7.4 pixels a character at 15 points.
+    let per_line = ((w - 64) as f32 / 7.4).max(10.0) as usize;
+    let lines: usize = d.text.split('\n').map(|l| l.chars().count().div_ceil(per_line).max(1)).sum();
+    let h = 130 + 21 * lines as i32;
+    let (x, y) = ((pw - w) / 2, (ph - h) / 2);
+    let foot = y + h - 24;
+    let buttons = (0..d.buttons.len())
+        .map(|i| {
+            let right = x + w - 32 - i as i32 * 136;
+            [right - 124, foot - 40, right, foot]
+        })
+        .collect();
+    ([x, y, x + w, y + h], buttons)
+}
+
+/// The dialog over the page: the page dimmed, the card, its text and its buttons (the first in
+/// the accent colour).
+fn paint_dialog(c: &mut Canvas, a: &App, d: &crate::Dialog) {
+    let th = theme(a);
+    let (pw, ph) = (a.size.0 as f32, a.size.1 as f32);
+    let (place, buttons) = dialog_place(a, d);
+    let [x, y, right, bottom] = f(place);
+    c.fill([0.0, 0.0, pw, ph], 0x000000, th.veil, 0.0);
+    c.fill([x, y, right, bottom], th.intro, 1.0, 16.0);
+    c.fill([x + 24.0, y, right - 24.0, y + 3.0], th.accent, 1.0, 0.0);
+    c.text("Yotikz", [x + 32.0, y + 24.0, right - 32.0, y + 50.0], 18.0, 800, th.text, 1.0, Align::Left);
+    c.text_in(&d.text, [x + 32.0, y + 60.0, right - 32.0, bottom - 80.0], 15.0, 400, th.soft, 1.0, Align::Left, true);
+    for (i, (b, &(label, _))) in buttons.iter().zip(&d.buttons).enumerate() {
+        let r = f(*b);
+        let hot = a.hover == Some(Hit::Dialog(i));
+        if i == 0 {
+            c.fill(r, if hot { th.accent_hot } else { th.accent }, 1.0, 10.0);
+            c.text(t(label), r, 15.0, 800, th.on_accent, 1.0, Align::Center);
+        } else {
+            c.fill(r, th.text, if hot { 0.16 } else { 0.08 }, 10.0);
+            c.text(t(label), r, 15.0, 700, th.text, 1.0, Align::Center);
+        }
+    }
+}
+
 fn paint_intro(c: &mut Canvas, a: &App, showing: &Showing) {
     let th = theme(a);
     let (pw, ph) = (a.size.0 as f32, a.size.1 as f32);

@@ -3877,3 +3877,63 @@ ja MOD をウィンドウにドロップするだけで導入
 ko 창에 모드를 놓기만 하면 설치됩니다
 zh 把模组拖到窗口上即可安装
 
+= Yes
+fr Oui
+de Ja
+es Sí
+it Sì
+pt Sim
+pl Tak
+ru Да
+uk Так
+tr Evet
+nl Ja
+ja はい
+ko 예
+zh 是
+
+= No
+fr Non
+de Nein
+es No
+it No
+pt Não
+pl Nie
+ru Нет
+uk Ні
+tr Hayır
+nl Nee
+ja いいえ
+ko 아니요
+zh 否
+
+= OK
+fr OK
+de OK
+es Aceptar
+it OK
+pt OK
+pl OK
+ru ОК
+uk ОК
+tr Tamam
+nl OK
+ja OK
+ko 확인
+zh 确定
+
+= Cancel
+fr Annuler
+de Abbrechen
+es Cancelar
+it Annulla
+pt Cancelar
+pl Anuluj
+ru Отмена
+uk Скасувати
+tr İptal
+nl Annuleren
+ja キャンセル
+ko 취소
+zh 取消
+
