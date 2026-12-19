@@ -110,6 +110,23 @@ pub(crate) fn unfilled(table: u64) -> Described {
     persistent().and_then(|p| p.at(table)).map_or(Described::None, Described::Persistent)
 }
 
+/// The size in slots of the table at `table` bound with fill note `noted`
+/// (`noted`'s layout, else a persistent table's), read from its layout.
+pub(crate) fn slots(table: u64, noted: Option<u64>) -> Option<u64> {
+    let layout = match noted {
+        Some(layout) => layout,
+        None => match unfilled(table) {
+            Described::Persistent(i) => *persistent()?.layouts.get(i as usize)?,
+            _ => return None,
+        },
+    };
+    if layout == 0 {
+        return None;
+    }
+    // SAFETY: a layout the title's fill or table object names, title data.
+    Some(u64::from(unsafe { ((layout + 8) as *const u16).read_unaligned() }))
+}
+
 /// The size in slots of the table `described` describes, with its entries
 /// put into `out` (each its index in the table, its class at
 /// [`CLASS_SHIFT`]), read from its layout now. None for no description or

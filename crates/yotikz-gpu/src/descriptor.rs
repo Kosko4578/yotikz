@@ -1245,6 +1245,41 @@ pub(crate) fn entry_at(handle: u64) -> Option<u32> {
     (tag == VIEW_TAG && generation >> KIND_SHIFT == 0).then_some(i)
 }
 
+/// Records read that named a view whose resource was let go since.
+pub(crate) static STALE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The resources the view records of the `count` slots from `handle`
+/// name, each with a reference taken (`crate::object::add_ref`): a list
+/// recorded in pieces reads the records later than the title bound them,
+/// and the title may let go of a resource it bound meanwhile (its views
+/// would go stale, [`forget`]). Given back with [`unpin`].
+pub(crate) fn pin(handle: u64, count: u64, into: &mut Vec<usize>) {
+    let views = VIEWS.lock().unwrap_or_else(|e| e.into_inner());
+    for k in 0..count {
+        let [tag, i, generation] = read_record::<3>(handle + k * 32);
+        if tag != VIEW_TAG || generation >> KIND_SHIFT != 0 {
+            continue;
+        }
+        let Some((view, current)) = views.list.get(i as usize) else { continue };
+        if *current != generation {
+            continue;
+        }
+        for r in view.resources() {
+            if r != 0 {
+                crate::object::add_ref(r as crate::object::This);
+                into.push(r);
+            }
+        }
+    }
+}
+
+/// The references [`pin`] took, given back.
+pub(crate) fn unpin(pinned: &mut Vec<usize>) {
+    for r in pinned.drain(..) {
+        crate::resource::release_held(r as crate::object::This);
+    }
+}
+
 /// The title released `resource`: the views naming it go stale.
 pub(crate) fn forget(resource: usize) {
     WAITING
@@ -1289,6 +1324,9 @@ fn view_at(i: u32, generation: u32) -> Option<View> {
         0 => {
             let views = VIEWS.lock().unwrap_or_else(|e| e.into_inner());
             let (view, current) = views.list.get(i as usize)?;
+            if *current != generation {
+                STALE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
             (*current == generation).then(|| view.clone())
         }
         CONSTANT => Some(constant_of(i, generation)),

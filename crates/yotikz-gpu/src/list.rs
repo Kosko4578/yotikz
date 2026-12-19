@@ -391,15 +391,18 @@ struct Split {
     queries: u32,
     pieces: Vec<std::sync::Arc<Piece>>,
     ended: bool,
+    /// The resources the tables bound name, held until the list's reset
+    /// (`crate::descriptor::pin`).
+    pins: Vec<usize>,
 }
 
 /// `YOTIKZ_SPLIT`: the title's phases whose lists record in pieces, by
 /// number (`crate::cardzones::title_phase`); `all`: every phase; `0`:
-/// none. The lighting phase (1) by default.
+/// none (the default: shadows came and went in players' runs).
 fn split_phases() -> &'static [u32] {
     static PHASES: std::sync::OnceLock<Vec<u32>> = std::sync::OnceLock::new();
     PHASES.get_or_init(|| {
-        let value = std::env::var("YOTIKZ_SPLIT").unwrap_or_else(|_| "1".to_owned());
+        let value = std::env::var("YOTIKZ_SPLIT").unwrap_or_else(|_| "0".to_owned());
         let phases: Vec<u32> = if value.trim() == "all" {
             vec![ALL_PHASES]
         } else {
@@ -432,6 +435,14 @@ fn split_threads() -> usize {
     *N.get_or_init(|| std::env::var("YOTIKZ_SPLIT_THREADS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(4).clamp(1, 16))
 }
 
+/// `YOTIKZ_SPLIT_SMALL=1`: a list recording in pieces with no draw nor
+/// dispatch is recorded as a small list at its submission (off: while the
+/// cause of textures flickering with pieces is looked for).
+fn split_small() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("YOTIKZ_SPLIT_SMALL").is_ok_and(|v| v.trim() == "1"))
+}
+
 /// Whether a list reset on this thread now records in pieces.
 fn split_here() -> bool {
     let phases = split_phases();
@@ -452,14 +463,20 @@ static SPLIT_TURN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool
 
 /// Since the last frame-rate line: lists recorded in pieces, the pieces,
 /// and the lists whose rest recorded itself ([`end_split`]).
-static PIECES: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+static PIECES: [std::sync::atomic::AtomicU64; 5] = [const { std::sync::atomic::AtomicU64::new(0) }; 5];
+
+/// A table entry's view was found gone at a bind (its resource let go).
+pub(crate) fn view_gone() {
+    PIECES[4].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
 
 /// For the frame-rate line: [`PIECES`] since the last one, zeroed, and
 /// whether lists recorded in pieces since; with `YOTIKZ_SPLIT_AB=1` the
 /// turn changes.
-pub(crate) fn pieces() -> ([u64; 3], bool) {
+pub(crate) fn pieces() -> ([u64; 5], bool) {
     use std::sync::atomic::Ordering::Relaxed;
-    let counts = PIECES.each_ref().map(|c| c.swap(0, Relaxed));
+    let mut counts = PIECES.each_ref().map(|c| c.swap(0, Relaxed));
+    counts[4] += crate::descriptor::STALE.swap(0, Relaxed);
     let on = !split_phases().is_empty() && (!split_ab() || SPLIT_TURN.fetch_xor(true, Relaxed));
     (counts, on)
 }
@@ -522,6 +539,19 @@ fn end_split(list: &mut List) {
     }
 }
 
+/// Whether list `this` records in pieces now ([`Split`]).
+fn splitting(this: This) -> bool {
+    // SAFETY: the title passes one of our lists.
+    !this.is_null() && unsafe { &*this.cast::<List>() }.split.as_ref().is_some_and(|s| !s.ended)
+}
+
+/// Whether title pipeline `pipeline` traces rays or walks structures (its
+/// host pipeline's stages; one not made yet: said not to).
+fn traces(pipeline: This) -> bool {
+    crate::pipeline::host_pipeline(pipeline)
+        .is_some_and(|p| p.stages.iter().any(|s| s.heap_structures || s.walks_listed || s.plan.structures || s.plan.memory))
+}
+
 /// Whether list `this` keeps its calls on a tape now ([`tape`]).
 fn taping(this: This) -> bool {
     if this.is_null() {
@@ -546,6 +576,48 @@ fn keep_set<F: Fn(This) + Clone + 'static>(this: This, f: F) {
         TRACKING.set(true);
         f(this);
         TRACKING.set(false);
+    }
+}
+
+/// A transient table's records' hash as the title binds it in list `this`
+/// if it records in pieces (diagnostics: [`table_checked`]).
+fn table_seen(this: This, handle: u64, noted: Option<u64>) -> Option<u64> {
+    if this.is_null() {
+        return None;
+    }
+    // SAFETY: the title passes one of our lists.
+    let list = unsafe { &mut *this.cast_mut().cast::<List>() };
+    let split = list.split.as_mut().filter(|s| !s.ended)?;
+    if handle == 0 {
+        return None;
+    }
+    let slots = crate::tablefill::slots(handle, noted);
+    if let Some(count) = slots {
+        crate::descriptor::pin(handle, count.min(1024), &mut split.pins);
+    }
+    // (A table of no layout, of samplers: its first 16 slots.)
+    Some(table_hash(handle, slots.unwrap_or(16).min(256)))
+}
+
+/// FNV-1a over the `count` records of the table at `handle`.
+fn table_hash(handle: u64, count: u64) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for k in 0..count * 4 {
+        // SAFETY: the table's records, in the title's heap.
+        let w = unsafe { ((handle + k * 8) as *const u64).read_unaligned() };
+        hash = (hash ^ w).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+/// Diagnostics of lists recorded in pieces: the records of a table the
+/// title bound, as a piece reads them, against their hash at the bind;
+/// counted where they differ ([`PIECES`]).
+fn table_checked(handle: u64, noted: Option<u64>, seen: Option<u64>) {
+    let Some(seen) = seen else { return };
+    let count = crate::tablefill::slots(handle, noted).unwrap_or(16).min(256);
+    if table_hash(handle, count) != seen {
+        PIECES[3].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -1743,7 +1815,7 @@ extern "system" fn close(this: This) -> HRESULT {
             // list as any other: recorded at its submission at the end of
             // the host list ahead ([`play`]); its own, opened at its reset
             // and empty, is closed.
-            if split.pieces.is_empty() && split.heavy == 0 && split.tape.len() < small_calls() && merging() {
+            if split_small() && split.pieces.is_empty() && split.heavy == 0 && split.tape.len() < small_calls() && merging() {
                 split.ended = true;
                 list.tape = std::mem::take(&mut split.tape);
                 list.weight = list.tape.len();
@@ -1803,12 +1875,15 @@ extern "system" fn reset(this: This, allocator: This, pipeline: This) -> HRESULT
         list.played = false;
         list.start = pipeline;
         drop_pieces(list);
+        if let Some(split) = list.split.as_mut() {
+            crate::descriptor::unpin(&mut split.pins);
+        }
         // (Set once its host list is open below: a list recording in
         // pieces takes a recording call on itself as their end.)
         let kept = list.split.take();
         pieces = (list.host.is_some() && split_here()).then(|| {
             let mut split = kept.unwrap_or_else(|| {
-                Box::new(Split { tape: Vec::new(), heavy: 0, queries: 0, pieces: Vec::new(), ended: false })
+                Box::new(Split { tape: Vec::new(), heavy: 0, queries: 0, pieces: Vec::new(), ended: false, pins: Vec::new() })
             });
             (split.heavy, split.queries, split.ended) = (0, 0, false);
             split.tape.clear();
@@ -2957,6 +3032,14 @@ static ALLOCATOR_FUNCTIONS: Table<24> = {
 extern "system" fn set_pipeline(this: This, pipeline: This) {
     let _zone = yotikz_tracy::zone_fine!("list: set pipeline");
     crate::pipeline::bound(pipeline);
+    // A pipeline that traces rays takes the structures at their title
+    // addresses as they are at its bind, and the title rebuilds them in
+    // place on another thread: a piece bound later took the next build's,
+    // not built yet when it ran (shadows that came and went). The rest of
+    // the list records as before ([`end_split`]).
+    if splitting(this) && traces(pipeline) {
+        materialize(this);
+    }
     keep_set(this, move |p| with_state(p, |_, state| state.set_pipeline(pipeline)));
 }
 
@@ -3125,12 +3208,20 @@ mod state {
     pub(super) extern "system" fn compute_table(this: This, slot: u32, handle: u64) {
         let _zone = yotikz_tracy::zone_fine!("list: table");
         let noted = crate::tablefill::noted(handle);
-        super::keep_set(this, move |p| with_state(p, |_, s| s.set_table_noted(true, slot, handle, noted)));
+        let seen = super::table_seen(this, handle, noted);
+        super::keep_set(this, move |p| {
+            super::table_checked(handle, noted, seen);
+            with_state(p, |_, s| s.set_table_noted(true, slot, handle, noted))
+        });
     }
     pub(super) extern "system" fn graphics_table(this: This, slot: u32, handle: u64) {
         let _zone = yotikz_tracy::zone_fine!("list: table");
         let noted = crate::tablefill::noted(handle);
-        super::keep_set(this, move |p| with_state(p, |_, s| s.set_table_noted(false, slot, handle, noted)));
+        let seen = super::table_seen(this, handle, noted);
+        super::keep_set(this, move |p| {
+            super::table_checked(handle, noted, seen);
+            with_state(p, |_, s| s.set_table_noted(false, slot, handle, noted))
+        });
     }
     pub(super) extern "system" fn compute_constant(this: This, slot: u32, value: u32, offset: u32) {
         super::keep_set(this, move |p| with_state(p, |_, s| s.set_constants(true, slot, &[value], offset)));

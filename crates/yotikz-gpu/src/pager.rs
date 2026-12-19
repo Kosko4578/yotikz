@@ -229,6 +229,9 @@ fn lower_budget() {
     NOW.store(asked, Relaxed);
 }
 
+/// What [`follow_card`] keeps the pool budget above the title's pool use.
+const POOL_MARGIN: u64 = 192 << 20;
+
 /// The budgets [`lower_budget`] set: the pool's and each category's, the
 /// most [`follow_card`] gives back.
 static FULL: std::sync::Mutex<Option<(u64, [u64; CATEGORIES])>> = std::sync::Mutex::new(None);
@@ -271,8 +274,16 @@ pub(crate) fn follow_card(system: u64, used: u64, target: u64) {
     }
     let now = NOW.load(Relaxed);
     let least = (full / 2).max(1 << 30).min(full);
+    let t = title();
+    // Never under what the title's pool holds now and a margin: its tile
+    // heap stops the title (an assert in its frame tick) when its use is
+    // past the budget (an 8 GB card, issue #11: 1648 MB used, budget
+    // lowered to 1603 MB).
+    // SAFETY: the title's pool use, eight aligned bytes it writes whole.
+    let pool = unsafe { (t.used as *const u64).read_volatile() };
+    let floor = least.max(pool.saturating_add(POOL_MARGIN)).min(full);
     let want = if used > system {
-        now.saturating_sub((used - system).min(256 << 20)).max(least)
+        now.saturating_sub((used - system).min(256 << 20)).max(floor)
     } else if used + (768 << 20) < system && now < full {
         (now + (128 << 20)).min(full)
     } else {
@@ -281,7 +292,6 @@ pub(crate) fn follow_card(system: u64, used: u64, target: u64) {
     if want == now || want == 0 {
         return;
     }
-    let t = title();
     for (i, &c) in categories.iter().enumerate() {
         let budget = ((u128::from(c) * u128::from(want) / u128::from(full)) as u64) & !0xFFFF;
         // SAFETY: the title's ten budgets, eight aligned bytes each, in its

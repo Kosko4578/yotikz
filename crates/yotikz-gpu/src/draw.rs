@@ -6329,7 +6329,10 @@ impl State {
                     as_constants();
                     return Some(Entry { word: index, owed: steady.is_none(), lasts: lasts_of(steady), own: Own::Refused });
                 }
-                Got::Gone => None,
+                Got::Gone => {
+                    crate::list::view_gone();
+                    None
+                }
             },
             _ => {
                 let view = crate::descriptor::view(handle);

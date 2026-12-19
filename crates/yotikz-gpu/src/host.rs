@@ -13352,14 +13352,15 @@ impl Meter {
                 let (played, players) = crate::list::played();
                 let (played, players) = (played as f64 / frames, players as f64 / frames);
                 let merging = if crate::list::merging_turn() { "on" } else { "off" };
-                let ([split, pieces, ended], pieces_on) = crate::list::pieces();
+                let ([split, pieces, ended, changed, gone], pieces_on) = crate::list::pieces();
+                let (changed, gone) = (changed as f64 / frames, gone as f64 / frames);
                 let (split, pieces, ended) = (split as f64 / frames, pieces as f64 / frames, ended as f64 / frames);
                 let pieces_on = if pieces_on { "on" } else { "off" };
                 tracing::info!(
                     "host submissions: {submissions:.1} a frame, {joined:.1} held parts joined the part before (joining {joining}); \
                      {early:.1} buffer objects' copies sent ahead of a submission (early copies {early_on}); (heap pass apart {apart}); \
                      {empty:.1} empty title lists left out (leaving empty {leaving}); {played:.1} title lists recorded at their \
-                     submission into {players:.1} host lists (merging {merging}); {split:.1} title lists recorded in {pieces:.1} pieces, {ended:.1} of them ending on their own (pieces {pieces_on})"
+                     submission into {players:.1} host lists (merging {merging}); {split:.1} title lists recorded in {pieces:.1} pieces, {ended:.1} of them ending on their own, {changed:.1} tables changed before their piece read them, {gone:.1} views found gone (pieces {pieces_on})"
                 );
             }
             crate::cardzones::report();
