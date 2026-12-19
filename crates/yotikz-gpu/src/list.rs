@@ -394,6 +394,9 @@ struct Split {
     /// The resources the tables bound name, held until the list's reset
     /// (`crate::descriptor::pin`).
     pins: Vec<usize>,
+    /// The draw state where the piece being kept begins (a copy of the
+    /// list's at the piece's first call).
+    begun: Option<crate::draw::State>,
 }
 
 /// `YOTIKZ_SPLIT`: the title's phases whose lists record in pieces, by
@@ -423,7 +426,10 @@ fn split_phases() -> &'static [u32] {
 /// In [`split_phases`]: every phase of the title's.
 const ALL_PHASES: u32 = u32::MAX - 1;
 
-/// `YOTIKZ_SPLIT_PIECE`: the draws and dispatches of a piece.
+/// `YOTIKZ_SPLIT_PIECE`: the draws and dispatches of a piece. (Each piece
+/// begins with a copy of the draw state where its first call is; copied
+/// where it ended instead, a call that read state set later in the piece
+/// made lights and textures change for a frame, 2026-12-19.)
 fn split_piece() -> usize {
     static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *N.get_or_init(|| std::env::var("YOTIKZ_SPLIT_PIECE").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(96).max(1))
@@ -432,7 +438,7 @@ fn split_piece() -> usize {
 /// `YOTIKZ_SPLIT_THREADS`: the layer's threads that record pieces.
 fn split_threads() -> usize {
     static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    *N.get_or_init(|| std::env::var("YOTIKZ_SPLIT_THREADS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(4).clamp(1, 16))
+    *N.get_or_init(|| std::env::var("YOTIKZ_SPLIT_THREADS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(6).clamp(1, 16))
 }
 
 /// `YOTIKZ_SPLIT_SMALL=1`: a list recording in pieces with no draw nor
@@ -508,8 +514,16 @@ fn send_piece(list: &mut List) {
     if tape.is_empty() {
         return;
     }
-    let mut state = spare_state();
-    list.state.lock().unwrap_or_else(|e| e.into_inner()).fork(&mut state);
+    // The piece begins where the one before ended; the next begins here.
+    let mut next = spare_state();
+    list.state.lock().unwrap_or_else(|e| e.into_inner()).fork(&mut next);
+    let state = split.begun.replace(next).unwrap_or_else(|| {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| tracing::warn!("command lists: a piece with no draw state where it began; it starts from the list's now (said once)"));
+        let mut now = spare_state();
+        list.state.lock().unwrap_or_else(|e| e.into_inner()).fork(&mut now);
+        now
+    });
     let piece = std::sync::Arc::new(Piece::default());
     if split.pieces.is_empty() {
         PIECES[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -1883,7 +1897,7 @@ extern "system" fn reset(this: This, allocator: This, pipeline: This) -> HRESULT
         let kept = list.split.take();
         pieces = (list.host.is_some() && split_here()).then(|| {
             let mut split = kept.unwrap_or_else(|| {
-                Box::new(Split { tape: Vec::new(), heavy: 0, queries: 0, pieces: Vec::new(), ended: false, pins: Vec::new() })
+                Box::new(Split { tape: Vec::new(), heavy: 0, queries: 0, pieces: Vec::new(), ended: false, pins: Vec::new(), begun: None })
             });
             (split.heavy, split.queries, split.ended) = (0, 0, false);
             split.tape.clear();
@@ -1903,11 +1917,19 @@ extern "system" fn reset(this: This, allocator: This, pipeline: This) -> HRESULT
         crate::cardzones::own(host, crate::cardzones::START);
         state.reset(pipeline);
     });
-    if pieces.is_some() {
+    if let Some(mut split) = pieces {
         // SAFETY: as above.
         let list = unsafe { &mut *this.cast_mut().cast::<List>() };
-        list.state.lock().unwrap_or_else(|e| e.into_inner()).set_dry(true);
-        list.split = pieces;
+        let mut state = list.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.set_dry(true);
+        // The first piece begins with the list's draw state as reset.
+        let mut begun = spare_state();
+        state.fork(&mut begun);
+        if let Some(old) = split.begun.replace(begun) {
+            spare_again(old);
+        }
+        drop(state);
+        list.split = Some(split);
     }
     S_OK
 }
