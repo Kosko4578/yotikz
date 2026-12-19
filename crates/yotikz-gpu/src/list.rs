@@ -394,13 +394,17 @@ struct Split {
 }
 
 /// `YOTIKZ_SPLIT`: the title's phases whose lists record in pieces, by
-/// number (`crate::cardzones::title_phase`); `0`: none. The lighting phase
-/// (1) by default.
+/// number (`crate::cardzones::title_phase`); `all`: every phase; `0`:
+/// none. The lighting phase (1) by default.
 fn split_phases() -> &'static [u32] {
     static PHASES: std::sync::OnceLock<Vec<u32>> = std::sync::OnceLock::new();
     PHASES.get_or_init(|| {
         let value = std::env::var("YOTIKZ_SPLIT").unwrap_or_else(|_| "1".to_owned());
-        let phases: Vec<u32> = value.split(',').filter_map(|p| p.trim().parse().ok()).filter(|&p| p != 0).collect();
+        let phases: Vec<u32> = if value.trim() == "all" {
+            vec![ALL_PHASES]
+        } else {
+            value.split(',').filter_map(|p| p.trim().parse().ok()).filter(|&p| p != 0).collect()
+        };
         if !phases.is_empty() {
             tracing::info!(
                 ?phases,
@@ -412,6 +416,9 @@ fn split_phases() -> &'static [u32] {
         phases
     })
 }
+
+/// In [`split_phases`]: every phase of the title's.
+const ALL_PHASES: u32 = u32::MAX - 1;
 
 /// `YOTIKZ_SPLIT_PIECE`: the draws and dispatches of a piece.
 fn split_piece() -> usize {
@@ -428,8 +435,9 @@ fn split_threads() -> usize {
 /// Whether a list reset on this thread now records in pieces.
 fn split_here() -> bool {
     let phases = split_phases();
+    let phase = crate::cardzones::phase();
     !phases.is_empty()
-        && phases.contains(&crate::cardzones::phase())
+        && (phases.contains(&phase) || phases[0] == ALL_PHASES && phase != u32::MAX)
         && (!split_ab() || SPLIT_TURN.load(std::sync::atomic::Ordering::Relaxed))
 }
 
