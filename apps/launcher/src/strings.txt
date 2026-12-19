@@ -3502,36 +3502,6 @@ ja 起動: ここからすべてを引き継ぐか確認します
 ko 실행: 이곳의 모든 것을 가져올지 묻습니다
 zh 启动：它会提议把这里的一切带过去
 
-= A clearer Update tab
-fr Un onglet Mise à jour plus clair
-de Ein übersichtlicherer Update-Tab
-es Una pestaña Actualizar más clara
-it Una scheda Aggiorna più chiara
-pt Uma aba Atualizar mais clara
-pl Czytelniejsza karta Aktualizacja
-ru Более понятная вкладка «Обновление»
-uk Зрозуміліша вкладка «Оновлення»
-tr Daha anlaşılır bir Güncelle sekmesi
-nl Een duidelijker tabblad Bijwerken
-ja わかりやすくなったアップデートタブ
-ko 더 알기 쉬운 업데이트 탭
-zh 更清晰的更新页
-
-= each step ticked off as it is made
-fr chaque étape cochée dès qu'elle est faite
-de jeder Schritt wird abgehakt, sobald er erledigt ist
-es cada paso se marca en cuanto se hace
-it ogni passaggio spuntato appena fatto
-pt cada etapa marcada assim que é feita
-pl każdy krok odhaczany, gdy tylko zostanie wykonany
-ru каждый шаг отмечается, как только выполнен
-uk кожен крок позначається, щойно виконано
-tr her adım yapılır yapılmaz işaretlenir
-nl elke stap afgevinkt zodra hij klaar is
-ja 各ステップは完了するとチェックされます
-ko 각 단계가 끝나는 대로 체크됩니다
-zh 每一步完成后即打勾
-
 = Mods
 fr Mods
 de Mods
@@ -3591,21 +3561,6 @@ nl Sleep de .dll, .asi of .zip op dit venster, of kies hem: hij laadt bij de vol
 ja .dll、.asi、.zip をこのウィンドウにドロップするか選択してください。次のプレイで読み込まれます。
 ko .dll, .asi 또는 .zip 파일을 이 창에 놓거나 선택하세요. 다음 플레이 때 불러옵니다.
 zh 把它的 .dll、.asi 或 .zip 拖到此窗口，或选择它：下次开始游戏时加载。
-
-= Browse mods
-fr Parcourir les mods
-de Mods durchsuchen
-es Explorar mods
-it Sfoglia le mod
-pt Explorar mods
-pl Przeglądaj mody
-ru Обзор модов
-uk Огляд модів
-tr Modlara göz at
-nl Mods bekijken
-ja MOD を探す
-ko 모드 둘러보기
-zh 浏览模组
 
 = Choose a mod
 fr Choisir un mod
@@ -3787,6 +3742,111 @@ ja 独自のチームとサーバーを持つコミュニティのマルチプ�
 ko 자체 팀과 서버를 갖춘 커뮤니티 멀티플레이 프로젝트(GPL-3.0)입니다. 페이지에서 받은 revived.dll을 모드에 넣은 뒤 설정에서 서버와 이름을 지정하세요.
 zh 一个拥有自己团队和服务器的社区多人项目（GPL-3.0）：把（从其页面获取的）revived.dll 放进模组，然后在其设置中填写服务器和你的名字。
 
+= Steadier on 8 GB cards
+fr Plus stable sur les cartes de 8 Go
+de Stabiler auf 8-GB-Karten
+es Más estable en tarjetas de 8 GB
+it Più stabile sulle schede da 8 GB
+pt Mais estável em placas de 8 GB
+pl Stabilniej na kartach 8 GB
+ru Стабильнее на картах с 8 ГБ
+uk Стабільніше на картах із 8 ГБ
+tr 8 GB kartlarda daha kararlı
+nl Stabieler op kaarten van 8 GB
+ja 8 GB のカードでより安定
+ko 8GB 카드에서 더 안정적
+zh 8 GB 显卡上更稳定
+
+= no more crash opening the map when video memory runs low
+fr plus de plantage en ouvrant la carte quand la mémoire vidéo manque
+de kein Absturz mehr beim Öffnen der Karte bei knappem Grafikspeicher
+es sin cierres al abrir el mapa cuando falta memoria de vídeo
+it niente più crash aprendo la mappa con poca memoria video
+pt sem travamentos ao abrir o mapa com pouca memória de vídeo
+pl koniec awarii przy otwieraniu mapy, gdy brakuje pamięci wideo
+ru больше никаких вылетов при открытии карты, когда мало видеопамяти
+uk більше жодних вильотів під час відкриття мапи, коли бракує відеопам'яті
+tr video belleği azaldığında haritayı açarken artık çökme yok
+nl geen crash meer bij het openen van de kaart als het videogeheugen krap is
+ja ビデオメモリが足りないときにマップを開いても落ちなくなりました
+ko 비디오 메모리가 부족할 때 지도를 열어도 더 이상 튕기지 않음
+zh 显存不足时打开地图不再崩溃
+
+= A fix for AMD cards
+fr Un correctif pour les cartes AMD
+de Eine Korrektur für AMD-Karten
+es Una corrección para tarjetas AMD
+it Una correzione per le schede AMD
+pt Uma correção para placas AMD
+pl Poprawka dla kart AMD
+ru Исправление для карт AMD
+uk Виправлення для карт AMD
+tr AMD kartlar için bir düzeltme
+nl Een oplossing voor AMD-kaarten
+ja AMD カード向けの修正
+ko AMD 카드용 수정
+zh AMD 显卡修复
+
+= a ray-traced shader that could stop RX 9000 cards
+fr un shader de ray tracing qui pouvait arrêter les cartes RX 9000
+de ein Raytracing-Shader, der RX-9000-Karten stoppen konnte
+es un shader de trazado de rayos que podía detener las tarjetas RX 9000
+it uno shader in ray tracing che poteva bloccare le schede RX 9000
+pt um shader de ray tracing que podia parar as placas RX 9000
+pl shader ray tracingu, który mógł zatrzymać karty RX 9000
+ru шейдер трассировки лучей, который мог остановить карты RX 9000
+uk шейдер трасування променів, що міг зупинити карти RX 9000
+tr RX 9000 kartları durdurabilen bir ışın izleme gölgelendiricisi
+nl een raytracing-shader die RX 9000-kaarten kon laten vastlopen
+ja RX 9000 カードを止めることがあったレイトレーシングのシェーダー
+ko RX 9000 카드를 멈출 수 있던 레이 트레이싱 셰이더
+zh 一个可能让 RX 9000 显卡停止的光线追踪着色器
+
+= Lighter on the processor
+fr Plus léger pour le processeur
+de Leichter für den Prozessor
+es Más ligero para el procesador
+it Più leggero per il processore
+pt Mais leve para o processador
+pl Lżej dla procesora
+ru Легче для процессора
+uk Легше для процесора
+tr İşlemciye daha hafif
+nl Lichter voor de processor
+ja プロセッサーの負担を軽減
+ko 프로세서 부담 감소
+zh 处理器负担更轻
+
+= less work for each draw the game sends
+fr moins de travail pour chaque dessin envoyé par le jeu
+de weniger Arbeit für jeden Zeichenaufruf des Spiels
+es menos trabajo por cada dibujo que envía el juego
+it meno lavoro per ogni disegno inviato dal gioco
+pt menos trabalho para cada desenho enviado pelo jogo
+pl mniej pracy przy każdym rysowaniu wysyłanym przez grę
+ru меньше работы на каждый вызов отрисовки игры
+uk менше роботи на кожен виклик малювання гри
+tr oyunun gönderdiği her çizim için daha az iş
+nl minder werk voor elke tekenopdracht van het spel
+ja ゲームが送る描画ごとの処理を削減
+ko 게임이 보내는 그리기마다 작업 감소
+zh 游戏每次绘制的处理更少
+
+= Browse mods
+fr Parcourir les mods
+de Mods durchsuchen
+es Explorar mods
+it Sfoglia le mod
+pt Explorar mods
+pl Przeglądaj mody
+ru Обзор модов
+uk Огляд модів
+tr Modlara göz at
+nl Mods bekijken
+ja MOD を探す
+ko 모드 둘러보기
+zh 浏览模组
+
 = A Mods tab
 fr Un onglet Mods
 de Ein Mods-Tab
@@ -3817,47 +3877,3 @@ ja MOD をウィンドウにドロップするだけで導入
 ko 창에 모드를 놓기만 하면 설치됩니다
 zh 把模组拖到窗口上即可安装
 
-= a site of mods, one click away
-fr un site de mods, à un clic
-de eine Mod-Seite, einen Klick entfernt
-es un sitio de mods, a un clic
-it un sito di mod, a un clic
-pt um site de mods, a um clique
-pl strona z modami, jedno kliknięcie dalej
-ru сайт модов в один клик
-uk сайт модів в один клік
-tr bir mod sitesi, bir tık uzağınızda
-nl een modsite, één klik verderop
-ja MOD サイトへワンクリック
-ko 클릭 한 번으로 모드 사이트로
-zh 一键打开模组网站
-
-= A switch for each mod
-fr Un interrupteur pour chaque mod
-de Ein Schalter für jeden Mod
-es Un interruptor para cada mod
-it Un interruttore per ogni mod
-pt Um botão para cada mod
-pl Przełącznik dla każdego moda
-ru Переключатель для каждого мода
-uk Перемикач для кожного мода
-tr Her mod için bir anahtar
-nl Een schakelaar voor elke mod
-ja MOD ごとのスイッチ
-ko 모드마다 스위치
-zh 每个模组都有开关
-
-= turn one off without deleting it
-fr désactivez-en un sans le supprimer
-de einen ausschalten, ohne ihn zu löschen
-es desactiva uno sin borrarlo
-it disattivane una senza eliminarla
-pt desative um sem apagá-lo
-pl wyłącz go bez usuwania
-ru отключайте мод, не удаляя его
-uk вимикайте мод, не видаляючи його
-tr birini silmeden kapatın
-nl zet er een uit zonder hem te verwijderen
-ja 削除せずにオフにできます
-ko 삭제하지 않고 끌 수 있습니다
-zh 无需删除即可关闭

@@ -19,7 +19,24 @@ comes with its own launcher: unpack it, start it, press PLAY.
 **This repository contains no game files, code or assets.** You need your own copy of the
 game. Yotikz is not affiliated with or endorsed by the game's developer or publisher.
 
-## What's new in v3.0
+## What's new in v3.1
+
+Fixes, and less work on the processor:
+
+- **Steadier on 8 GB cards:** the game's streaming budget, which Yotikz lowers when the card's
+  video memory runs low, never goes under what the game's texture streaming already holds (that
+  stopped the game opening the map or the pause menu, issue #11).
+- **A fix for AMD cards:** a ray-traced shader read the hit it found after a miss too, which can
+  stop RX 9000 (RDNA 4) cards.
+- **Lighter on the processor:** each host pipeline is held once per list, and more table entries
+  are taken from earlier ones instead of being made again.
+- For testers: `YOTIKZ_SPLIT=1` records the game's lighting lists in pieces on several threads
+  (more frames a second where the processor limits, a car in town), not yet on by default: some
+  lights and textures still change for a frame.
+
+One replacement shader changed: nothing else is prepared again after updating from v2.14 or later.
+
+## What was new in v3.0
 
 A Mods tab in the launcher, in place of the Multiplayer tab:
 

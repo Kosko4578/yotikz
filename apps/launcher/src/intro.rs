@@ -12,7 +12,7 @@ use std::path::Path;
 use std::time::Duration;
 
 /// The version whose news [`NEWS`] tells. Changed with the news, at each release.
-pub const RELEASE: &str = "3.0";
+pub const RELEASE: &str = "3.1";
 
 /// How long the card takes to go once closed.
 pub const OUT: Duration = Duration::from_millis(400);
@@ -42,10 +42,10 @@ const WELCOME: [Item; 6] = [
 ];
 
 const NEWS: [Item; 5] = [
+    Item { title: "Steadier on 8 GB cards", line: "no more crash opening the map when video memory runs low" },
+    Item { title: "A fix for AMD cards", line: "a ray-traced shader that could stop RX 9000 cards" },
+    Item { title: "Lighter on the processor", line: "less work for each draw the game sends" },
     Item { title: "A Mods tab", line: "drop a mod on the window and it is in" },
-    Item { title: "Browse mods", line: "a site of mods, one click away" },
-    Item { title: "A switch for each mod", line: "turn one off without deleting it" },
-    Item { title: "A clearer Update tab", line: "each step ticked off as it is made" },
     Item { title: "Faster everywhere", line: "about 4 frames a second more in town on our test PC" },
 ];
 
