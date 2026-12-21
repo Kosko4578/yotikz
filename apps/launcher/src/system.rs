@@ -97,6 +97,10 @@ pub enum Preset {
 const MEDIUM_SETTINGS: &str = "\
 ; Written by the launcher for a PC with 8 GB of video memory or 16 GB of RAM. The menu in the
 ; game (F10) changes any of it and adds the other options here.
+[picture]
+upscaler_mode = quality
+upscaler_sharpening = off
+
 [untested]
 directional_shadow_quality = low
 mirror_quality = low
