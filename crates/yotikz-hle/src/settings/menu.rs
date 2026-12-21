@@ -7,8 +7,8 @@
 
 use std::time::{Duration, Instant};
 
-use yotikz_game::settings::{Page, When};
-use yotikz_gpu::overlay::{self, Band, Panel, Row, Span, Tone};
+use yotikz_game::settings::{Category, Page, When};
+use yotikz_gpu::overlay::{self, MenuItem, MenuView, Tone};
 
 use super::{Pick, QUEUED, State, file, save, state};
 
@@ -28,24 +28,13 @@ const DIRECTIONS: u32 = UP | DOWN | LEFT | RIGHT;
 const REPEAT_AFTER: Duration = Duration::from_millis(350);
 const REPEAT_EVERY: Duration = Duration::from_millis(90);
 
-const COLUMNS: u16 = 76;
-/// Options shown at once; the list scrolls past them.
-const VISIBLE: usize = 14;
-const LABEL_AT: u16 = 2;
-const VALUE_AT: u16 = 34;
-const WHEN_AT: u16 = 60;
-/// Rows of the selected option's description.
-const ABOUT_ROWS: usize = 2;
-/// Rows of when its change takes effect.
-const EFFECT_ROWS: usize = 2;
 
 #[derive(Default)]
 pub(super) struct Menu {
     open: bool,
     page: usize,
-    /// Per page: the option the cursor is on and the first one shown.
-    cursor: [usize; 2],
-    top: [usize; 2],
+    /// Per category: the option the cursor is on (the drawing scrolls to it).
+    cursor: [usize; PAGES.len()],
     /// While a value is being chosen: its index in the option's picks
     /// (0 the default).
     edit: Option<usize>,
@@ -59,14 +48,17 @@ pub(super) struct Menu {
     note: Option<String>,
 }
 
-const PAGES: [Page; 2] = [Page::Picture, Page::Untested];
+/// The menu's categories, its tabs.
+const PAGES: [Category; 7] = Category::ALL;
 
-/// The options of page `page`, by index into the state's: not one given
-/// at the launch alone.
+/// The options of category `page`, by index into the state's: not one given at the launch
+/// alone; those whose effect was read in the title's code first.
 fn on_page(s: &State, page: usize) -> Vec<usize> {
-    (0..s.opts.len())
-        .filter(|&i| s.opts[i].def.page == PAGES[page] && !s.opts[i].def.at_launch())
-        .collect()
+    let mut list: Vec<usize> = (0..s.opts.len())
+        .filter(|&i| Category::of(s.opts[i].def.key) == PAGES[page] && !s.opts[i].def.at_launch())
+        .collect();
+    list.sort_by_key(|&i| s.opts[i].def.page == Page::Untested);
+    list
 }
 
 /// Where `pick` stands in an option's picks: the default first.
@@ -128,6 +120,75 @@ pub fn input(held: u32, anything: bool) -> bool {
     true
 }
 
+/// Whether the menu shows.
+pub fn is_open() -> bool {
+    state().as_ref().is_some_and(|s| s.menu.open)
+}
+
+/// The mouse over the window while the menu shows (`crate::modules::gameinput`): the cursor at
+/// `norm` (0 to 1 across the client area), a left click there, a right click, or the wheel's
+/// notches (positive: away from the player).
+#[derive(Debug, Clone, Copy)]
+pub enum Mouse {
+    Move([f32; 2]),
+    Click([f32; 2]),
+    Back,
+    Wheel(i32),
+}
+
+/// The menu's answer to `event`: the row under the cursor is the cursor's; a click on a tab
+/// shows its category, on a row picks it, on the picked row changes it (and while its value
+/// is chosen, takes the next one); a right click goes back; the wheel moves the cursor, or
+/// the value being chosen. False if the menu does not show.
+pub fn mouse(event: Mouse) -> bool {
+    let mut guard = state();
+    let Some(s) = guard.as_mut() else { return false };
+    if !s.menu.open {
+        return false;
+    }
+    let page = s.menu.page;
+    let editing = s.menu.edit.is_some();
+    let act = match event {
+        Mouse::Move(norm) => match overlay::menu_hit(norm) {
+            Some(overlay::MenuHit::Row(i)) if !editing && s.menu.cursor[page] != i => {
+                s.menu.cursor[page] = i;
+                0
+            }
+            _ => return true,
+        },
+        Mouse::Click(norm) => match overlay::menu_hit(norm) {
+            Some(overlay::MenuHit::Tab(i)) if i < PAGES.len() => {
+                s.menu.edit = None;
+                s.menu.page = i;
+                0
+            }
+            Some(overlay::MenuHit::Row(i)) if editing && s.menu.cursor[page] == i => RIGHT,
+            Some(overlay::MenuHit::Row(i)) if editing => {
+                act_on(s, CONFIRM);
+                s.menu.cursor[page] = i;
+                0
+            }
+            Some(overlay::MenuHit::Row(i)) if s.menu.cursor[page] == i => CONFIRM,
+            Some(overlay::MenuHit::Row(i)) => {
+                s.menu.cursor[page] = i;
+                0
+            }
+            _ => return true,
+        },
+        Mouse::Back => BACK,
+        Mouse::Wheel(n) if n > 0 => if editing { LEFT } else { UP },
+        Mouse::Wheel(n) if n < 0 => if editing { RIGHT } else { DOWN },
+        Mouse::Wheel(_) => return true,
+    };
+    if act != 0 {
+        act_on(s, act);
+    }
+    if s.menu.open {
+        show(s);
+    }
+    true
+}
+
 fn close(s: &mut State) {
     s.menu.open = false;
     s.menu.edit = None;
@@ -141,6 +202,17 @@ fn act_on(s: &mut State, act: u32) {
     let page = s.menu.page;
     let list = on_page(s, page);
     let at = s.menu.cursor[page].min(list.len().saturating_sub(1));
+    // (A category with no option still changes tabs and closes.)
+    if s.menu.edit.is_none() && list.is_empty() {
+        if act & (LEFT | PREV_PAGE) != 0 {
+            s.menu.page = (page + PAGES.len() - 1) % PAGES.len();
+        } else if act & (RIGHT | NEXT_PAGE) != 0 {
+            s.menu.page = (page + 1) % PAGES.len();
+        } else if act & BACK != 0 {
+            close(s);
+        }
+        return;
+    }
     let Some(&o) = list.get(at) else { return };
     s.menu.note = None;
     if let Some(e) = s.menu.edit {
@@ -176,16 +248,6 @@ fn act_on(s: &mut State, act: u32) {
         }
     } else if act & BACK != 0 {
         close(s);
-        return;
-    }
-    // The cursor's row stays in view.
-    let page = s.menu.page;
-    let at = s.menu.cursor[page];
-    let top = &mut s.menu.top[page];
-    if at < *top {
-        *top = at;
-    } else if at >= *top + VISIBLE {
-        *top = at + 1 - VISIBLE;
     }
 }
 
@@ -227,125 +289,30 @@ fn change(s: &mut State, o: usize, to: Pick) {
     );
 }
 
-/// Words of `text` in lines of at most `width` characters.
-fn wrap(text: &str, width: usize) -> Vec<String> {
-    let mut lines = vec![String::new()];
-    for word in text.split_whitespace() {
-        let line = lines.last_mut().expect("one line at least");
-        if !line.is_empty() && line.len() + 1 + word.len() > width {
-            lines.push(word.to_owned());
-        } else {
-            if !line.is_empty() {
-                line.push(' ');
-            }
-            line.push_str(word);
-        }
-    }
-    lines
-}
-
-fn span(column: u16, text: impl Into<String>, tone: Tone) -> Span {
-    Span {
-        column,
-        text: text.into(),
-        tone,
-    }
-}
-
-fn row(band: Band, spans: Vec<Span>) -> Row {
-    Row { band, spans }
-}
-
-fn rule() -> Row {
-    row(Band::Rule, Vec::new())
-}
-
-fn when_text(when: When) -> (&'static str, Tone) {
-    match when {
-        When::Now => ("now", Tone::Now),
-        When::Reset => ("now, resets", Tone::Now),
-        When::Start(_) => ("next start", Tone::Later),
-    }
-}
-
-/// The panel for the menu as it stands, shown from the next present.
+/// The menu as it stands, shown from the next present.
 fn show(s: &State) {
     let page = s.menu.page;
     let list = on_page(s, page);
     let at = s.menu.cursor[page].min(list.len().saturating_sub(1));
-    let top = s.menu.top[page];
-    let mut rows = Vec::new();
-    let mut title = vec![span(1, "YOTIKZ", Tone::Value), span(8, "Settings", Tone::Heading)];
-    let mut column = 46;
-    for (i, name) in ["Picture", "Untested"].iter().enumerate() {
-        let tone = if i == page { Tone::Value } else { Tone::Dim };
-        let text = if i == page {
-            name.to_ascii_uppercase()
-        } else {
-            (*name).to_owned()
-        };
-        let width = text.len() as u16 + 2;
-        title.push(span(column, text, tone));
-        column += width;
-    }
-    rows.push(row(Band::Title, title));
-    let about_page = match PAGES[page] {
-        Page::Picture => "Read in the title's code.",
-        Page::Untested => "Read by the title; their effect on this host is not known.",
-    };
-    rows.push(row(
-        Band::Plain,
-        vec![
-            span(1, about_page, Tone::Dim),
-            span(WHEN_AT + 6, format!("{}/{}", at + 1, list.len()), Tone::Dim),
-        ],
-    ));
-    rows.push(rule());
-    for slot in 0..VISIBLE {
-        let Some(&o) = list.get(top + slot) else {
-            rows.push(row(Band::Plain, Vec::new()));
-            continue;
-        };
-        let opt = &s.opts[o];
-        let selected = top + slot == at;
-        let label_tone = if selected { Tone::Heading } else { Tone::Text };
-        let mut spans = vec![span(LABEL_AT, opt.def.label, label_tone)];
-        match (&opt.env, s.menu.edit.filter(|_| selected)) {
-            (Some((text, _)), _) => {
-                spans.push(span(VALUE_AT, text.clone(), Tone::Fixed));
-                spans.push(span(WHEN_AT, "environment", Tone::Fixed));
-            }
-            (None, Some(e)) => {
-                spans.push(span(
-                    VALUE_AT,
-                    format!("< {} >", opt.text(pick(e))),
-                    Tone::Value,
-                ));
-                let (w, t) = when_text(opt.when(s.live));
-                spans.push(span(WHEN_AT, w, t));
-            }
-            (None, None) => {
-                spans.push(span(VALUE_AT, opt.text(opt.wanted), Tone::Value));
-                let (w, t) = when_text(opt.when(s.live));
-                spans.push(span(WHEN_AT, w, t));
-            }
-        }
-        rows.push(row(
-            if selected {
-                Band::Selected
-            } else {
-                Band::Plain
-            },
-            spans,
-        ));
-    }
-    rows.push(rule());
+    let rows = list
+        .iter()
+        .enumerate()
+        .map(|(i, &o)| {
+            let opt = &s.opts[o];
+            let editing = s.menu.edit.filter(|_| i == at);
+            let value = match (&opt.env, editing) {
+                (Some((text, _)), _) => format!("{text} (fixed)"),
+                (None, Some(e)) => opt.text(pick(e)).to_string(),
+                (None, None) => opt.text(opt.wanted).to_string(),
+            };
+            MenuItem { label: opt.def.label.to_owned(), value, fixed: opt.env.is_some(), untested: opt.def.page == Page::Untested }
+        })
+        .collect();
     let selected = list.get(at).map(|&o| &s.opts[o]);
-    let mut about = selected.map_or_else(Vec::new, |o| wrap(o.def.about, (COLUMNS - 2) as usize));
-    about.resize(ABOUT_ROWS, String::new());
-    for line in about.into_iter().take(ABOUT_ROWS) {
-        rows.push(row(Band::Plain, vec![span(1, line, Tone::Text)]));
-    }
+    let about = selected.map_or_else(String::new, |o| {
+        let unknown = if o.def.page == Page::Untested { " Its effect on this PC was not verified." } else { "" };
+        format!("{}{unknown}", o.def.about)
+    });
     let (effect, effect_tone, state_line) = match selected {
         Some(o) => match (&o.env, o.def.env) {
             (Some((text, _)), Some(var)) => (
@@ -355,11 +322,7 @@ fn show(s: &State) {
             ),
             _ => {
                 let when = o.when(s.live);
-                let tone = if matches!(when, When::Now | When::Reset) {
-                    Tone::Now
-                } else {
-                    Tone::Later
-                };
+                let tone = if matches!(when, When::Now | When::Reset) { Tone::Now } else { Tone::Later };
                 let running = if o.wanted != o.running && !matches!(when, When::Now | When::Reset) {
                     format!("This run: {}.", o.text(o.running))
                 } else {
@@ -370,33 +333,25 @@ fn show(s: &State) {
         },
         None => (String::new(), Tone::Dim, String::new()),
     };
-    let mut effect = wrap(&effect, (COLUMNS - 2) as usize);
-    effect.resize(EFFECT_ROWS, String::new());
-    for line in effect.into_iter().take(EFFECT_ROWS) {
-        rows.push(row(Band::Plain, vec![span(1, line, effect_tone)]));
-    }
-    let line = s.menu.note.clone().unwrap_or(state_line);
-    rows.push(row(Band::Plain, vec![span(1, line, Tone::Later)]));
+    let mut note = s.menu.note.clone().unwrap_or(state_line);
     if s.manager.is_none() && selected.is_some_and(|o| o.def.target.in_block()) {
-        let last = rows.len() - 1;
-        rows[last] = row(
-            Band::Plain,
-            vec![span(
-                1,
-                "No hooks for this build: the title's settings are not changed.",
-                Tone::Fixed,
-            )],
-        );
+        note = "No hooks for this build: the title's settings are not changed.".to_owned();
     }
-    rows.push(rule());
     let hints = if s.menu.edit.is_some() {
-        "Left/Right choose   A/Enter set   B/Esc cancel"
+        "←/→ choose    A / Enter set    B / Esc cancel"
     } else {
-        "Up/Down move   Left/Right page   A/Enter change   B/Esc close   F10 hide"
+        "↑/↓ move    ←/→ or LB/RB category    A / Enter change    B / Esc close"
     };
-    rows.push(row(Band::Plain, vec![span(1, hints, Tone::Dim)]));
-    overlay::show(Panel {
-        columns: COLUMNS,
+    overlay::show_menu(MenuView {
+        categories: PAGES.iter().map(|c| c.name()).collect(),
+        category: page,
         rows,
+        cursor: at,
+        editing: s.menu.edit.is_some(),
+        about,
+        effect,
+        effect_tone,
+        note,
+        hints,
     });
 }

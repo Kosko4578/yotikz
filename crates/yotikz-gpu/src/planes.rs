@@ -240,6 +240,25 @@ pub(crate) fn record(
     viewed: DXGI_FORMAT,
     blend: bool,
 ) -> bool {
+    // A plane laid over the picture keeps its own shape (the 16:9 interface
+    // over a wide output: stretched over all of it, it came out widened).
+    let at = if blend { fitted(plane, size) } else { [0, 0, size[0], size[1]] };
+    record_at(host, list, back, format, plane, viewed, blend, at)
+}
+
+/// [`record`] into the rectangle `[x, y, width, height]` of the back buffer (the layer's panels,
+/// `crate::overlay`, blended over the picture by their alpha).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn record_at(
+    host: &crate::host::Host,
+    list: &ID3D12GraphicsCommandList,
+    back: &ID3D12Resource,
+    format: DXGI_FORMAT,
+    plane: &ID3D12Resource,
+    viewed: DXGI_FORMAT,
+    blend: bool,
+    [x, y, w, h]: [u32; 4],
+) -> bool {
     let Some(pass) = pass(&host.device) else { return false };
     let Some(pipeline) = pass.pipeline(&host.device, format, blend) else { return false };
     let slot = pass.next.fetch_add(1, Ordering::Relaxed) % VIEWS;
@@ -254,9 +273,6 @@ pub(crate) fn record(
     let cpu = D3D12_CPU_DESCRIPTOR_HANDLE { ptr: pass.cpu + (slot * pass.step) as usize };
     let gpu = D3D12_GPU_DESCRIPTOR_HANDLE { ptr: pass.gpu + u64::from(slot * pass.step) };
     let target = host.rtv(0, Some(back), None);
-    // A plane laid over the picture keeps its own shape (the 16:9 interface
-    // over a wide output: stretched over all of it, it came out widened).
-    let [x, y, w, h] = if blend { fitted(plane, size) } else { [0, 0, size[0], size[1]] };
     // SAFETY: an open list; a slot of our heap; live resources and objects
     // (the pass's own live as long as the process).
     unsafe {

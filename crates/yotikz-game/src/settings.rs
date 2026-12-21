@@ -124,6 +124,63 @@ pub enum When {
     Start(&'static str),
 }
 
+/// Where an option shows in the menu (F10): by what it changes, whether its
+/// effect was read in the title's code or not ([`Page`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Category {
+    Display,
+    Upscaling,
+    Textures,
+    Lighting,
+    RayTracing,
+    Effects,
+    World,
+}
+
+impl Category {
+    pub const ALL: [Category; 7] = [
+        Category::Display,
+        Category::Upscaling,
+        Category::Textures,
+        Category::Lighting,
+        Category::RayTracing,
+        Category::Effects,
+        Category::World,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Category::Display => "Display",
+            Category::Upscaling => "Upscaling",
+            Category::Textures => "Textures",
+            Category::Lighting => "Light & shadows",
+            Category::RayTracing => "Ray tracing",
+            Category::Effects => "Effects",
+            Category::World => "World",
+        }
+    }
+
+    /// The category of the option with file key `key`.
+    pub fn of(key: &str) -> Category {
+        let has = |words: &[&str]| words.iter().any(|w| key.contains(w));
+        if key.starts_with("rt_") || key == "bvh_quality" {
+            Category::RayTracing
+        } else if has(&["upscaler", "frame_generat", "sharpen", "taa", "scaling_mode"]) {
+            Category::Upscaling
+        } else if has(&["tex", "mip", "decal", "decoration", "pom_", "tessellation", "deepsurface"]) && !key.starts_with("tree") && !key.starts_with("water") {
+            Category::Textures
+        } else if has(&["shadow", "light", "illumination", "timecycle", "subsurface", "alpha_transmission", "ssro"]) && !key.starts_with("water") && !key.starts_with("volumetrics") {
+            Category::Lighting
+        } else if has(&["motion_blur", "gamma", "particle", "reflection", "mirror", "volumetrics", "water", "lens_flare", "msaa"]) {
+            Category::Effects
+        } else if has(&["lod", "grass", "tree", "imposter", "cull", "vehicle", "damage", "fur", "hair", "ped_"]) {
+            Category::World
+        } else {
+            Category::Display
+        }
+    }
+}
+
 /// The page of the menu and the section of the file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {

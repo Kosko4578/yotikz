@@ -181,7 +181,7 @@ impl Ui {
     }
 }
 
-fn client(hwnd: *mut std::ffi::c_void) -> Option<(i32, i32)> {
+pub(super) fn client(hwnd: *mut std::ffi::c_void) -> Option<(i32, i32)> {
     let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
     // SAFETY: a plain query on a window of this process.
     (unsafe { wm::GetClientRect(hwnd, &mut rect) } != 0 && rect.right > 0 && rect.bottom > 0)

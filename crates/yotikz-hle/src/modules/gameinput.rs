@@ -309,6 +309,25 @@ fn record_keys(mut keys: Vec<KeyState>) -> Vec<KeyState> {
     keys
 }
 
+/// For runs nobody plays (`YOTIKZ_MENU_AT=<seconds>`): the menu's toggle held at the first
+/// poll that many seconds after the first, once, to look at the menu in a screen capture.
+fn menu_at() -> u32 {
+    use std::sync::atomic::AtomicBool;
+    static AT: std::sync::OnceLock<Option<(std::time::Instant, f32)>> = std::sync::OnceLock::new();
+    static DONE: AtomicBool = AtomicBool::new(false);
+    let Some((start, seconds)) = *AT.get_or_init(|| {
+        let seconds: f32 = std::env::var("YOTIKZ_MENU_AT").ok()?.trim().parse().ok()?;
+        Some((std::time::Instant::now(), seconds))
+    }) else {
+        return 0;
+    };
+    if DONE.load(Ordering::Relaxed) || start.elapsed().as_secs_f32() < seconds {
+        return 0;
+    }
+    DONE.store(true, Ordering::Relaxed);
+    crate::settings::TOGGLE
+}
+
 /// The settings menu's share of a poll (`crate::settings`): the actions
 /// held on the host's pads (joined) and keyboard. While the menu takes the
 /// input the title gets a pad at rest and no keys.
@@ -348,6 +367,7 @@ fn menu_input(pad: PadState, keys: Vec<KeyState>) -> (PadState, Vec<KeyState>) {
             held |= action;
         }
     }
+    held |= menu_at();
     let anything = !keys.is_empty() || pad.pressed();
     let taken = menu::input(held, anything);
     mnk::MENU_OPEN.store(taken, Ordering::Relaxed);

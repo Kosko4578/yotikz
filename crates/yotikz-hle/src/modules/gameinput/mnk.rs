@@ -587,11 +587,55 @@ static UI_WAS_ON: AtomicBool = AtomicBool::new(false);
 /// Mouse buttons held since a menu let the mouse go: ignored until let go.
 static SWALLOWED: AtomicU32 = AtomicU32::new(0);
 
+/// The settings menu's share of a window message while it shows (`crate::settings::mouse`),
+/// whatever the mouse and keyboard option: the system cursor over the client area, the
+/// cursor's moves, the left and right clicks and the wheel, none of which the title sees.
+fn settings_menu_message(hwnd: *mut std::ffi::c_void, message: u32, wparam: usize, lparam: isize) -> Option<isize> {
+    use crate::settings::Mouse;
+    if !crate::settings::is_open() {
+        return None;
+    }
+    let norm = || {
+        let (x, y) = ((lparam & 0xffff) as u16 as i16 as i32, ((lparam >> 16) & 0xffff) as u16 as i16 as i32);
+        let (w, h) = super::menumouse::client(hwnd)?;
+        Some([x as f32 / w.max(1) as f32, y as f32 / h.max(1) as f32])
+    };
+    match message {
+        wm::WM_SETCURSOR if (lparam & 0xFFFF) as u32 == wm::HTCLIENT => {
+            // SAFETY: plain Win32 calls on the window's thread; a system cursor.
+            unsafe { wm::SetCursor(wm::LoadCursorW(std::ptr::null_mut(), wm::IDC_ARROW)) };
+            Some(1)
+        }
+        wm::WM_MOUSEMOVE => {
+            crate::settings::mouse(Mouse::Move(norm()?));
+            Some(0)
+        }
+        wm::WM_LBUTTONDOWN => {
+            crate::settings::mouse(Mouse::Click(norm()?));
+            Some(0)
+        }
+        wm::WM_RBUTTONDOWN => {
+            crate::settings::mouse(Mouse::Back);
+            Some(0)
+        }
+        wm::WM_MOUSEWHEEL => {
+            let delta = i32::from((wparam >> 16) as u16 as i16);
+            crate::settings::mouse(Mouse::Wheel(delta.signum()));
+            Some(0)
+        }
+        wm::WM_LBUTTONUP | wm::WM_RBUTTONUP | wm::WM_MBUTTONDOWN | wm::WM_MBUTTONUP => Some(0),
+        _ => None,
+    }
+}
+
 /// The windows' message handler (`yotikz_gpu::on_window_input`): mouse
 /// buttons and the wheel noted, the buttons forgotten with the focus, and
 /// the cursor hidden over the client area while the look holds it. Every
 /// message but a hidden cursor's goes on to the window as before.
 pub(crate) fn window_message(hwnd: *mut std::ffi::c_void, message: u32, wparam: usize, lparam: isize) -> Option<isize> {
+    if let Some(taken) = settings_menu_message(hwnd, message, wparam, lparam) {
+        return Some(taken);
+    }
     if !enabled() {
         return None;
     }

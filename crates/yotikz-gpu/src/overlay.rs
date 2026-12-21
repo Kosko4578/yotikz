@@ -15,6 +15,7 @@
 //! on the recording threads.
 
 mod font;
+mod menu;
 pub mod perf;
 
 use std::sync::Mutex;
@@ -85,6 +86,97 @@ pub struct Row {
 pub struct Panel {
     pub columns: u16,
     pub rows: Vec<Row>,
+}
+
+/// The settings menu as it stands (`yotikz_hle::settings`), drawn in the middle in the app's
+/// look ([`menu`]) in place of a panel of text.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MenuView {
+    /// The categories' names, and the one shown.
+    pub categories: Vec<&'static str>,
+    pub category: usize,
+    /// Its options, and the one under the cursor; whether its value is being chosen.
+    pub rows: Vec<MenuItem>,
+    pub cursor: usize,
+    pub editing: bool,
+    /// What the option under the cursor does, when a change of it takes effect (and in what
+    /// tone), and a note (a change refused, the value this run has).
+    pub about: String,
+    pub effect: String,
+    pub effect_tone: Tone,
+    pub note: String,
+    /// The keys, in one line.
+    pub hints: &'static str,
+}
+
+/// An option of the menu: its name, its value as shown (the one being chosen while editing),
+/// whether the environment fixes it, and whether its effect on this host is not known.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MenuItem {
+    pub label: String,
+    pub value: String,
+    pub fixed: bool,
+    pub untested: bool,
+}
+
+/// What the mouse points at in the menu ([`menu_hit`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuHit {
+    Tab(usize),
+    Row(usize),
+    /// Elsewhere on the menu.
+    Panel,
+}
+
+/// Where the menu was last laid on the output, `[x, y, width, height]`, and the output's size.
+static MENU_PLACE: Mutex<Option<([u32; 4], [u32; 2])>> = Mutex::new(None);
+
+fn menu_placed(at: [u32; 4], output: [u32; 2]) {
+    *MENU_PLACE.lock().unwrap_or_else(|e| e.into_inner()) = Some((at, output));
+}
+
+/// What lies under the cursor at `norm` (0 to 1 across the window's client area, which the
+/// output fills) in the menu as last drawn; none off it.
+pub fn menu_hit(norm: [f32; 2]) -> Option<MenuHit> {
+    let (at, output) = (*MENU_PLACE.lock().unwrap_or_else(|e| e.into_inner()))?;
+    let x = norm[0] * output[0] as f32 - at[0] as f32;
+    let y = norm[1] * output[1] as f32 - at[1] as f32;
+    menu::hit([x, y])
+}
+
+/// The menu shown in the middle, with its number (one more at each show).
+static MENU: Mutex<Option<(u64, MenuView)>> = Mutex::new(None);
+
+/// Shows the settings menu in the middle from the next present on.
+pub fn show_menu(view: MenuView) {
+    let number = NUMBER.fetch_add(1, Ordering::Relaxed) + 1;
+    let was_shown = SLOTS[Place::Middle as usize].shown.load(Ordering::Acquire);
+    *MENU.lock().unwrap_or_else(|e| e.into_inner()) = Some((number, view));
+    if !was_shown {
+        menu::opened();
+    }
+    let _changing = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
+    SLOTS[Place::Middle as usize].shown.store(true, Ordering::Release);
+    SHOWN.store(true, Ordering::Release);
+}
+
+/// Whether the menu drawn last still moves (its tab, row or scroll gliding).
+static MENU_MOVING: AtomicBool = AtomicBool::new(false);
+
+/// The menu's picture for an output of `width` x `height`, with its number, unless the one
+/// numbered `drawn` is still right (nothing moves).
+fn menu_picture(drawn: u64, width: u32, height: u32) -> Option<(u64, Picture)> {
+    let (number, view) = {
+        let menu = MENU.lock().unwrap_or_else(|e| e.into_inner());
+        let (number, view) = menu.as_ref()?;
+        if *number == drawn && !MENU_MOVING.load(Ordering::Relaxed) {
+            return None;
+        }
+        (*number, view.clone())
+    };
+    let (picture, moving) = menu::picture(&view, width, height)?;
+    MENU_MOVING.store(moving, Ordering::Relaxed);
+    Some((number, picture))
 }
 
 /// A place a panel is drawn at, each with a panel of its own: the middle
@@ -274,6 +366,33 @@ pub(crate) struct Picture {
     pub(crate) width: u32,
     pub(crate) height: u32,
     pub(crate) pixels: Vec<[u8; 3]>,
+    /// Each pixel's coverage (255: opaque), its colour weighted by it already: with it the
+    /// picture is blended over the frame ([`copy`]), else copied over it.
+    pub(crate) alpha: Option<Vec<u8>>,
+}
+
+/// The corner's and the top's panels made slightly see-through, with round corners: the
+/// ground's pixels at `ground` of 255, the corners outside a quarter circle of `radius` left
+/// out (their edge smoothed), every colour weighted by its pixel's coverage.
+fn soften(picture: &mut Picture, radius: u32, ground: u8) {
+    let (w, h) = (picture.width as i64, picture.height as i64);
+    let r = i64::from(radius).min(w / 2).min(h / 2);
+    let mut alpha = Vec::with_capacity(picture.pixels.len());
+    for (i, pixel) in picture.pixels.iter_mut().enumerate() {
+        let (x, y) = (i as i64 % w, i as i64 / w);
+        let mut a: u32 = if *pixel == BACKGROUND { u32::from(ground) } else { 255 };
+        // The distance past the corner's circle, for its quarter.
+        let (cx, cy) = (if x < r { r } else if x >= w - r { w - 1 - r } else { x }, if y < r { r } else if y >= h - r { h - 1 - r } else { y });
+        if cx != x && cy != y {
+            let d = (((x - cx).pow(2) + (y - cy).pow(2)) as f32).sqrt() - r as f32;
+            let k = (0.5 - d).clamp(0.0, 1.0);
+            a = (a as f32 * k) as u32;
+        }
+        let weigh = |c: u8| (u32::from(c) * a / 255) as u8;
+        *pixel = [weigh(pixel[0]), weigh(pixel[1]), weigh(pixel[2])];
+        alpha.push(a as u8);
+    }
+    picture.alpha = Some(alpha);
 }
 
 /// Draws `panel` as `look` has it. An edge is its place before scaling
@@ -427,6 +546,7 @@ fn raster(panel: &Panel, look: Look) -> Picture {
         width,
         height,
         pixels,
+        alpha: None,
     }
 }
 
@@ -542,6 +662,10 @@ mod copy {
     struct Drawn {
         output: (u32, u32, i32),
         buffer: Option<(ID3D12Resource, D3D12_PLACED_SUBRESOURCE_FOOTPRINT)>,
+        /// A picture with coverage: the texture it is copied into and drawn from, blended
+        /// over the frame (`crate::planes::record_at`), and whether the copy is still to be
+        /// recorded.
+        texture: Option<(ID3D12Resource, bool)>,
         number: u64,
         /// How far the picture stands in from the output's edges (the
         /// corner's panel).
@@ -593,7 +717,7 @@ mod copy {
         let buffers: Vec<ID3D12Resource> = PLACES
             .iter()
             .filter(|&&place| SLOTS[place as usize].shown.load(std::sync::atomic::Ordering::Acquire))
-            .filter_map(|&place| record_one(host, list, back, format, texel, width, height, place))
+            .flat_map(|&place| record_one(host, list, back, format, texel, width, height, place))
             .collect();
         (!buffers.is_empty()).then_some(buffers)
     }
@@ -609,13 +733,28 @@ mod copy {
         width: u32,
         height: u32,
         place: Place,
-    ) -> Option<ID3D12Resource> {
+    ) -> Vec<ID3D12Resource> {
+        record_place(host, list, back, format, texel, width, height, place).unwrap_or_default()
+    }
+
+    /// [`record_one`], the resources the list reads.
+    #[allow(clippy::too_many_arguments)]
+    fn record_place(
+        host: &crate::host::Host,
+        list: &ID3D12GraphicsCommandList,
+        back: &ID3D12Resource,
+        format: DXGI_FORMAT,
+        texel: Texel,
+        width: u32,
+        height: u32,
+        place: Place,
+    ) -> Option<Vec<ID3D12Resource>> {
         let mut drawn = DRAWN[place as usize].lock().unwrap_or_else(|e| e.into_inner());
         let output = (width, height, format.0);
         if drawn.as_ref().is_some_and(|d| d.output != output) {
             *drawn = None;
         }
-        let d = drawn.get_or_insert_with(|| Drawn { output, buffer: None, number: 0, inset: 0 });
+        let d = drawn.get_or_insert_with(|| Drawn { output, buffer: None, texture: None, number: 0, inset: 0 });
         let look_of = |panel: &Panel| match place {
             Place::Middle => {
                 let s = scale(panel, width, height);
@@ -627,9 +766,57 @@ mod copy {
                 (look.px(w + 2 * CORNER_INSET) <= width && look.px(h + 2 * CORNER_INSET) <= height).then_some(look)
             }
         };
-        if let Some((number, picture, look)) = picture(place, d.number, look_of) {
-            let pitch = (picture.width as u64 * texel.bytes() as u64)
-                .next_multiple_of(u64::from(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT));
+        let menu = place == Place::Middle && super::MENU.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+        let fresh = if menu {
+            super::menu_picture(d.number, width, height).map(|(number, picture)| (number, picture, Look::menu(1)))
+        } else {
+            picture(place, d.number, look_of)
+        };
+        let mut read = Vec::new();
+        if let Some((number, mut picture, look)) = fresh {
+            if place != Place::Middle {
+                super::soften(&mut picture, look.px(12), 214);
+            }
+            d.number = number;
+            d.inset = if place == Place::Middle { 0 } else { look.px(CORNER_INSET) };
+            if let Some(alpha) = &picture.alpha {
+                // Blended: into a texture of its own, copied from an upload buffer.
+                let (w, h) = (picture.width, picture.height);
+                let pitch = (u64::from(w) * 4).next_multiple_of(u64::from(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT));
+                let (upload, data) = host.upload_buffer(crate::hostmem::Pool::Upload, pitch * u64::from(h))?;
+                for y in 0..h as usize {
+                    for x in 0..w as usize {
+                        let i = y * w as usize + x;
+                        let [r, g, b] = picture.pixels[i];
+                        // SAFETY: inside the buffer's rows.
+                        unsafe { data.add(y * pitch as usize + 4 * x).cast::<[u8; 4]>().write_unaligned([r, g, b, alpha[i]]) };
+                    }
+                }
+                let desc = D3D12_RESOURCE_DESC {
+                    Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+                    Width: u64::from(w),
+                    Height: h,
+                    DepthOrArraySize: 1,
+                    MipLevels: 1,
+                    Format: DXGI_FORMAT_R8G8B8A8_TYPELESS,
+                    SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                    ..Default::default()
+                };
+                let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
+                let mut texture: Option<ID3D12Resource> = None;
+                // SAFETY: plain creation of a texture of ours.
+                unsafe { host.device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST, None, &mut texture) }.ok()?;
+                let texture = texture?;
+                let footprint = D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
+                    Offset: 0,
+                    Footprint: D3D12_SUBRESOURCE_FOOTPRINT { Format: DXGI_FORMAT_R8G8B8A8_TYPELESS, Width: w, Height: h, Depth: 1, RowPitch: pitch as u32 },
+                };
+                d.buffer = Some((upload, footprint));
+                d.texture = Some((texture, true));
+            } else {
+                d.texture = None;
+                let pitch = (picture.width as u64 * texel.bytes() as u64)
+                    .next_multiple_of(u64::from(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT));
             let (resource, data) = host.upload_buffer(crate::hostmem::Pool::Upload, pitch * u64::from(picture.height))?;
             let footprint = D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
                 Offset: 0,
@@ -641,12 +828,11 @@ mod copy {
                     RowPitch: pitch as u32,
                 },
             };
-            // SAFETY: the new buffer, mapped, is `pitch` bytes a row for the
-            // picture's rows, and nothing reads it yet.
-            unsafe { encode(&picture, texel, data, pitch as usize) };
-            d.buffer = Some((resource, footprint));
-            d.number = number;
-            d.inset = if place == Place::Middle { 0 } else { look.px(CORNER_INSET) };
+                // SAFETY: the new buffer, mapped, is `pitch` bytes a row for the
+                // picture's rows, and nothing reads it yet.
+                unsafe { encode(&picture, texel, data, pitch as usize) };
+                d.buffer = Some((resource, footprint));
+            }
         }
         let (buffer, footprint) = d.buffer.as_ref()?;
         let f = footprint.Footprint;
@@ -659,6 +845,38 @@ mod copy {
             Place::Corner => (width - f.Width - inset, inset),
             Place::Top => ((width - f.Width) / 2, inset),
         };
+        if place == Place::Middle {
+            super::menu_placed([x, y, f.Width, f.Height], [width, height]);
+        }
+        if let Some((texture, fresh)) = d.texture.as_mut() {
+            // SAFETY: an open list; the back buffer is a copy destination on entry and on leaving;
+            // the texture and the buffer live on in the list's resources the caller keeps.
+            unsafe {
+                if *fresh {
+                    let from = D3D12_TEXTURE_COPY_LOCATION {
+                        pResource: std::mem::transmute_copy(buffer),
+                        Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+                        Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: *footprint },
+                    };
+                    let to = D3D12_TEXTURE_COPY_LOCATION {
+                        pResource: std::mem::transmute_copy(&*texture),
+                        Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+                        Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+                    };
+                    list.CopyTextureRegion(&to, 0, 0, 0, &from, None);
+                    list.ResourceBarrier(&[crate::host::transition(texture, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)]);
+                    *fresh = false;
+                    read.push(buffer.clone());
+                }
+                list.ResourceBarrier(&[crate::host::transition(back, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_RENDER_TARGET)]);
+                // A linear (scRGB) output reads the picture's sRGB values made linear.
+                let viewed = if format == DXGI_FORMAT_R16G16B16A16_FLOAT { DXGI_FORMAT_R8G8B8A8_UNORM_SRGB } else { DXGI_FORMAT_R8G8B8A8_UNORM };
+                crate::planes::record_at(host, list, back, format, texture, viewed, true, [x, y, f.Width, f.Height]);
+                list.ResourceBarrier(&[crate::host::transition(back, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_DEST)]);
+            }
+            read.push(texture.clone());
+            return Some(read);
+        }
         let from = D3D12_TEXTURE_COPY_LOCATION {
             // SAFETY: a borrowed pointer the location never releases.
             pResource: unsafe { std::mem::transmute_copy(buffer) },
@@ -675,6 +893,7 @@ mod copy {
         // holds the footprint at (x, y); the caller keeps the buffer until
         // the list has run.
         unsafe { list.CopyTextureRegion(&to, x, y, 0, &from, None) };
-        Some(buffer.clone())
+        read.push(buffer.clone());
+        Some(read)
     }
 }

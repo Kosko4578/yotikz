@@ -1,0 +1,449 @@
+//! The settings menu's picture (F10), drawn with Direct2D and DirectWrite into a bitmap on the
+//! processor, in the app's look (`apps/launcher`, its dark theme): its ground and cards, its
+//! blue accent, Segoe UI. The tab and the row under the cursor glide to their places and the
+//! list scrolls smoothly; while anything moves the picture is drawn again at each present.
+
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT};
+use windows::Win32::Graphics::Direct2D::{
+    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_FACTORY_TYPE_MULTI_THREADED,
+    D2D1_RENDER_TARGET_PROPERTIES, D2D1_ROUNDED_RECT, D2D1CreateFactory, ID2D1Factory, ID2D1RenderTarget,
+};
+use windows::Win32::Graphics::DirectWrite::{
+    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT,
+    DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
+    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TEXT_METRICS,
+    DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_WORD_WRAPPING_WRAP,
+    DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat,
+};
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+use windows::Win32::Graphics::Imaging::{
+    CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICImagingFactory, WICBitmapCacheOnLoad, WICBitmapLockRead,
+    WICRect,
+};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
+use windows::core::{HSTRING, w};
+
+use super::{MenuHit, MenuView, Picture, Tone};
+
+/// Where the last drawing put what a click picks, in its own pixels: the tabs, the rows shown
+/// (by index), and the picture's size.
+#[derive(Default, Clone)]
+pub(super) struct Layout {
+    pub size: [f32; 2],
+    pub tabs: Vec<[f32; 4]>,
+    pub rows: Vec<(usize, [f32; 4])>,
+}
+
+pub(super) static LAYOUT: Mutex<Option<Layout>> = Mutex::new(None);
+
+/// What lies at `at` (the picture's own pixels) as last drawn.
+pub(super) fn hit(at: [f32; 2]) -> Option<MenuHit> {
+    let layout = LAYOUT.lock().unwrap_or_else(|e| e.into_inner());
+    let l = layout.as_ref()?;
+    let inside = |r: &[f32; 4]| at[0] >= r[0] && at[0] < r[2] && at[1] >= r[1] && at[1] < r[3];
+    if let Some(i) = l.tabs.iter().position(inside) {
+        return Some(MenuHit::Tab(i));
+    }
+    if let Some(&(i, _)) = l.rows.iter().find(|(_, r)| inside(r)) {
+        return Some(MenuHit::Row(i));
+    }
+    (at[0] >= 0.0 && at[1] >= 0.0 && at[0] < l.size[0] && at[1] < l.size[1]).then_some(MenuHit::Panel)
+}
+
+// The app's dark theme (`apps/launcher/src/page.rs`, `DARK`).
+const BACK: u32 = 0x1C1C1E;
+const CARD: u32 = 0x2C2C2E;
+const LINE: u32 = 0x38383A;
+const TEXT: u32 = 0xF5F5F7;
+const SOFT: u32 = 0xC7C7CC;
+const DIM: u32 = 0x8E8E93;
+const ACCENT: u32 = 0x0A84FF;
+const ON_ACCENT: u32 = 0xFFFFFF;
+const WARN: u32 = 0xFF9F0A;
+const SUCCESS: u32 = 0x30D158;
+
+/// How long the tab, the cursor's row and the scroll take to reach their places.
+const GLIDE: Duration = Duration::from_millis(170);
+
+#[derive(Clone, Copy, PartialEq)]
+enum Align {
+    Left,
+    Center,
+    Right,
+}
+
+/// The factories, the text formats made, and where the moving parts are.
+struct Kit {
+    d2d: ID2D1Factory,
+    write: IDWriteFactory,
+    wic: IWICImagingFactory,
+    formats: HashMap<(u32, u32, u8, bool), IDWriteTextFormat>,
+    tab: [Glide; 2],
+    row: Glide,
+    scroll: Glide,
+    /// The category and the first row shown, as last drawn.
+    category: usize,
+    top: usize,
+}
+
+// SAFETY: the factories are made free-threaded (Direct2D's multi-threaded factory, DirectWrite's
+// shared one, WIC's), and the kit is used under its lock alone.
+unsafe impl Send for Kit {}
+
+static KIT: Mutex<Option<Kit>> = Mutex::new(None);
+
+/// A value going from one place to another over [`GLIDE`], easing out.
+#[derive(Clone, Copy)]
+struct Glide {
+    from: f32,
+    to: f32,
+    since: Instant,
+}
+
+impl Glide {
+    fn new(at: f32) -> Glide {
+        Glide { from: at, to: at, since: Instant::now() }
+    }
+
+    fn at(&self, now: Instant) -> f32 {
+        let k = (now.saturating_duration_since(self.since).as_secs_f32() / GLIDE.as_secs_f32()).min(1.0);
+        let e = 1.0 - (1.0 - k).powi(3);
+        self.from + (self.to - self.from) * e
+    }
+
+    fn set(&mut self, to: f32, now: Instant) {
+        if (to - self.to).abs() > 0.01 {
+            self.from = self.at(now);
+            self.to = to;
+            self.since = now;
+        }
+    }
+
+    /// At its place at once.
+    fn jump(&mut self, to: f32) {
+        *self = Glide::new(to);
+    }
+
+    fn moving(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.since) < GLIDE && (self.to - self.from).abs() > 0.01
+    }
+}
+
+fn kit() -> Option<Kit> {
+    // SAFETY: plain creations. COM may already be set up on this thread in another way, which
+    // is fine for WIC.
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let d2d: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_MULTI_THREADED, None).ok()?;
+        let write: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).ok()?;
+        let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
+        Some(Kit {
+            d2d,
+            write,
+            wic,
+            formats: HashMap::new(),
+            tab: [Glide::new(0.0); 2],
+            row: Glide::new(0.0),
+            scroll: Glide::new(0.0),
+            category: usize::MAX,
+            top: 0,
+        })
+    }
+}
+
+/// The next drawing starts with every moving part at its place (the menu was opened).
+pub(super) fn opened() {
+    if let Some(k) = KIT.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        k.category = usize::MAX;
+    }
+}
+
+fn colour(rgb: u32, alpha: f32) -> D2D1_COLOR_F {
+    let c = |shift: u32| (rgb >> shift & 0xFF) as f32 / 255.0;
+    D2D1_COLOR_F { r: c(16), g: c(8), b: c(0), a: alpha.clamp(0.0, 1.0) }
+}
+
+fn rect(r: [f32; 4]) -> D2D_RECT_F {
+    D2D_RECT_F { left: r[0], top: r[1], right: r[2], bottom: r[3] }
+}
+
+/// Drawing on one frame of the menu's picture.
+struct Pen<'a> {
+    t: &'a ID2D1RenderTarget,
+    kit: &'a mut Kit,
+}
+
+impl Pen<'_> {
+    fn fill(&self, r: [f32; 4], rgb: u32, alpha: f32, radius: f32) {
+        // SAFETY: a frame is being drawn; the brush is made for this call.
+        unsafe {
+            let Ok(b) = self.t.CreateSolidColorBrush(&colour(rgb, alpha), None) else { return };
+            if radius <= 0.0 {
+                self.t.FillRectangle(&rect(r), &b);
+            } else {
+                self.t.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(r), radiusX: radius, radiusY: radius }, &b);
+            }
+        }
+    }
+
+    fn format(&mut self, size: f32, weight: u32, align: Align, wrap: bool) -> Option<IDWriteTextFormat> {
+        let key = ((size * 10.0) as u32, weight, align as u8, wrap);
+        if let Some(f) = self.kit.formats.get(&key) {
+            return Some(f.clone());
+        }
+        // SAFETY: plain creations and settings of a format of ours.
+        unsafe {
+            let write = &self.kit.write;
+            let make = |family| {
+                write.CreateTextFormat(family, None, DWRITE_FONT_WEIGHT(weight as i32), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!(""))
+            };
+            let f = make(w!("Segoe UI Variable Display")).or_else(|_| make(w!("Segoe UI"))).ok()?;
+            let _ = f.SetTextAlignment(match align {
+                Align::Left => DWRITE_TEXT_ALIGNMENT_LEADING,
+                Align::Center => DWRITE_TEXT_ALIGNMENT_CENTER,
+                Align::Right => DWRITE_TEXT_ALIGNMENT_TRAILING,
+            });
+            let _ = f.SetParagraphAlignment(if wrap { DWRITE_PARAGRAPH_ALIGNMENT_NEAR } else { DWRITE_PARAGRAPH_ALIGNMENT_CENTER });
+            let _ = f.SetWordWrapping(if wrap { DWRITE_WORD_WRAPPING_WRAP } else { DWRITE_WORD_WRAPPING_NO_WRAP });
+            if !wrap && let Ok(sign) = write.CreateEllipsisTrimmingSign(&f) {
+                let trimming = DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, delimiter: 0, delimiterCount: 0 };
+                let _ = f.SetTrimming(&trimming, &sign);
+            }
+            self.kit.formats.insert(key, f.clone());
+            Some(f)
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn text(&mut self, what: &str, r: [f32; 4], size: f32, weight: u32, rgb: u32, align: Align, wrap: bool) {
+        if what.is_empty() {
+            return;
+        }
+        let Some(format) = self.format(size, weight, align, wrap) else { return };
+        let text: Vec<u16> = what.encode_utf16().collect();
+        // SAFETY: a frame is being drawn; the brush is made for this call.
+        unsafe {
+            let Ok(b) = self.t.CreateSolidColorBrush(&colour(rgb, 1.0), None) else { return };
+            self.t.DrawText(&text, &format, &rect(r), &b, D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
+        }
+    }
+
+    /// The width `what` takes on one line.
+    fn width(&mut self, what: &str, size: f32, weight: u32) -> f32 {
+        let Some(format) = self.format(size, weight, Align::Left, false) else { return 0.0 };
+        // SAFETY: a plain layout of our text and its metrics.
+        unsafe {
+            let Ok(layout) = self.kit.write.CreateTextLayout(&HSTRING::from(what), &format, 10_000.0, 1_000.0) else { return 0.0 };
+            let mut m = DWRITE_TEXT_METRICS::default();
+            if layout.GetMetrics(&mut m).is_err() {
+                return 0.0;
+            }
+            m.widthIncludingTrailingWhitespace
+        }
+    }
+}
+
+/// The menu's picture for an output of `width` x `height`, and whether a part of it still moves
+/// (draw it again at the next present).
+pub(super) fn picture(view: &MenuView, width: u32, height: u32) -> Option<(Picture, bool)> {
+    let mut guard = KIT.lock().unwrap_or_else(|e| e.into_inner());
+    if guard.is_none() {
+        *guard = kit();
+    }
+    let kit = guard.as_mut()?;
+    let s = (height as f32 / 1080.0).clamp(0.6, 3.0) * 0.92;
+    let w = (960.0 * s).min(width as f32 * 0.95).floor().max(320.0) as u32;
+    let h = (680.0 * s).min(height as f32 * 0.92).floor().max(240.0) as u32;
+    if w > width || h > height {
+        return None;
+    }
+    // SAFETY: a bitmap and a render target of ours, drawn into, then read back.
+    unsafe {
+        let bitmap = kit.wic.CreateBitmap(w, h, &GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad).ok()?;
+        let props = D2D1_RENDER_TARGET_PROPERTIES {
+            pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+            dpiX: 96.0,
+            dpiY: 96.0,
+            ..Default::default()
+        };
+        let target = kit.d2d.CreateWicBitmapRenderTarget(&bitmap, &props).ok()?;
+        target.SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        target.BeginDraw();
+        let moving = {
+            let mut pen = Pen { t: &target, kit };
+            draw(&mut pen, view, w as f32, h as f32, s)
+        };
+        target.EndDraw(None, None).ok()?;
+        drop(target);
+        let lock = bitmap.Lock(&WICRect { X: 0, Y: 0, Width: w as i32, Height: h as i32 }, WICBitmapLockRead.0 as u32).ok()?;
+        let stride = lock.GetStride().ok()? as usize;
+        let mut size = 0u32;
+        let mut data = std::ptr::null_mut();
+        lock.GetDataPointer(&mut size, &mut data).ok()?;
+        let bytes = std::slice::from_raw_parts(data, size as usize);
+        let mut pixels = Vec::with_capacity((w * h) as usize);
+        let mut alpha = Vec::with_capacity((w * h) as usize);
+        for y in 0..h as usize {
+            let line = &bytes[y * stride..y * stride + w as usize * 4];
+            for p in line.chunks_exact(4) {
+                pixels.push([p[2], p[1], p[0]]);
+                alpha.push(p[3]);
+            }
+        }
+        Some((Picture { width: w, height: h, pixels, alpha: Some(alpha) }, moving))
+    }
+}
+
+/// Draws the menu on `pen`'s frame, `w` x `h` pixels at scale `s`; whether a part still moves.
+fn draw(pen: &mut Pen, view: &MenuView, w: f32, h: f32, s: f32) -> bool {
+    let now = Instant::now();
+    let fresh = pen.kit.category == usize::MAX;
+    let p = |v: f32| v * s;
+    // The ground, a little see-through, its corners round, a hairline round it.
+    // SAFETY: a frame is being drawn.
+    unsafe { pen.t.Clear(Some(&colour(0, 0.0))) };
+    pen.fill([0.0, 0.0, w, h], LINE, 0.95, p(22.0));
+    pen.fill([1.0, 1.0, w - 1.0, h - 1.0], BACK, 0.93, p(21.0));
+    let mut layout = Layout { size: [w, h], ..Layout::default() };
+    // The heading.
+    let pad = p(32.0);
+    pen.text("YOTIKZ", [pad, p(20.0), w - pad, p(38.0)], p(12.0), 800, ACCENT, Align::Left, false);
+    pen.text("Settings", [pad, p(36.0), w - pad, p(74.0)], p(27.0), 700, TEXT, Align::Left, false);
+    pen.text("F10 to close", [pad, p(36.0), w - pad, p(74.0)], p(13.0), 500, DIM, Align::Right, false);
+    // The categories' tabs, the chosen one's pill gliding under its name.
+    let (tab_y, tab_h) = (p(86.0), p(34.0));
+    let mut size = p(14.0);
+    let widths = |pen: &mut Pen, size: f32| view.categories.iter().map(|c| pen.width(c, size, 650) + size * 2.0).collect::<Vec<f32>>();
+    let mut tabs = widths(pen, size);
+    let room = w - 2.0 * pad;
+    while tabs.iter().sum::<f32>() + p(6.0) * tabs.len() as f32 > room && size > p(10.0) {
+        size -= p(0.5);
+        tabs = widths(pen, size);
+    }
+    let mut x = pad;
+    let mut places = Vec::with_capacity(tabs.len());
+    for tw in &tabs {
+        places.push((x, *tw));
+        x += tw + p(6.0);
+    }
+    if let Some(&(tx, tw)) = places.get(view.category) {
+        if fresh || pen.kit.category != view.category {
+            if fresh {
+                pen.kit.tab[0].jump(tx);
+                pen.kit.tab[1].jump(tw);
+            } else {
+                pen.kit.tab[0].set(tx, now);
+                pen.kit.tab[1].set(tw, now);
+            }
+        }
+        let (gx, gw) = (pen.kit.tab[0].at(now), pen.kit.tab[1].at(now));
+        pen.fill([gx, tab_y, gx + gw, tab_y + tab_h], ACCENT, 1.0, tab_h / 2.0);
+    }
+    layout.tabs = places.iter().map(|&(tx, tw)| [tx, tab_y, tx + tw, tab_y + tab_h]).collect();
+    for (i, (name, &(tx, tw))) in view.categories.iter().zip(&places).enumerate() {
+        let (rgb, weight) = if i == view.category { (ON_ACCENT, 700) } else { (SOFT, 600) };
+        pen.text(name, [tx, tab_y, tx + tw, tab_y + tab_h], size, weight, rgb, Align::Center, false);
+    }
+    pen.fill([pad, p(134.0), w - pad, p(135.0)], LINE, 1.0, 0.0);
+    // The options, the cursor's row lit, the list scrolling to keep it in view.
+    let (list_top, list_bottom) = (p(146.0), h - p(178.0));
+    let row_h = p(46.0);
+    let shown = (((list_bottom - list_top) / row_h).floor() as usize).max(1);
+    if fresh || pen.kit.category != view.category {
+        pen.kit.top = 0;
+    }
+    let cursor = view.cursor.min(view.rows.len().saturating_sub(1));
+    if cursor < pen.kit.top {
+        pen.kit.top = cursor;
+    } else if cursor >= pen.kit.top + shown {
+        pen.kit.top = cursor + 1 - shown;
+    }
+    let scroll_to = pen.kit.top as f32 * row_h;
+    let row_to = list_top + cursor as f32 * row_h;
+    if fresh || pen.kit.category != view.category {
+        pen.kit.scroll.jump(scroll_to);
+        pen.kit.row.jump(row_to);
+    } else {
+        pen.kit.scroll.set(scroll_to, now);
+        pen.kit.row.set(row_to, now);
+    }
+    pen.kit.category = view.category;
+    let scroll = pen.kit.scroll.at(now);
+    let (left, right) = (pad - p(8.0), w - pad + p(8.0));
+    // SAFETY: a frame is being drawn; the clip is popped below.
+    unsafe { pen.t.PushAxisAlignedClip(&rect([left, list_top, right, list_bottom]), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) };
+    if !view.rows.is_empty() {
+        let lit = pen.kit.row.at(now) - scroll;
+        pen.fill([left, lit + p(3.0), right, lit + row_h - p(3.0)], CARD, 1.0, p(12.0));
+        pen.fill([left, lit + p(12.0), left + p(4.0), lit + row_h - p(12.0)], ACCENT, 1.0, p(2.0));
+    }
+    let first = (scroll / row_h).floor().max(0.0) as usize;
+    for (i, item) in view.rows.iter().enumerate().skip(first).take(shown + 2) {
+        let y = list_top + i as f32 * row_h - scroll;
+        if y >= list_top - 1.0 && y + row_h <= list_bottom + 1.0 {
+            layout.rows.push((i, [left, y, right, y + row_h]));
+        }
+        let selected = i == cursor;
+        let label_right = w * 0.58;
+        let label_weight = if selected { 650 } else { 500 };
+        pen.text(&item.label, [pad + p(10.0), y, label_right, y + row_h], p(15.0), label_weight, if selected { TEXT } else { SOFT }, Align::Left, false);
+        if item.untested {
+            let lw = pen.width(&item.label, p(15.0), label_weight).min(label_right - pad - p(10.0));
+            let bx = pad + p(10.0) + lw + p(10.0);
+            let badge = "not verified";
+            let bw = pen.width(badge, p(11.0), 600) + p(14.0);
+            if bx + bw < w * 0.6 {
+                let by = y + row_h / 2.0 - p(10.0);
+                pen.fill([bx, by, bx + bw, by + p(20.0)], WARN, 0.16, p(10.0));
+                pen.text(badge, [bx, by, bx + bw, by + p(20.0)], p(11.0), 600, WARN, Align::Center, false);
+            }
+        }
+        let value_right = w - pad - p(8.0);
+        if selected && view.editing {
+            let text = format!("‹  {}  ›", item.value);
+            let vw = pen.width(&text, p(15.0), 700) + p(24.0);
+            let vy = y + row_h / 2.0 - p(15.0);
+            pen.fill([value_right - vw, vy, value_right, vy + p(30.0)], ACCENT, 1.0, p(15.0));
+            pen.text(&text, [value_right - vw, vy, value_right, vy + p(30.0)], p(15.0), 700, ON_ACCENT, Align::Center, false);
+        } else {
+            let rgb = if item.fixed { DIM } else { ACCENT };
+            pen.text(&item.value, [w * 0.6, y, value_right, y + row_h], p(15.0), 650, rgb, Align::Right, false);
+        }
+    }
+    if view.rows.is_empty() {
+        pen.text("Nothing to change here on this build.", [pad, list_top, w - pad, list_top + row_h], p(15.0), 500, DIM, Align::Left, false);
+    }
+    // SAFETY: the clip pushed above.
+    unsafe { pen.t.PopAxisAlignedClip() };
+    // A thin scroll bar where the list runs past what shows.
+    if view.rows.len() > shown {
+        let track = [w - p(14.0), list_top, w - p(10.0), list_bottom];
+        pen.fill(track, LINE, 1.0, p(2.0));
+        let span = list_bottom - list_top;
+        let thumb = (span * shown as f32 / view.rows.len() as f32).max(p(24.0));
+        let at = list_top + (span - thumb) * (scroll / ((view.rows.len() - shown) as f32 * row_h)).clamp(0.0, 1.0);
+        pen.fill([track[0], at, track[2], at + thumb], DIM, 1.0, p(2.0));
+    }
+    // The chosen option's card: what it does, when a change takes effect, and a note.
+    let card = [pad - p(8.0), h - p(166.0), w - pad + p(8.0), h - p(58.0)];
+    pen.fill(card, CARD, 1.0, p(14.0));
+    let inner = [card[0] + p(18.0), card[1] + p(14.0), card[2] - p(18.0), card[3] - p(12.0)];
+    pen.text(&view.about, [inner[0], inner[1], inner[2], inner[3] - p(44.0)], p(14.0), 400, SOFT, Align::Left, true);
+    let effect_rgb = match view.effect_tone {
+        Tone::Now => SUCCESS,
+        Tone::Later => WARN,
+        _ => DIM,
+    };
+    pen.text(&view.effect, [inner[0], inner[3] - p(42.0), inner[2], inner[3] - p(22.0)], p(13.0), 600, effect_rgb, Align::Left, false);
+    pen.text(&view.note, [inner[0], inner[3] - p(21.0), inner[2], inner[3]], p(13.0), 500, WARN, Align::Left, false);
+    // The keys.
+    pen.text(view.hints, [pad, h - p(48.0), w - pad, h - p(18.0)], p(13.0), 500, DIM, Align::Left, false);
+    let place = format!("{} / {}", if view.rows.is_empty() { 0 } else { cursor + 1 }, view.rows.len());
+    pen.text(&place, [pad, h - p(48.0), w - pad, h - p(18.0)], p(13.0), 600, DIM, Align::Right, false);
+    *LAYOUT.lock().unwrap_or_else(|e| e.into_inner()) = Some(layout);
+    pen.kit.tab.iter().any(|g| g.moving(now)) || pen.kit.row.moving(now) || pen.kit.scroll.moving(now)
+}
