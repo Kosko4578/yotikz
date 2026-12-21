@@ -92,14 +92,15 @@ pub enum Preset {
 
 /// The game's settings MEDIUM starts with, in the layer's settings file for the title: what held
 /// 30 frames a second with no texture faults on an RTX 4060 8 GB with 15 GB of RAM (2026-12-05,
-/// Series S, 1920x1080).
+/// Series S, 1920x1080), textures at their high quality since the layer lowers the streaming
+/// budget as the card runs short (2026-12-19).
 const MEDIUM_SETTINGS: &str = "\
 ; Written by the launcher for a PC with 8 GB of video memory or 16 GB of RAM. The menu in the
 ; game (F10) changes any of it and adds the other options here.
 [untested]
 directional_shadow_quality = low
 mirror_quality = low
-texture_quality = low
+texture_quality = high
 ";
 
 impl Preset {
@@ -339,7 +340,7 @@ mod tests {
         Preset::High.apply(&mut o);
         assert!(!o.series_s);
         assert_eq!((o.frame_rate, o.resolution), (60, None));
-        assert!(Preset::Medium.title_settings().unwrap().contains("\ntexture_quality = low\n"));
+        assert!(Preset::Medium.title_settings().unwrap().contains("\ntexture_quality = high\n"));
         assert_eq!(Preset::High.title_settings(), None);
     }
 

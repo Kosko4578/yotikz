@@ -100,9 +100,22 @@ pub(crate) fn system_tool(name: &str) -> PathBuf {
     root.join("System32").join(name)
 }
 
+/// MFG Unlocker's settings beside the layer's program (`bin`), if it has none: its own menu,
+/// which it opens at its first start, taken as shown (the game's menu, F10, sets the frame
+/// generation).
+pub(crate) fn quiet_mfg(bin: &Path) {
+    let ini = bin.join("RTX40MFG-UI.ini");
+    if !ini.exists() {
+        let _ = std::fs::write(&ini, "[Overlay]\r\nFirstLaunchMenuShown=1\r\n");
+    }
+}
+
 /// Downloads what is missing of `set` into its folder under `bin`, saying how far it is with
 /// `progress`.
 pub fn download(bin: &Path, set: &Set, progress: &dyn Fn(String)) -> Result<(), String> {
+    if set.name == "mfg" {
+        quiet_mfg(bin);
+    }
     let dir = bin.join(set.name);
     std::fs::create_dir_all(&dir).map_err(|e| format!("{} could not be made: {e}", dir.display()))?;
     let missing = missing(bin, set);
