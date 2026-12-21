@@ -627,6 +627,13 @@ pub(crate) unsafe fn encode(picture: &Picture, texel: Texel, to: *mut u8, pitch:
     }
 }
 
+/// The panel shown at `place` and its number, unless it is the one numbered `drawn`.
+fn panel_now(place: Place, drawn: u64) -> Option<(u64, Panel)> {
+    let panel = SLOTS[place as usize].panel.lock().unwrap_or_else(|e| e.into_inner());
+    let (number, panel) = panel.as_ref()?;
+    (*number != drawn).then(|| (*number, panel.clone()))
+}
+
 /// The panel to draw at `place`: its number, its picture and the look it
 /// was drawn with (`look_of` gives it, or none if the panel does not fit),
 /// unless it is the one numbered `drawn`. Drawn outside the place's lock,
@@ -769,12 +776,19 @@ mod copy {
         let menu = place == Place::Middle && super::MENU.lock().unwrap_or_else(|e| e.into_inner()).is_some();
         let fresh = if menu {
             super::menu_picture(d.number, width, height).map(|(number, picture)| (number, picture, Look::menu(1)))
+        } else if place != Place::Middle {
+            // In the menu's look, else as a panel of text.
+            let look = Look::corner(corner_scale(height));
+            super::panel_now(place, d.number)
+                .and_then(|(number, panel)| super::menu::panel_picture(&panel, look.scale / 0.75).map(|p| (number, p, look)))
+                .filter(|(_, p, _)| p.width + 2 * look.px(CORNER_INSET) <= width && p.height + 2 * look.px(CORNER_INSET) <= height)
+                .or_else(|| picture(place, d.number, look_of))
         } else {
             picture(place, d.number, look_of)
         };
         let mut read = Vec::new();
         if let Some((number, mut picture, look)) = fresh {
-            if place != Place::Middle {
+            if place != Place::Middle && picture.alpha.is_none() {
                 super::soften(&mut picture, look.px(12), 214);
             }
             d.number = number;

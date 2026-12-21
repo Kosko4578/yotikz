@@ -66,6 +66,9 @@ const ON_ACCENT: u32 = 0xFFFFFF;
 const WARN: u32 = 0xFF9F0A;
 const SUCCESS: u32 = 0x30D158;
 
+/// How much of the frame the panels' ground covers.
+const GROUND: f32 = 0.7;
+
 /// How long the tab, the cursor's row and the scroll take to reach their places.
 const GLIDE: Duration = Duration::from_millis(170);
 
@@ -247,6 +250,125 @@ impl Pen<'_> {
     }
 }
 
+/// A panel of the corner or the top (`super::Panel`: the performance panel, the pipelines'
+/// progress) drawn in the menu's look at scale `s`: a little see-through, round corners, the
+/// app's font and colours. A row's last span ending at the panel's edge is set flush right, a
+/// head row's first span large, bars and meters drawn across the row.
+pub(super) fn panel_picture(panel: &super::Panel, s: f32) -> Option<Picture> {
+    use super::Band;
+    let mut guard = KIT.lock().unwrap_or_else(|e| e.into_inner());
+    if guard.is_none() {
+        *guard = kit();
+    }
+    let kit = guard.as_mut()?;
+    let p = |v: f32| v * s;
+    let height_of = |band: &Band| match band {
+        Band::Head => p(44.0),
+        Band::Title => p(30.0),
+        Band::Rule => p(9.0),
+        Band::Bars(_) => p(30.0),
+        Band::Meter { .. } => p(12.0),
+        Band::Plain | Band::Selected => p(22.0),
+    };
+    let pad = p(14.0);
+    let column = p(8.2);
+    let w = (f32::from(panel.columns) * column + 2.0 * pad).max(p(220.0)).ceil();
+    let h = (panel.rows.iter().map(|r| height_of(&r.band)).sum::<f32>() + 2.0 * pad - p(4.0)).ceil();
+    let (wi, hi) = (w as u32, h as u32);
+    let tone = |t: Tone| match t {
+        Tone::Heading | Tone::Value => TEXT,
+        Tone::Text => SOFT,
+        Tone::Dim => DIM,
+        Tone::Fixed | Tone::Later => WARN,
+        Tone::Now => SUCCESS,
+        Tone::Rgb([r, g, b]) => u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b),
+    };
+    // SAFETY: a bitmap and a render target of ours, drawn into, then read back.
+    unsafe {
+        let bitmap = kit.wic.CreateBitmap(wi, hi, &GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad).ok()?;
+        let props = D2D1_RENDER_TARGET_PROPERTIES {
+            pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+            dpiX: 96.0,
+            dpiY: 96.0,
+            ..Default::default()
+        };
+        let target = kit.d2d.CreateWicBitmapRenderTarget(&bitmap, &props).ok()?;
+        target.SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        target.BeginDraw();
+        {
+            let mut pen = Pen { t: &target, kit };
+            target.Clear(Some(&colour(0, 0.0)));
+            pen.fill([0.0, 0.0, w, h], LINE, 0.7, p(14.0));
+            pen.fill([1.0, 1.0, w - 1.0, h - 1.0], BACK, GROUND, p(13.0));
+            let mut y = pad - p(2.0);
+            for row in &panel.rows {
+                let rh = height_of(&row.band);
+                match &row.band {
+                    Band::Bars(bars) if !bars.is_empty() => {
+                        let n = bars.len() as f32;
+                        let bw = (w - 2.0 * pad) / n;
+                        for (i, &(v, t)) in bars.iter().enumerate() {
+                            let bh = (f32::from(v) / 255.0 * (rh - p(6.0))).max(p(1.0));
+                            let x = pad + i as f32 * bw;
+                            let rgb = if t == Tone::Fixed { WARN } else { ACCENT };
+                            pen.fill([x, y + rh - p(3.0) - bh, x + (bw - p(0.6)).max(p(0.6)), y + rh - p(3.0)], rgb, 0.9, 0.0);
+                        }
+                    }
+                    Band::Meter { parts, mark, .. } => {
+                        let track = [pad, y + p(3.0), w - pad, y + p(7.0)];
+                        pen.fill(track, LINE, 1.0, p(2.0));
+                        let mut x = pad;
+                        for &(share, [r, g, b]) in parts {
+                            let len = f32::from(share) / 65535.0 * (w - 2.0 * pad);
+                            pen.fill([x, track[1], x + len, track[3]], u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b), 1.0, 0.0);
+                            x += len;
+                        }
+                        if let Some(m) = mark {
+                            let mx = pad + f32::from(*m) / 65535.0 * (w - 2.0 * pad);
+                            pen.fill([mx - p(1.0), y, mx + p(1.0), y + rh], TEXT, 1.0, 0.0);
+                        }
+                    }
+                    Band::Rule => pen.fill([pad, y + rh / 2.0, w - pad, y + rh / 2.0 + 1.0], LINE, 1.0, 0.0),
+                    _ => {
+                        let head = row.band == Band::Head;
+                        for (i, span) in row.spans.iter().enumerate() {
+                            let flush_right = i > 0 && usize::from(span.column) + span.text.chars().count() >= usize::from(panel.columns);
+                            let (size, weight) = if head && i == 0 { (p(28.0), 700) } else if head { (p(13.0), 600) } else { (p(13.5), if span.tone == Tone::Dim { 500 } else { 650 }) };
+                            let x = if head && i > 0 && !flush_right {
+                                // After the large rate: placed past it, as its columns say.
+                                pad + pen.width(&row.spans[0].text, p(28.0), 700) + p(6.0) + (f32::from(span.column) - f32::from(row.spans[0].text.chars().count() as u16) * 2.0 - 1.0).max(0.0) * column
+                            } else {
+                                pad + f32::from(span.column) * column
+                            };
+                            let r = [if flush_right { pad } else { x }, y, w - pad, y + rh];
+                            let align = if flush_right { Align::Right } else { Align::Left };
+                            pen.text(&span.text, r, size, weight, tone(span.tone), align, false);
+                        }
+                    }
+                }
+                y += rh;
+            }
+        }
+        target.EndDraw(None, None).ok()?;
+        drop(target);
+        let lock = bitmap.Lock(&WICRect { X: 0, Y: 0, Width: wi as i32, Height: hi as i32 }, WICBitmapLockRead.0 as u32).ok()?;
+        let stride = lock.GetStride().ok()? as usize;
+        let mut size = 0u32;
+        let mut data = std::ptr::null_mut();
+        lock.GetDataPointer(&mut size, &mut data).ok()?;
+        let bytes = std::slice::from_raw_parts(data, size as usize);
+        let mut pixels = Vec::with_capacity((wi * hi) as usize);
+        let mut alpha = Vec::with_capacity((wi * hi) as usize);
+        for y in 0..hi as usize {
+            for px in bytes[y * stride..y * stride + wi as usize * 4].chunks_exact(4) {
+                pixels.push([px[2], px[1], px[0]]);
+                alpha.push(px[3]);
+            }
+        }
+        Some(Picture { width: wi, height: hi, pixels, alpha: Some(alpha) })
+    }
+}
+
 /// The menu's picture for an output of `width` x `height`, and whether a part of it still moves
 /// (draw it again at the next present).
 pub(super) fn picture(view: &MenuView, width: u32, height: u32) -> Option<(Picture, bool)> {
@@ -306,8 +428,8 @@ fn draw(pen: &mut Pen, view: &MenuView, w: f32, h: f32, s: f32) -> bool {
     // The ground, a little see-through, its corners round, a hairline round it.
     // SAFETY: a frame is being drawn.
     unsafe { pen.t.Clear(Some(&colour(0, 0.0))) };
-    pen.fill([0.0, 0.0, w, h], LINE, 0.95, p(22.0));
-    pen.fill([1.0, 1.0, w - 1.0, h - 1.0], BACK, 0.93, p(21.0));
+    pen.fill([0.0, 0.0, w, h], LINE, 0.7, p(22.0));
+    pen.fill([1.0, 1.0, w - 1.0, h - 1.0], BACK, GROUND, p(21.0));
     let mut layout = Layout { size: [w, h], ..Layout::default() };
     // The heading.
     let pad = p(32.0);
@@ -378,7 +500,7 @@ fn draw(pen: &mut Pen, view: &MenuView, w: f32, h: f32, s: f32) -> bool {
     unsafe { pen.t.PushAxisAlignedClip(&rect([left, list_top, right, list_bottom]), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) };
     if !view.rows.is_empty() {
         let lit = pen.kit.row.at(now) - scroll;
-        pen.fill([left, lit + p(3.0), right, lit + row_h - p(3.0)], CARD, 1.0, p(12.0));
+        pen.fill([left, lit + p(3.0), right, lit + row_h - p(3.0)], CARD, 0.8, p(12.0));
         pen.fill([left, lit + p(12.0), left + p(4.0), lit + row_h - p(12.0)], ACCENT, 1.0, p(2.0));
     }
     let first = (scroll / row_h).floor().max(0.0) as usize;
@@ -430,7 +552,7 @@ fn draw(pen: &mut Pen, view: &MenuView, w: f32, h: f32, s: f32) -> bool {
     }
     // The chosen option's card: what it does, when a change takes effect, and a note.
     let card = [pad - p(8.0), h - p(166.0), w - pad + p(8.0), h - p(58.0)];
-    pen.fill(card, CARD, 1.0, p(14.0));
+    pen.fill(card, CARD, 0.6, p(14.0));
     let inner = [card[0] + p(18.0), card[1] + p(14.0), card[2] - p(18.0), card[3] - p(12.0)];
     pen.text(&view.about, [inner[0], inner[1], inner[2], inner[3] - p(44.0)], p(14.0), 400, SOFT, Align::Left, true);
     let effect_rgb = match view.effect_tone {

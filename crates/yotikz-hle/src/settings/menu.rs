@@ -136,10 +136,11 @@ pub enum Mouse {
     Wheel(i32),
 }
 
-/// The menu's answer to `event`: the row under the cursor is the cursor's; a click on a tab
-/// shows its category, on a row picks it, on the picked row changes it (and while its value
-/// is chosen, takes the next one); a right click goes back; the wheel moves the cursor, or
-/// the value being chosen. False if the menu does not show.
+/// The menu's answer to `event`: pointing changes nothing; a click on a tab shows its
+/// category; a click on an option picks it and opens its values, which the wheel then goes
+/// through, nothing set until a click on it again (or Enter) sets the value; a click on
+/// another option while one is open leaves it as it was; a right click goes back; the wheel
+/// otherwise scrolls the options. False if the menu does not show.
 pub fn mouse(event: Mouse) -> bool {
     let mut guard = state();
     let Some(s) = guard.as_mut() else { return false };
@@ -149,29 +150,18 @@ pub fn mouse(event: Mouse) -> bool {
     let page = s.menu.page;
     let editing = s.menu.edit.is_some();
     let act = match event {
-        Mouse::Move(norm) => match overlay::menu_hit(norm) {
-            Some(overlay::MenuHit::Row(i)) if !editing && s.menu.cursor[page] != i => {
-                s.menu.cursor[page] = i;
-                0
-            }
-            _ => return true,
-        },
+        Mouse::Move(_) => return true,
         Mouse::Click(norm) => match overlay::menu_hit(norm) {
             Some(overlay::MenuHit::Tab(i)) if i < PAGES.len() => {
                 s.menu.edit = None;
                 s.menu.page = i;
                 0
             }
-            Some(overlay::MenuHit::Row(i)) if editing && s.menu.cursor[page] == i => RIGHT,
-            Some(overlay::MenuHit::Row(i)) if editing => {
-                act_on(s, CONFIRM);
-                s.menu.cursor[page] = i;
-                0
-            }
-            Some(overlay::MenuHit::Row(i)) if s.menu.cursor[page] == i => CONFIRM,
+            Some(overlay::MenuHit::Row(i)) if editing && s.menu.cursor[page] == i => CONFIRM,
             Some(overlay::MenuHit::Row(i)) => {
+                s.menu.edit = None;
                 s.menu.cursor[page] = i;
-                0
+                CONFIRM
             }
             _ => return true,
         },
