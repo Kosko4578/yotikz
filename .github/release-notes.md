@@ -1,15 +1,27 @@
 <p align="center"><img src="https://raw.githubusercontent.com/Kosko4578/yotikz/main/.github/logo.png" alt="Yotikz" width="110"></p>
 
-**v4.0: more frames natively, frame generation up to 6x, new menus in the game.**
+**v4.1: a finer picture for everyone, for those who update too.**
 
 **Download** `yotikz-<version>-windows-x64.zip`, unpack it anywhere, start `Yotikz.exe` and
 press PLAY. You need your own copy of the game. The first start prepares the game's shaders
 (15 to 30 minutes, the progress at the top of the screen); later starts take under a minute.
 
-**Updating from v2.14 or later:** open the launcher's **Update** tab and click **Update to 4.0**;
+**Updating from v2.14 or later:** open the launcher's **Update** tab and click **Update to 4.1**;
 no shader changed, so nothing is prepared again. **From v2.13 or older:** unpack the new version
 into a new folder and start it: it finds your earlier Yotikz and offers to bring everything over
 (the shaders are translated again once, about ten minutes).
+
+## New in v4.1: a finer picture for everyone
+
+- **After an update too.** The better picture settings of v4.0 only reached new installs. An
+  install with no upscaler mode chosen rendered at *performance* (half the output's size each
+  way); it now gets *quality*, or *balanced* at 4K. Textures an old launcher had set to low go to
+  high. This is done once, and what you chose yourself is kept.
+- **PCs with more than 8 GB of video memory** start at *balanced* in place of *performance*.
+- **Want the frames back?** A finer picture costs some where the graphics card is the limit: F10,
+  Upscaler mode, *performance* is what you had before.
+
+# From v4.0
 
 ## Faster, with no frame generation
 
@@ -52,6 +64,6 @@ MIT licence) and sets it up for you; its own menu and its note at the start stay
 - **v3.1:** steadier on 8 GB cards (issue #11), and a fix for AMD RX 9000 cards.
 - **v3.0:** the Mods tab: drop a mod on the window and it is in.
 
-Still in this version: everything of v2.5 to v3.1 (see their notes).
+Still in this version: everything of v2.5 to v4.0 (see their notes).
 
 See the README for everything, and CREDITS.md for everyone whose work is in Yotikz.

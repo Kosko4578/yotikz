@@ -12,7 +12,7 @@ use std::path::Path;
 use std::time::Duration;
 
 /// The version whose news [`NEWS`] tells. Changed with the news, at each release.
-pub const RELEASE: &str = "4.0";
+pub const RELEASE: &str = "4.1";
 
 /// How long the card takes to go once closed.
 pub const OUT: Duration = Duration::from_millis(400);
@@ -42,10 +42,10 @@ const WELCOME: [Item; 6] = [
 ];
 
 const NEWS: [Item; 5] = [
+    Item { title: "A finer picture for everyone", line: "a sharper upscaler mode and high textures, for those who update too" },
     Item { title: "More frames, natively", line: "about 10% more in town on our test PC, with no frame generation" },
     Item { title: "Frame generation up to 6x", line: "3x, 4x or 6x, set up by the launcher for you" },
     Item { title: "A new F10 menu", line: "clean categories, easy to use with the mouse" },
-    Item { title: "Sharper and more detailed", line: "textures at the game's own budget, DLSS at quality" },
     Item { title: "A clearer F9 panel", line: "frame rate, upscaler, frame generation and memory at a glance" },
 ];
 

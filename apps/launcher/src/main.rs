@@ -339,7 +339,8 @@ impl App {
         system::title_id(Path::new(&self.options.game_dir)).unwrap_or(saves::TITLE)
     }
 
-    /// The game's settings of the first start's preset, once the game's folder is known.
+    /// The game's settings of the first start's preset, once the game's folder is known, and an
+    /// earlier version's brought to them ([`system::lift_old_picture`]).
     fn seed_now(&mut self) {
         if let Some(seed) = self.seed
             && self.game == GameState::Found
@@ -348,6 +349,11 @@ impl App {
             if let Err(e) = system::seed_title_settings(&self.layout.data(), Path::new(&self.options.game_dir), seed) {
                 self.tell(Note::Warn, e);
             }
+        }
+        if self.game == GameState::Found
+            && let Err(e) = system::lift_old_picture(&self.layout.data(), Path::new(&self.options.game_dir), &self.options)
+        {
+            self.tell(Note::Warn, e);
         }
     }
 }
@@ -432,7 +438,7 @@ fn start() -> Result<(), String> {
             a.check_now();
             if a.first_start {
                 preset.apply(&mut a.options);
-                a.seed = preset.title_settings();
+                a.seed = Some(preset.title_settings());
                 a.save();
                 a.seed_now();
             }
@@ -760,6 +766,8 @@ fn do_transfer(from: &Path) -> (Note, String) {
             a.options = o;
             a.options_text = text;
         }
+        // What came over may be from before the presets of now.
+        a.seed_now();
         a.absent_now();
         a.check_now();
     });

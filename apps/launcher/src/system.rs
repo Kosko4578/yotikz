@@ -107,6 +107,16 @@ mirror_quality = low
 texture_quality = high
 ";
 
+/// The game's settings HIGH starts with: the game's own, and the upscaler above its default,
+/// performance (half the output's size each way).
+const HIGH_SETTINGS: &str = "\
+; Written by the launcher for a PC with more than 8 GB of video memory and 16 GB of RAM. The menu
+; in the game (F10) changes any of it and adds the other options here.
+[picture]
+upscaler_mode = balanced
+upscaler_sharpening = off
+";
+
 impl Preset {
     /// HIGH with more than 8 GB of video memory and more than 16 GB of RAM: a card sold as 8 GB
     /// shows about 8,000 MB of its own, a PC sold with 16 GB about 15,500 MB.
@@ -137,11 +147,11 @@ impl Preset {
         }
     }
 
-    /// The layer's settings file for the title to start with: none for HIGH (the game's own).
-    pub fn title_settings(self) -> Option<&'static str> {
+    /// The layer's settings file for the title to start with.
+    pub fn title_settings(self) -> &'static str {
         match self {
-            Preset::Medium => Some(MEDIUM_SETTINGS),
-            Preset::High => None,
+            Preset::Medium => MEDIUM_SETTINGS,
+            Preset::High => HIGH_SETTINGS,
         }
     }
 }
@@ -171,6 +181,53 @@ pub fn seed_title_settings(data: &Path, game_dir: &Path, seed: &str) -> Result<b
     std::fs::create_dir_all(&title).map_err(|e| format!("{} could not be made: {e}", title.display()))?;
     std::fs::write(&file, seed).map_err(|e| format!("{} could not be written: {e}", file.display()))?;
     Ok(true)
+}
+
+/// The upscaler mode a start with no mode chosen gets: quality, as the 8 GB preset, but balanced
+/// for a Series X's own output size and any other of 2160 lines (1,254 lines rendered; quality's
+/// 1,440 cost a card far more there, where the eye sees least of it).
+fn upscaler_mode_for(o: &Options) -> &'static str {
+    let lines = o.resolution.as_deref().and_then(|r| r.split_once('x')).and_then(|(_, h)| h.parse::<u32>().ok());
+    if lines.unwrap_or(if o.series_s { 1080 } else { 2160 }) > 1440 { "balanced" } else { "quality" }
+}
+
+/// Once per data folder: a settings file from before v4.0 brought to what the presets start with
+/// now, for those who update. Only what the player did not choose changes: an upscaler mode the
+/// file does not name (the layer then renders at performance), and `texture_quality = low` in a
+/// file the launcher wrote (the first presets' value). `picture-4.1.txt` beside the file says it
+/// was done, so a choice made later stays. Whether the file changed.
+pub fn lift_old_picture(data: &Path, game_dir: &Path, o: &Options) -> Result<bool, String> {
+    let Some(file) = title_settings_file(data, game_dir) else { return Ok(false) };
+    let done = file.with_file_name("picture-4.1.txt");
+    if done.exists() {
+        return Ok(false);
+    }
+    let text = match std::fs::read_to_string(&file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(format!("{} could not be read: {e}", file.display())),
+    };
+    let new = lifted(&text, upscaler_mode_for(o));
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{} could not be made: {e}", dir.display()))?;
+    }
+    if new != text {
+        std::fs::write(&file, &new).map_err(|e| format!("{} could not be written: {e}", file.display()))?;
+    }
+    std::fs::write(&done, "The picture settings of v4.1 were put in once.\n")
+        .map_err(|e| format!("{} could not be written: {e}", done.display()))?;
+    Ok(new != text)
+}
+
+fn lifted(text: &str, mode: &str) -> String {
+    let mut new = text.to_owned();
+    if setting_in(&new, "upscaler_mode").is_none_or(|v| v == "default") {
+        new = with_setting(&new, "picture", "upscaler_mode", mode);
+    }
+    if text.contains("Written by the launcher") && setting_in(&new, "texture_quality").as_deref() == Some("low") {
+        new = with_setting(&new, "untested", "texture_quality", "high");
+    }
+    new
 }
 
 /// The layer's settings file for the title of `game_dir`: `settings.ini` in its folder of `data`.
@@ -344,8 +401,42 @@ mod tests {
         Preset::High.apply(&mut o);
         assert!(!o.series_s);
         assert_eq!((o.frame_rate, o.resolution), (60, None));
-        assert!(Preset::Medium.title_settings().unwrap().contains("\ntexture_quality = high\n"));
-        assert_eq!(Preset::High.title_settings(), None);
+        assert!(Preset::Medium.title_settings().contains("\ntexture_quality = high\n"));
+        assert!(Preset::High.title_settings().contains("\nupscaler_mode = balanced\n"));
+    }
+
+    #[test]
+    fn an_old_picture_is_lifted_once_and_choices_are_kept() {
+        let old = "; Written by the launcher for a PC\r\n[untested]\r\nmirror_quality = low\r\ntexture_quality = low\r\n";
+        let new = lifted(old, "quality");
+        assert_eq!(setting_in(&new, "upscaler_mode").as_deref(), Some("quality"));
+        assert_eq!(setting_in(&new, "texture_quality").as_deref(), Some("high"));
+        assert_eq!(setting_in(&new, "mirror_quality").as_deref(), Some("low"));
+        // The player's own choices.
+        let chosen = "[picture]\nupscaler_mode = performance\n[untested]\ntexture_quality = low\n";
+        assert_eq!(lifted(chosen, "quality"), chosen);
+        // By the output's size.
+        let mut o = Options::default();
+        for (series_s, size, mode) in [
+            (true, None, "quality"),
+            (false, None, "balanced"),
+            (false, Some("2560x1440"), "quality"),
+            (true, Some("3840x2160"), "balanced"),
+        ] {
+            (o.series_s, o.resolution) = (series_s, size.map(str::to_owned));
+            assert_eq!(upscaler_mode_for(&o), mode, "{series_s} {size:?}");
+        }
+        // Once: a later choice stays.
+        let dir = std::env::temp_dir().join(format!("launcher-lift-{}", std::process::id()));
+        let (game, data) = (dir.join("game"), dir.join("data"));
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(game.join("MicrosoftGame.config"), "<Game><TitleId>1234ABCD</TitleId></Game>").unwrap();
+        assert_eq!(lift_old_picture(&data, &game, &o), Ok(true));
+        let file = data.join("1234ABCD").join("settings.ini");
+        std::fs::write(&file, "[picture]\n").unwrap();
+        assert_eq!(lift_old_picture(&data, &game, &o), Ok(false));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "[picture]\n");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

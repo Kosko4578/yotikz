@@ -3892,35 +3892,35 @@ ja 整理されたカテゴリー、マウスで簡単操作
 ko 깔끔한 카테고리, 마우스로 쉽게
 zh 分类清晰，鼠标操作方便
 
-= Sharper and more detailed
-fr Plus net et plus détaillé
-de Schärfer und detailreicher
-es Más nítido y detallado
-it Più nitido e dettagliato
-pt Mais nítido e detalhado
-pl Ostrzej i więcej szczegółów
-ru Чётче и детальнее
-uk Чіткіше й детальніше
-tr Daha net ve daha ayrıntılı
-nl Scherper en gedetailleerder
-ja よりシャープで精細に
-ko 더 선명하고 정교하게
-zh 更清晰、更细腻
+= A finer picture for everyone
+fr Une plus belle image pour tous
+de Ein schöneres Bild für alle
+es Una imagen mejor para todos
+it Un'immagine migliore per tutti
+pt Uma imagem melhor para todos
+pl Ładniejszy obraz dla wszystkich
+ru Более красивая картинка для всех
+uk Краща картинка для всіх
+tr Herkes için daha güzel görüntü
+nl Een mooier beeld voor iedereen
+ja 誰でもより美しい映像に
+ko 모두에게 더 좋은 화질
+zh 人人都有更好的画质
 
-= textures at the game's own budget, DLSS at quality
-fr les textures avec le budget du jeu, DLSS en qualité
-de Texturen mit dem eigenen Budget des Spiels, DLSS auf Qualität
-es texturas con el presupuesto propio del juego, DLSS en calidad
-it texture con il budget del gioco, DLSS su qualità
-pt texturas com o orçamento do próprio jogo, DLSS em qualidade
-pl tekstury z własnym budżetem gry, DLSS w trybie jakości
-ru текстуры с бюджетом самой игры, DLSS в режиме качества
-uk текстури з бюджетом самої гри, DLSS у режимі якості
-tr dokular oyunun kendi bütçesiyle, DLSS kalite modunda
-nl texturen met het eigen budget van de game, DLSS op kwaliteit
-ja テクスチャはゲーム本来の予算、DLSSは品質モード
-ko 텍스처는 게임 자체 예산, DLSS는 품질 모드
-zh 纹理使用游戏自身预算，DLSS 为质量模式
+= a sharper upscaler mode and high textures, for those who update too
+fr un upscaler plus net et des textures élevées, même après une mise à jour
+de ein schärferer Upscaler-Modus und hohe Texturen, auch nach einem Update
+es un modo de escalado más nítido y texturas altas, también al actualizar
+it una modalità di upscaling più nitida e texture alte, anche per chi aggiorna
+pt um modo de upscaling mais nítido e texturas altas, também para quem atualiza
+pl ostrzejszy tryb upscalera i wysokie tekstury, także po aktualizacji
+ru более чёткий режим апскейлера и высокие текстуры, в том числе после обновления
+uk чіткіший режим апскейлера та високі текстури, також після оновлення
+tr daha keskin ölçekleyici modu ve yüksek dokular, güncelleyenler için de
+nl een scherpere upscalermodus en hoge texturen, ook na een update
+ja より鮮明なアップスケーラーと高品質テクスチャを、更新した方にも
+ko 더 선명한 업스케일러 모드와 높은 텍스처, 업데이트한 분들에게도
+zh 更清晰的超分模式和高质量纹理，更新用户同样适用
 
 = A clearer F9 panel
 fr Un panneau F9 plus clair
