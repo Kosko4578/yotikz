@@ -13363,6 +13363,7 @@ impl Meter {
                      submission into {players:.1} host lists (merging {merging}); {split:.1} title lists recorded in {pieces:.1} pieces, {ended:.1} of them ending on their own, {changed:.1} tables changed before their piece read them, {gone:.1} views found gone (pieces {pieces_on})"
                 );
             }
+            crate::contention::report(frames);
             crate::cardzones::report();
             if let Some(report) = ON_EVERY_REPORT.get() {
                 report();

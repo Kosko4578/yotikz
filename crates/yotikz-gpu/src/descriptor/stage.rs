@@ -478,7 +478,7 @@ fn retire(ended: Ended) {
 /// [`retire`] of each of `ended`, under one lock.
 fn retire_all(ended: impl IntoIterator<Item = Ended>) {
     let ready = {
-        let mut order = ORDER.lock().unwrap_or_else(|e| e.into_inner());
+        let mut order = crate::contention::lock(&ORDER, crate::contention::ORDER);
         let stamp = order.serial;
         for ended in ended {
             count(match ended {
@@ -525,7 +525,7 @@ impl Live {
     /// place among the live lists taken under the same lock.
     pub(crate) fn begin(&mut self) -> u64 {
         if self.0 == 0 {
-            let mut order = ORDER.lock().unwrap_or_else(|e| e.into_inner());
+            let mut order = crate::contention::lock(&ORDER, crate::contention::ORDER);
             order.serial += 1;
             self.0 = order.serial;
             let serial = self.0;
@@ -545,7 +545,7 @@ impl Live {
             return;
         }
         let ready = {
-            let mut order = ORDER.lock().unwrap_or_else(|e| e.into_inner());
+            let mut order = crate::contention::lock(&ORDER, crate::contention::ORDER);
             order.live.remove(&self.0);
             order.ready()
         };
@@ -588,7 +588,7 @@ pub(crate) fn changed(start: u64, end: u64) {
     // The kept views whose range it meets: their entries answer no more.
     // (After the count: a making that does not find this here sees it in
     // the log, [`take_kept`].)
-    if let Some(ranged) = RANGED.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+    if let Some(ranged) = crate::contention::lock(&RANGED, crate::contention::RANGED).as_ref() {
         let (looked, searched) = ranged.meeting(start, end, |i, &generation| {
             if let Some(e) = entry_made(i) {
                 let key = e.key.load(Acquire);
@@ -602,7 +602,7 @@ pub(crate) fn changed(start: u64, end: u64) {
         count_n(N::Searched, searched);
     }
     // The same for the entries of placed textures and mip handles.
-    if let Some(ranged) = RANGED_ENTRIES.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+    if let Some(ranged) = crate::contention::lock(&RANGED_ENTRIES, crate::contention::RANGED).as_ref() {
         let (looked, searched) = ranged.meeting(start, end, |i, &generation| {
             if let Some(e) = PLACED_TABLE.made(i) {
                 let key = e.key.load(Acquire);
@@ -622,7 +622,7 @@ pub(crate) fn changed(start: u64, end: u64) {
     // Once a view: one met already was counted by the change that met it.
     // (After the count, as above. Nothing is dropped here: the index lets
     // go of a view only where its map does.)
-    if let Some(ranged) = RANGED_PLACED.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+    if let Some(ranged) = crate::contention::lock(&RANGED_PLACED, crate::contention::RANGED).as_ref() {
         let (looked, searched) = ranged.meeting(start, end, |_, kept| {
             if !kept.met.swap(true, AcqRel) {
                 moved_now();
@@ -976,7 +976,7 @@ static NAMED: Mutex<Option<Named>> = Mutex::new(None);
 /// generation. Called at the title's write of the
 /// view; none when the table is full.
 fn named(key: u64, place: u64) -> Option<(u32, u32)> {
-    let mut named = NAMED.lock().unwrap_or_else(|e| e.into_inner());
+    let mut named = crate::contention::lock(&NAMED, crate::contention::NAMED);
     let named = named.get_or_insert_with(Named::default);
     if let Some(&found) = named.by_record.get(&key) {
         count(N::NamedAgain);
@@ -1010,7 +1010,7 @@ fn named(key: u64, place: u64) -> Option<(u32, u32)> {
 /// no lock a making holds: the view an entry holds goes at the next
 /// [`sweep`], or when the entry's next view is made.
 pub(crate) fn left(start: u64, end: u64) {
-    let mut named = NAMED.lock().unwrap_or_else(|e| e.into_inner());
+    let mut named = crate::contention::lock(&NAMED, crate::contention::NAMED);
     let Some(named) = named.as_mut() else { return };
     let places: Vec<u64> = named.by_place.range(start..end).map(|(place, _)| *place).collect();
     for place in places {
@@ -1048,7 +1048,7 @@ static RANGED_PLACED: Mutex<Option<Ranged<u64, Arc<Kept>>>> = Mutex::new(None);
 /// Takes the view kept under record words `key` out of [`RANGED_PLACED`],
 /// for the caller to let go. Called with the record's map locked.
 fn unranged(key: u64) -> Option<Arc<Kept>> {
-    RANGED_PLACED.lock().unwrap_or_else(|e| e.into_inner()).as_mut()?.remove(key)
+    crate::contention::lock(&RANGED_PLACED, crate::contention::RANGED).as_mut()?.remove(key)
 }
 
 /// The map of [`SHARED`] the record `key` is in.
@@ -1488,7 +1488,7 @@ fn take_kept(i: u32, generation: u32) -> Got {
     }
     let new = u64::from(generation | flags) << 32 | u64::from(kept.staged.index);
     let old = {
-        let mut ranged = RANGED.lock().unwrap_or_else(|e| e.into_inner());
+        let mut ranged = crate::contention::lock(&RANGED, crate::contention::RANGED);
         let ranged = ranged.get_or_insert_with(Ranged::default);
         // A change told while it was made (after the stamp) that meets it:
         // this bind uses it, no other finds it, and it ends now, counted as
@@ -1568,7 +1568,7 @@ fn take_entry(r: &Record, make: bool) -> Got {
     }
     let new = u64::from(generation | flags) << 32 | u64::from(kept.staged.index);
     let old = {
-        let mut ranged = RANGED_ENTRIES.lock().unwrap_or_else(|e| e.into_inner());
+        let mut ranged = crate::contention::lock(&RANGED_ENTRIES, crate::contention::RANGED);
         let ranged = ranged.get_or_insert_with(Ranged::default);
         // A change told while it was made (after the stamp) that meets it:
         // this bind uses it, no other finds it, and it ends now, counted as
@@ -1676,7 +1676,7 @@ fn take_placed(i: u32, generation: u32, make: bool) -> Got {
     match make_kept(view, key) {
         Ok(kept) => {
             if let Some((start, end)) = kept.range {
-                let mut ranged = RANGED_PLACED.lock().unwrap_or_else(|e| e.into_inner());
+                let mut ranged = crate::contention::lock(&RANGED_PLACED, crate::contention::RANGED);
                 // A change told while it was made (after the stamp) that
                 // meets it: this bind uses it, no other finds it, and it
                 // ends now, counted as moved ([`MOVED`]: the list that takes
@@ -2166,7 +2166,7 @@ pub(crate) fn sweep() {
                 .collect();
             gone.extend(idle.iter().filter_map(|key| shared.remove(key)));
             if gone.iter().any(|view| view.range.is_some())
-                && let Some(ranged) = RANGED_PLACED.lock().unwrap_or_else(|e| e.into_inner()).as_mut()
+                && let Some(ranged) = crate::contention::lock(&RANGED_PLACED, crate::contention::RANGED).as_mut()
             {
                 unindexed.extend(gone.iter().filter(|view| view.range.is_some()).filter_map(|view| ranged.remove(view.key)));
             }
@@ -2401,7 +2401,7 @@ pub(crate) fn line(frames: f64) {
     for page in PLACED_TABLE.0.iter().filter_map(OnceLock::get) {
         kept_named += page.iter().filter(|e| e.key.load(Relaxed) != 0).count();
     }
-    let named = NAMED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or(0, |n| n.by_record.len());
+    let named = crate::contention::lock(&NAMED, crate::contention::NAMED).as_ref().map_or(0, |n| n.by_record.len());
     tracing::debug!(
         "  entries of views of placed memory whose end is told (placed textures, mip handles, pieces of streamed \
          buffers) per frame: {:.1} given at a view's write and {:.1} writes of a record that had one ({:.1} of both \
@@ -2448,8 +2448,8 @@ pub(crate) fn line(frames: f64) {
             views.len()
         );
     }
-    let ranged = RANGED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or(0, Ranged::len);
-    let ranged_placed = RANGED_PLACED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or(0, Ranged::len);
+    let ranged = crate::contention::lock(&RANGED, crate::contention::RANGED).as_ref().map_or(0, Ranged::len);
+    let ranged_placed = crate::contention::lock(&RANGED_PLACED, crate::contention::RANGED).as_ref().map_or(0, Ranged::len);
     let placed: usize =
         SHARED.iter().map(|m| m.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or(0, HashMap::len)).sum();
     let (taken, back, slots) = heap().map_or((0, 0, 0), |h| {
@@ -2523,7 +2523,7 @@ pub(crate) fn line(frames: f64) {
         per(N::Sets.into()),
     );
     let (waiting, live, oldest, serial) = {
-        let order = ORDER.lock().unwrap_or_else(|e| e.into_inner());
+        let order = crate::contention::lock(&ORDER, crate::contention::ORDER);
         (order.ended.len(), order.live.len(), order.live.first().copied(), order.serial)
     };
     let oldest = oldest.map_or_else(|| "none".to_owned(), |first| format!("made live {} lists ago", serial - first));

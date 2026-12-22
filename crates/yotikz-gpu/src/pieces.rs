@@ -301,7 +301,7 @@ static STATE: Mutex<Option<State>> = Mutex::new(None);
 static DRAINED: Condvar = Condvar::new();
 
 fn state() -> std::sync::MutexGuard<'static, Option<State>> {
-    STATE.lock().unwrap_or_else(|e| e.into_inner())
+    crate::contention::lock(&STATE, crate::contention::PIECES)
 }
 
 /// The host copy object of each slot (an own buffer's in each of its

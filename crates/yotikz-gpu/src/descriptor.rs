@@ -639,7 +639,7 @@ fn shape_number(shape: Shape) -> Option<u32> {
         Err(_) => {
             #[cfg(feature = "diagnostics")]
             had(2);
-            VIEWS.lock().unwrap_or_else(|e| e.into_inner()).shape(shape, h)?
+            crate::contention::lock(&VIEWS, crate::contention::VIEWS).shape(shape, h)?
         }
     };
     SHAPE_NUMBERS.with_borrow_mut(|kept| {
@@ -810,7 +810,7 @@ fn words_for(view: View) -> [u32; 2] {
         }
         _ => {}
     }
-    VIEWS.lock().unwrap_or_else(|e| e.into_inner()).entry(view)
+    crate::contention::lock(&VIEWS, crate::contention::VIEWS).entry(view)
 }
 
 /// For the memory line: the distinct views kept ([`Views`]), those of them
@@ -824,7 +824,7 @@ fn words_for(view: View) -> [u32; 2] {
 #[cfg(feature = "diagnostics")]
 pub(crate) fn views_kept() -> [u64; 8] {
     use std::sync::atomic::Ordering::Relaxed;
-    let views = VIEWS.lock().unwrap_or_else(|e| e.into_inner());
+    let views = crate::contention::lock(&VIEWS, crate::contention::VIEWS);
     let each = size_of::<(View, u32)>() as u64;
     let shape = size_of::<Shape>() as u64;
     let (mut constants, mut placed) = (0, 0);
@@ -1254,7 +1254,7 @@ pub(crate) static STALE: std::sync::atomic::AtomicU64 = std::sync::atomic::Atomi
 /// and the title may let go of a resource it bound meanwhile (its views
 /// would go stale, [`forget`]). Given back with [`unpin`].
 pub(crate) fn pin(handle: u64, count: u64, into: &mut Vec<usize>) {
-    let views = VIEWS.lock().unwrap_or_else(|e| e.into_inner());
+    let views = crate::contention::lock(&VIEWS, crate::contention::VIEWS);
     for k in 0..count {
         let [tag, i, generation] = read_record::<3>(handle + k * 32);
         if tag != VIEW_TAG || generation >> KIND_SHIFT != 0 {
@@ -1286,7 +1286,7 @@ pub(crate) fn forget(resource: usize) {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .remove(&resource);
-    let mut views = VIEWS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut views = crate::contention::lock(&VIEWS, crate::contention::VIEWS);
     let Some(entries) = views.by_resource.remove(&resource) else {
         return;
     };
@@ -1322,7 +1322,7 @@ pub(crate) fn forget(resource: usize) {
 fn view_at(i: u32, generation: u32) -> Option<View> {
     match generation >> KIND_SHIFT {
         0 => {
-            let views = VIEWS.lock().unwrap_or_else(|e| e.into_inner());
+            let views = crate::contention::lock(&VIEWS, crate::contention::VIEWS);
             let (view, current) = views.list.get(i as usize)?;
             if *current != generation {
                 STALE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

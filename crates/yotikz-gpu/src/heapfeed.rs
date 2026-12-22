@@ -267,7 +267,7 @@ pub(crate) fn check_on() -> bool {
 }
 
 fn feed() -> std::sync::MutexGuard<'static, Feed> {
-    FEED.lock().unwrap_or_else(|e| e.into_inner())
+    crate::contention::lock(&FEED, crate::contention::FEED)
 }
 
 /// The heap's title range `[start, end)` once its card buffer is made (0, 0
@@ -557,6 +557,9 @@ pub fn written(address: usize, len: usize, event: Event) {
     if stop != 0 && (address >= stop || end <= start) {
         return;
     }
+    if written_in_place(address, end, start, stop, event) {
+        return;
+    }
     // Where the bytes not yet queued begin, and upload memory made for the
     // range there.
     let mut at = address;
@@ -623,6 +626,67 @@ pub fn written(address: usize, len: usize, event: Event) {
     }
 }
 
+/// The locks of the heap's stripes ([`written_in_place`]), by the stripe's number.
+static STRIPES: [Mutex<()>; 512] = [const { Mutex::new(()) }; 512];
+/// The bytes of a stripe of the heap: its first byte at a multiple of this from the heap's start.
+const STRIPE: usize = 1 << 16;
+
+/// The card's own ranges as [`cards_own`] last set them, read with no lock of the feed's.
+static OWN: std::sync::RwLock<Vec<(usize, usize)>> = std::sync::RwLock::new(Vec::new());
+
+/// [`written`] where the heap is written in place ([`direct_wanted`]) and its range is known
+/// (after its first fill): no upload memory and no queued copy, so the feed's one lock is not
+/// taken. Each stripe of the heap has a lock of its own, under which its bytes are taken from
+/// title memory into the card's: a later announcement of the same bytes writes later bytes, and
+/// announcements of other stripes (other descriptors) go on at once. With the title's threads
+/// announcing tens of thousands of descriptor writes a frame, the one lock had them wait some
+/// 100 ms a frame between them (2026-12-22, `crate::contention`). False where this does not
+/// apply, or with `YOTIKZ_FEED_STRIPES=0` (the feed's path then).
+fn written_in_place(address: usize, end: usize, start: usize, stop: usize, event: Event) -> bool {
+    #[cfg(feature = "diagnostics")]
+    if check_on() {
+        return false;
+    }
+    static ON: OnceLock<bool> = OnceLock::new();
+    if !*ON.get_or_init(|| !std::env::var("YOTIKZ_FEED_STRIPES").is_ok_and(|v| v.trim() == "0")) {
+        return false;
+    }
+    let direct = DIRECT.load(Ordering::Acquire);
+    if direct.is_null() || stop == 0 {
+        return false;
+    }
+    let (from, to) = (address.max(start), end.min(stop));
+    if (to - start) as u64 > DIRECT_BYTES.load(Ordering::Acquire) {
+        return false;
+    }
+    let pieces = {
+        let own = OWN.read().unwrap_or_else(|e| e.into_inner());
+        outside(from, to, &own)
+    };
+    let kept: usize = pieces.iter().map(|&(a, b)| b - a).sum();
+    for (a, b) in pieces {
+        let mut at = a;
+        while at < b {
+            let stripe = (at - start) / STRIPE;
+            let until = (start + (stripe + 1) * STRIPE).min(b);
+            let _held = STRIPES[stripe % STRIPES.len()].lock().unwrap_or_else(|e| e.into_inner());
+            // SAFETY: the mapping covers the heap's range from its start (checked above); these
+            // bytes are written under their stripe's lock alone.
+            take(at, unsafe { direct.add(at - start) }, until - at);
+            at = until;
+        }
+    }
+    if kept > 0 {
+        count(2 * event as usize, 1);
+        count(2 * event as usize + 1, kept as u64);
+    }
+    if kept < to - from {
+        count(REFUSED, 1);
+        count(REFUSED + 1, (to - from - kept) as u64);
+    }
+    true
+}
+
 /// The layer itself wrote title memory `[at, at + len)` on the CPU (a value
 /// a title list writes when it has run, what a card wrote put back, a title
 /// copy carried out in memory: `crate::watch::our_write`,
@@ -649,6 +713,7 @@ pub fn cards_own(ranges: &[(usize, usize)]) {
             _ => joined.push((a, b)),
         }
     }
+    *OWN.write().unwrap_or_else(|e| e.into_inner()) = joined.clone();
     feed().cards_own = joined;
 }
 
