@@ -1315,16 +1315,30 @@ pub(crate) static ZEROED: std::sync::atomic::AtomicU64 = std::sync::atomic::Atom
 /// title entry is ([`title_groups`]). A title texture is driven by
 /// enhanced barriers alone.
 pub(crate) fn title_transition(list: &HostList, resource: usize, subresource: u32, before: u32, after: u32) {
-    let record = TextureRecord {
-        sync: [SYNC_ALL, SYNC_ALL],
-        access: [ACCESS_COMMON, ACCESS_COMMON],
-        layout: [state_layout(before), state_layout(after)],
-        resource,
-        sub: [subresource, 0, 0, 0, 0, 0],
-        flags: 0,
-        _pad: 0,
-    };
-    let group = Group { kind: GROUP_TEXTURE, count: 1, records: std::ptr::from_ref(&record).cast() };
+    title_transitions(list, &[(resource, subresource, before, after)]);
+}
+
+/// [`title_transition`] for each of `each` (resource, subresource, state before, state after),
+/// the transitions of one barrier call of the title's, in one group: one host barrier call
+/// where one a transition made the card drain at each (2026-12-22: some 900 barrier stretches
+/// a frame in town, 1.4 ms of the card's).
+pub(crate) fn title_transitions(list: &HostList, each: &[(usize, u32, u32, u32)]) {
+    if each.is_empty() {
+        return;
+    }
+    let records: Vec<TextureRecord> = each
+        .iter()
+        .map(|&(resource, subresource, before, after)| TextureRecord {
+            sync: [SYNC_ALL, SYNC_ALL],
+            access: [ACCESS_COMMON, ACCESS_COMMON],
+            layout: [state_layout(before), state_layout(after)],
+            resource,
+            sub: [subresource, 0, 0, 0, 0, 0],
+            flags: 0,
+            _pad: 0,
+        })
+        .collect();
+    let group = Group { kind: GROUP_TEXTURE, count: records.len() as u32, records: records.as_ptr().cast() };
     title_groups(list, 1, std::ptr::from_ref(&group).cast());
 }
 
