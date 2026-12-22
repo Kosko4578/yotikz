@@ -100,13 +100,28 @@ pub(crate) fn system_tool(name: &str) -> PathBuf {
     root.join("System32").join(name)
 }
 
-/// MFG Unlocker's settings beside the layer's program (`bin`), if it has none: its own menu,
-/// which it opens at its first start, taken as shown (the game's menu, F10, sets the frame
-/// generation).
+/// MFG Unlocker's settings beside the layer's program (`bin`): its own menu, which it opens at
+/// its first start, taken as shown, and its note at the top of the screen off (the game's menu,
+/// F10, sets the frame generation). What the file holds besides is kept.
 pub(crate) fn quiet_mfg(bin: &Path) {
     let ini = bin.join("RTX40MFG-UI.ini");
-    if !ini.exists() {
-        let _ = std::fs::write(&ini, "[Overlay]\r\nFirstLaunchMenuShown=1\r\n");
+    let mut text = std::fs::read_to_string(&ini).unwrap_or_default();
+    let before = text.clone();
+    for (section, line) in [("[Overlay]", "FirstLaunchMenuShown=1"), ("[Keybinds]", "ShowNote=0")] {
+        let key = &line[..line.find('=').unwrap_or(line.len()) + 1];
+        if text.lines().any(|l| l.trim() == line) {
+            continue;
+        }
+        let kept: Vec<&str> = text.lines().filter(|l| !l.trim().starts_with(key)).collect();
+        text = kept.join("\r\n");
+        match text.find(section) {
+            Some(at) => text.insert_str(at + section.len(), &format!("\r\n{line}")),
+            None => text.push_str(&format!("\r\n{section}\r\n{line}")),
+        }
+        text = text.trim_start().to_owned() + "\r\n";
+    }
+    if text != before {
+        let _ = std::fs::write(&ini, text);
     }
 }
 
@@ -303,6 +318,23 @@ impl Drop for Sha256 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mfg_settings_keep_their_lines_and_quiet_its_menu_and_note() {
+        let dir = std::env::temp_dir().join(format!("yotikz-mfg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ini = dir.join("RTX40MFG-UI.ini");
+        std::fs::write(&ini, "[Overlay]\r\nLayoutScale=1.3\r\n[Keybinds]\r\nShowNote=1\r\n").unwrap();
+        quiet_mfg(&dir);
+        let text = std::fs::read_to_string(&ini).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(lines.contains(&"FirstLaunchMenuShown=1") && lines.contains(&"LayoutScale=1.3"), "{text}");
+        assert!(lines.contains(&"ShowNote=0") && !lines.contains(&"ShowNote=1"), "{text}");
+        assert!(lines.iter().position(|l| *l == "ShowNote=0") > lines.iter().position(|l| *l == "[Keybinds]"), "{text}");
+        quiet_mfg(&dir);
+        assert_eq!(std::fs::read_to_string(&ini).unwrap(), text, "a second time changes nothing");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn sha256_is_the_standards() {

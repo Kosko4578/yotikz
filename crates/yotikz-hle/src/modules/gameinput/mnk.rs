@@ -458,11 +458,15 @@ pub(super) fn sample(keys: &[KeyState]) -> Option<PadState> {
     // buttons and wheel are not the bindings'. Back in the world, a button
     // still held from a menu's click does nothing until let go.
     let ui = crate::mouselook::ui_mode();
-    let was_ui = UI_WAS_ON.swap(ui != UiMode::None, Relaxed);
-    if ui != UiMode::None && !was_ui {
+    // The settings menu (F10) takes the mouse as the title's menus do (`settings_menu_message`):
+    // a click there must not also be a binding's button (a pad's A that sets the option).
+    let menu = crate::settings::is_open();
+    let mouse_ui = ui != UiMode::None || menu;
+    let was_ui = UI_WAS_ON.swap(mouse_ui, Relaxed);
+    if mouse_ui && !was_ui {
         forget_buttons();
         *wheel() = Wheel::default();
-    } else if ui == UiMode::None && was_ui {
+    } else if !mouse_ui && was_ui {
         SWALLOWED.store(physical, Relaxed);
         forget_buttons();
     }
@@ -472,7 +476,7 @@ pub(super) fn sample(keys: &[KeyState]) -> Option<PadState> {
     let ms = now.duration_since(*START.get_or_init(|| now)).as_millis() as u64;
     let wheel_key = wheel().poll(ms);
     let held = |vk: u8| match vk {
-        _ if ui != UiMode::None && (is_mouse_button(vk) || vk == WHEEL_UP || vk == WHEEL_DOWN) => false,
+        _ if mouse_ui && (is_mouse_button(vk) || vk == WHEEL_UP || vk == WHEEL_DOWN) => false,
         WHEEL_UP | WHEEL_DOWN => wheel_key == Some(vk),
         _ if is_mouse_button(vk) => swallowed & (1 << vk) == 0 && (latched(vk) || physical & (1 << vk) != 0),
         _ => key_held(keys, vk),

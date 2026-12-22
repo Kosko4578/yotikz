@@ -232,7 +232,14 @@ mod sampler {
                 head.push(span(0, "-", Tone::Dim));
                 head.push(span(3, "fps", Tone::Dim));
             }
-            let mut rows = vec![Row { band: Band::Head, spans: head }];
+            // The build, in the accent colour: the launcher's release (`YOTIKZ_RELEASE`).
+            static BUILD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+            let build = BUILD.get_or_init(|| match std::env::var("YOTIKZ_RELEASE") {
+                Ok(v) if !v.trim().is_empty() => format!("Yotikz {}", v.trim()),
+                _ => "Yotikz".to_owned(),
+            });
+            let mut rows = vec![Row { band: Band::Plain, spans: vec![span(0, build.clone(), Tone::Rgb(GENERATED))] }];
+            rows.push(Row { band: Band::Head, spans: head });
             // The frames' times, a bar each, the top of the graph the
             // longest (at least 33.3 ms, a frame at 30 fps); one more than
             // half again as long as the median is a hitch.

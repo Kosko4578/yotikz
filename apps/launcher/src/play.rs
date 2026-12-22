@@ -107,6 +107,8 @@ pub fn env(l: &Layout, o: &Options, amd: bool) -> Vec<(&'static str, OsString)> 
     if o.fast_math > 0 {
         env.push(("YOTIKZ_FAST_MATH", o.fast_math.min(2).to_string().into()));
     }
+    // The release, shown at the top of the performance panel (F9).
+    env.push(("YOTIKZ_RELEASE", crate::intro::RELEASE.into()));
     if o.fullscreen {
         env.push(("YOTIKZ_FULLSCREEN", "1".into()));
     }
@@ -154,6 +156,7 @@ pub fn start(l: &Layout, o: &Options, vram_mb: Option<u64>, amd: bool) -> Result
     if !exe.is_file() {
         return Err(format!("The game is not at {}.", exe.display()));
     }
+    crate::libraries::quiet_mfg(&l.bin);
     // Without the Agility SDK's runtime the layer makes no device.
     let core = l.bin.join("D3D12").join("D3D12Core.dll");
     if !core.is_file() {
