@@ -1144,6 +1144,18 @@ pub(crate) fn host_parts(this: This) -> Vec<usize> {
         .map(|h| h.list.as_raw() as usize)
         .collect()
 }
+/// With the card's times: a mark of the title's own work (barriers, clears, copies) on `this`'s
+/// open host list, so the time at list starts is told apart from the draws'. Not on a list whose
+/// calls are taped (its host list is closed; the player marks them).
+fn card_mark(this: This, name: &'static str) {
+    if crate::cardzones::times() && tape(this).is_none() && let Some(list) = host_list(this) {
+        // SAFETY: the title passes one of our lists.
+        if !unsafe { (*this.cast::<List>()).deferring } {
+            crate::cardzones::own(list, name);
+        }
+    }
+}
+
 
 /// The host list behind a title list, if there is a host GPU.
 pub(crate) fn host_list<'a>(this: This) -> Option<&'a crate::host::HostList> {
@@ -2029,6 +2041,7 @@ const UAV_BARRIER: Barrier = Barrier {
 /// Returns the console's barrier "actions" (none).
 extern "system" fn barrier(this: This, count: u32, barriers: *const Barrier) -> u32 {
     let _zone = yotikz_tracy::zone_fine!("list: barrier");
+    card_mark(this, "title barriers");
     if let Some(tape) = tape(this) {
         if !barriers.is_null() && count > 0 {
             // SAFETY: the title passes `count` barriers.
@@ -2207,6 +2220,7 @@ extern "system" fn copy_buffer_region(
     src_offset: u64,
     len: u64,
 ) {
+    card_mark(this, "title copies");
     let _zone = yotikz_tracy::zone_fine!("list: copy buffer region");
     if let Some(tape) = tape(this) {
         tape.push(Box::new(move |p| copy_buffer_region(p, dst, dst_offset, src, src_offset, len)));
@@ -2237,6 +2251,7 @@ fn unlike(dst: This, src: This) -> bool {
 }
 
 extern "system" fn copy_resource(this: This, dst: This, src: This) {
+    card_mark(this, "title copies");
     let _zone = yotikz_tracy::zone_fine!("list: copy resource");
     if let Some(tape) = tape(this) {
         tape.push(Box::new(move |p| copy_resource(p, dst, src)));
@@ -2300,6 +2315,7 @@ extern "system" fn copy_texture_region(
     src: *const CopyLocation,
     source_box: *const [u32; 6],
 ) {
+    card_mark(this, "title copies");
     let _zone = yotikz_tracy::zone_fine!("list: copy texture region");
     use windows::Win32::Graphics::Direct3D12::{D3D12_BOX, D3D12_TEXTURE_COPY_LOCATION};
     use windows::core::Interface;
@@ -2658,6 +2674,7 @@ extern "system" fn resolve(
     src_sub: u32,
     format: u32,
 ) {
+    card_mark(this, "title copies");
     let _zone = yotikz_tracy::zone_fine!("list: resolve");
     if let Some(tape) = tape(this) {
         tape.push(Box::new(move |p| resolve(p, dst, dst_sub, src, src_sub, format)));
@@ -2741,6 +2758,7 @@ extern "system" fn clear_rtv(
     count: u32,
     rects: *const Rect,
 ) {
+    card_mark(this, "title clears");
     let _zone = yotikz_tracy::zone_fine!("list: clear");
     // (The view as the slot holds it now: the title may write another
     // view there before a deferring list records.)
@@ -2814,6 +2832,7 @@ extern "system" fn clear_dsv(
     count: u32,
     rects: *const Rect,
 ) {
+    card_mark(this, "title clears");
     let _zone = yotikz_tracy::zone_fine!("list: clear");
     let record = crate::descriptor::dsv_record(handle);
     if let Some(tape) = tape(this) {
@@ -3755,6 +3774,7 @@ extern "system" fn wait_value64(this: This, address: u64, comparison: u32, refer
 /// syncs and accesses, the texture barriers on the textures' host copies,
 /// which are in the layouts the title states (`crate::barriers`).
 extern "system" fn barrier_groups(this: This, count: u32, groups: *const u8) {
+    card_mark(this, "title barriers");
     let _zone = yotikz_tracy::zone_fine!("list: barrier groups");
     if let Some(tape) = tape(this) {
         if count > 0 {
