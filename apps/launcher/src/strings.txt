@@ -2,36 +2,6 @@
 # code writes it (`= text`), then `code text` for each language. \n is a new line; {0}, {1} are
 # the values put in. A text the code shows must have its block (the tests say which are missing).
 
-= Faster everywhere
-fr Plus rapide partout
-de Überall schneller
-es Más rápido en todas partes
-it Più veloce ovunque
-pt Mais rápido em todo lugar
-pl Szybciej wszędzie
-ru Быстрее везде
-uk Швидше всюди
-tr Her yerde daha hızlı
-nl Overal sneller
-ja どこでも高速に
-ko 어디서나 더 빠르게
-zh 处处更快
-
-= about 4 frames a second more in town on our test PC
-fr environ 4 images par seconde de plus en ville sur notre PC de test
-de etwa 4 Bilder pro Sekunde mehr in der Stadt auf unserem Test-PC
-es unos 4 fotogramas por segundo más en la ciudad en nuestro PC de pruebas
-it circa 4 fotogrammi al secondo in più in città sul nostro PC di prova
-pt cerca de 4 quadros por segundo a mais na cidade no nosso PC de teste
-pl około 4 klatki na sekundę więcej w mieście na naszym testowym PC
-ru примерно на 4 кадра в секунду больше в городе на нашем тестовом ПК
-uk приблизно на 4 кадри за секунду більше в місті на нашому тестовому ПК
-tr test bilgisayarımızda şehirde saniyede yaklaşık 4 kare daha fazla
-nl ongeveer 4 beelden per seconde meer in de stad op onze test-pc
-ja テスト PC で街中の毎秒フレーム数が約 4 増加
-ko 테스트 PC에서 시내 초당 약 4프레임 증가
-zh 在我们的测试电脑上城市中每秒约多 4 帧
-
 # --- What is new (intro.rs) -----------------------------------------------------------------------
 
 # --- Tabs and sidebar ---------------------------------------------------------------------------
@@ -3742,96 +3712,6 @@ ja 独自のチームとサーバーを持つコミュニティのマルチプ�
 ko 자체 팀과 서버를 갖춘 커뮤니티 멀티플레이 프로젝트(GPL-3.0)입니다. 페이지에서 받은 revived.dll을 모드에 넣은 뒤 설정에서 서버와 이름을 지정하세요.
 zh 一个拥有自己团队和服务器的社区多人项目（GPL-3.0）：把（从其页面获取的）revived.dll 放进模组，然后在其设置中填写服务器和你的名字。
 
-= Steadier on 8 GB cards
-fr Plus stable sur les cartes de 8 Go
-de Stabiler auf 8-GB-Karten
-es Más estable en tarjetas de 8 GB
-it Più stabile sulle schede da 8 GB
-pt Mais estável em placas de 8 GB
-pl Stabilniej na kartach 8 GB
-ru Стабильнее на картах с 8 ГБ
-uk Стабільніше на картах із 8 ГБ
-tr 8 GB kartlarda daha kararlı
-nl Stabieler op kaarten van 8 GB
-ja 8 GB のカードでより安定
-ko 8GB 카드에서 더 안정적
-zh 8 GB 显卡上更稳定
-
-= no more crash opening the map when video memory runs low
-fr plus de plantage en ouvrant la carte quand la mémoire vidéo manque
-de kein Absturz mehr beim Öffnen der Karte bei knappem Grafikspeicher
-es sin cierres al abrir el mapa cuando falta memoria de vídeo
-it niente più crash aprendo la mappa con poca memoria video
-pt sem travamentos ao abrir o mapa com pouca memória de vídeo
-pl koniec awarii przy otwieraniu mapy, gdy brakuje pamięci wideo
-ru больше никаких вылетов при открытии карты, когда мало видеопамяти
-uk більше жодних вильотів під час відкриття мапи, коли бракує відеопам'яті
-tr video belleği azaldığında haritayı açarken artık çökme yok
-nl geen crash meer bij het openen van de kaart als het videogeheugen krap is
-ja ビデオメモリが足りないときにマップを開いても落ちなくなりました
-ko 비디오 메모리가 부족할 때 지도를 열어도 더 이상 튕기지 않음
-zh 显存不足时打开地图不再崩溃
-
-= A fix for AMD cards
-fr Un correctif pour les cartes AMD
-de Eine Korrektur für AMD-Karten
-es Una corrección para tarjetas AMD
-it Una correzione per le schede AMD
-pt Uma correção para placas AMD
-pl Poprawka dla kart AMD
-ru Исправление для карт AMD
-uk Виправлення для карт AMD
-tr AMD kartlar için bir düzeltme
-nl Een oplossing voor AMD-kaarten
-ja AMD カード向けの修正
-ko AMD 카드용 수정
-zh AMD 显卡修复
-
-= a ray-traced shader that could stop RX 9000 cards
-fr un shader de ray tracing qui pouvait arrêter les cartes RX 9000
-de ein Raytracing-Shader, der RX-9000-Karten stoppen konnte
-es un shader de trazado de rayos que podía detener las tarjetas RX 9000
-it uno shader in ray tracing che poteva bloccare le schede RX 9000
-pt um shader de ray tracing que podia parar as placas RX 9000
-pl shader ray tracingu, który mógł zatrzymać karty RX 9000
-ru шейдер трассировки лучей, который мог остановить карты RX 9000
-uk шейдер трасування променів, що міг зупинити карти RX 9000
-tr RX 9000 kartları durdurabilen bir ışın izleme gölgelendiricisi
-nl een raytracing-shader die RX 9000-kaarten kon laten vastlopen
-ja RX 9000 カードを止めることがあったレイトレーシングのシェーダー
-ko RX 9000 카드를 멈출 수 있던 레이 트레이싱 셰이더
-zh 一个可能让 RX 9000 显卡停止的光线追踪着色器
-
-= Lighter on the processor
-fr Plus léger pour le processeur
-de Leichter für den Prozessor
-es Más ligero para el procesador
-it Più leggero per il processore
-pt Mais leve para o processador
-pl Lżej dla procesora
-ru Легче для процессора
-uk Легше для процесора
-tr İşlemciye daha hafif
-nl Lichter voor de processor
-ja プロセッサーの負担を軽減
-ko 프로세서 부담 감소
-zh 处理器负担更轻
-
-= less work for each draw the game sends
-fr moins de travail pour chaque dessin envoyé par le jeu
-de weniger Arbeit für jeden Zeichenaufruf des Spiels
-es menos trabajo por cada dibujo que envía el juego
-it meno lavoro per ogni disegno inviato dal gioco
-pt menos trabalho para cada desenho enviado pelo jogo
-pl mniej pracy przy każdym rysowaniu wysyłanym przez grę
-ru меньше работы на каждый вызов отрисовки игры
-uk менше роботи на кожен виклик малювання гри
-tr oyunun gönderdiği her çizim için daha az iş
-nl minder werk voor elke tekenopdracht van het spel
-ja ゲームが送る描画ごとの処理を削減
-ko 게임이 보내는 그리기마다 작업 감소
-zh 游戏每次绘制的处理更少
-
 = Browse mods
 fr Parcourir les mods
 de Mods durchsuchen
@@ -3846,36 +3726,6 @@ nl Mods bekijken
 ja MOD を探す
 ko 모드 둘러보기
 zh 浏览模组
-
-= A Mods tab
-fr Un onglet Mods
-de Ein Mods-Tab
-es Una pestaña Mods
-it Una scheda Mod
-pt Uma aba Mods
-pl Karta Mody
-ru Вкладка «Моды»
-uk Вкладка «Моди»
-tr Bir Modlar sekmesi
-nl Een tabblad Mods
-ja MOD タブ
-ko 모드 탭
-zh 模组页
-
-= drop a mod on the window and it is in
-fr déposez un mod sur la fenêtre et il est installé
-de einen Mod aufs Fenster ziehen, und er ist drin
-es suelta un mod en la ventana y ya está dentro
-it trascina una mod sulla finestra ed è installata
-pt solte um mod na janela e ele já está instalado
-pl upuść mod na okno i gotowe
-ru перетащите мод на окно, и он установлен
-uk перетягніть мод на вікно, і його встановлено
-tr pencereye bir mod bırakın, yüklensin
-nl sleep een mod op het venster en hij staat erin
-ja MOD をウィンドウにドロップするだけで導入
-ko 창에 모드를 놓기만 하면 설치됩니다
-zh 把模组拖到窗口上即可安装
 
 = Yes
 fr Oui
@@ -3951,3 +3801,153 @@ nl MFG Unlocker 1.7.3 van dashdogy, MIT (DLSS-framegeneratie van 3x tot 6x op RT
 ja dashdogy の MFG Unlocker 1.7.3、MIT（RTX 20・30・40 カードで DLSS フレーム生成 3x〜6x）
 ko dashdogy의 MFG Unlocker 1.7.3, MIT (RTX 20, 30, 40 카드에서 DLSS 프레임 생성 3x~6x)
 zh dashdogy 的 MFG Unlocker 1.7.3，MIT 许可（在 RTX 20、30 和 40 显卡上实现 DLSS 3x 至 6x 帧生成）
+
+= More frames, natively
+fr Plus d'images, en natif
+de Mehr Bilder, nativ
+es Más fotogramas, de forma nativa
+it Più fotogrammi, in nativo
+pt Mais quadros, de forma nativa
+pl Więcej klatek, natywnie
+ru Больше кадров без ухищрений
+uk Більше кадрів без хитрощів
+tr Daha fazla kare, yerel olarak
+nl Meer beelden, native
+ja ネイティブでフレームが増加
+ko 네이티브로 더 많은 프레임
+zh 原生帧数更高
+
+= about 10% more in town on our test PC, with no frame generation
+fr environ 10 % de plus en ville sur notre PC de test, sans génération d'images
+de etwa 10 % mehr in der Stadt auf unserem Test-PC, ohne Frame Generation
+es alrededor de un 10 % más en la ciudad en nuestro PC de pruebas, sin generación de fotogramas
+it circa il 10% in più in città sul nostro PC di prova, senza generazione di fotogrammi
+pt cerca de 10% a mais na cidade no nosso PC de teste, sem geração de quadros
+pl około 10% więcej w mieście na naszym testowym PC, bez generowania klatek
+ru примерно на 10% больше в городе на нашем тестовом ПК, без генерации кадров
+uk приблизно на 10% більше в місті на нашому тестовому ПК, без генерації кадрів
+tr test bilgisayarımızda şehirde yaklaşık %10 daha fazla, kare üretimi olmadan
+nl ongeveer 10% meer in de stad op onze test-pc, zonder framegeneratie
+ja テストPCの市街地で約10%向上、フレーム生成なし
+ko 테스트 PC의 시내에서 약 10% 향상, 프레임 생성 없이
+zh 在我们的测试电脑上城区约提升 10%，未开启帧生成
+
+= Frame generation up to 6x
+fr Génération d'images jusqu'à 6x
+de Frame Generation bis 6x
+es Generación de fotogramas hasta 6x
+it Generazione di fotogrammi fino a 6x
+pt Geração de quadros até 6x
+pl Generowanie klatek do 6x
+ru Генерация кадров до 6x
+uk Генерація кадрів до 6x
+tr 6x'e kadar kare üretimi
+nl Framegeneratie tot 6x
+ja 最大6倍のフレーム生成
+ko 최대 6배 프레임 생성
+zh 最高 6 倍帧生成
+
+= 3x, 4x or 6x, set up by the launcher for you
+fr 3x, 4x ou 6x, installée pour toi par le lanceur
+de 3x, 4x oder 6x, vom Launcher für dich eingerichtet
+es 3x, 4x o 6x, configurada por el launcher
+it 3x, 4x o 6x, configurata dal launcher per te
+pt 3x, 4x ou 6x, configurada pelo launcher para você
+pl 3x, 4x lub 6x, ustawiane za ciebie przez launcher
+ru 3x, 4x или 6x, лаунчер всё настроит сам
+uk 3x, 4x або 6x, лаунчер усе налаштує сам
+tr 3x, 4x veya 6x, başlatıcı senin için kurar
+nl 3x, 4x of 6x, de launcher regelt het voor je
+ja 3倍・4倍・6倍、ランチャーが設定します
+ko 3배, 4배, 6배, 런처가 알아서 설정합니다
+zh 3 倍、4 倍或 6 倍，启动器为你设置好
+
+= A new F10 menu
+fr Un nouveau menu F10
+de Ein neues F10-Menü
+es Un nuevo menú F10
+it Un nuovo menu F10
+pt Um novo menu F10
+pl Nowe menu F10
+ru Новое меню F10
+uk Нове меню F10
+tr Yeni bir F10 menüsü
+nl Een nieuw F10-menu
+ja 新しいF10メニュー
+ko 새로운 F10 메뉴
+zh 全新的 F10 菜单
+
+= clean categories, easy to use with the mouse
+fr des catégories claires, facile à la souris
+de klare Kategorien, einfach mit der Maus
+es categorías claras, fácil de usar con el ratón
+it categorie chiare, facile da usare con il mouse
+pt categorias claras, fácil de usar com o mouse
+pl przejrzyste kategorie, wygodne z myszą
+ru понятные категории, удобно мышью
+uk зрозумілі категорії, зручно мишею
+tr düzenli kategoriler, fareyle kolay kullanım
+nl duidelijke categorieën, makkelijk met de muis
+ja 整理されたカテゴリー、マウスで簡単操作
+ko 깔끔한 카테고리, 마우스로 쉽게
+zh 分类清晰，鼠标操作方便
+
+= Sharper and more detailed
+fr Plus net et plus détaillé
+de Schärfer und detailreicher
+es Más nítido y detallado
+it Più nitido e dettagliato
+pt Mais nítido e detalhado
+pl Ostrzej i więcej szczegółów
+ru Чётче и детальнее
+uk Чіткіше й детальніше
+tr Daha net ve daha ayrıntılı
+nl Scherper en gedetailleerder
+ja よりシャープで精細に
+ko 더 선명하고 정교하게
+zh 更清晰、更细腻
+
+= textures at the game's own budget, DLSS at quality
+fr les textures avec le budget du jeu, DLSS en qualité
+de Texturen mit dem eigenen Budget des Spiels, DLSS auf Qualität
+es texturas con el presupuesto propio del juego, DLSS en calidad
+it texture con il budget del gioco, DLSS su qualità
+pt texturas com o orçamento do próprio jogo, DLSS em qualidade
+pl tekstury z własnym budżetem gry, DLSS w trybie jakości
+ru текстуры с бюджетом самой игры, DLSS в режиме качества
+uk текстури з бюджетом самої гри, DLSS у режимі якості
+tr dokular oyunun kendi bütçesiyle, DLSS kalite modunda
+nl texturen met het eigen budget van de game, DLSS op kwaliteit
+ja テクスチャはゲーム本来の予算、DLSSは品質モード
+ko 텍스처는 게임 자체 예산, DLSS는 품질 모드
+zh 纹理使用游戏自身预算，DLSS 为质量模式
+
+= A clearer F9 panel
+fr Un panneau F9 plus clair
+de Ein übersichtlicheres F9-Panel
+es Un panel F9 más claro
+it Un pannello F9 più chiaro
+pt Um painel F9 mais claro
+pl Czytelniejszy panel F9
+ru Понятнее панель F9
+uk Зрозуміліша панель F9
+tr Daha anlaşılır bir F9 paneli
+nl Een duidelijker F9-paneel
+ja 見やすくなったF9パネル
+ko 더 보기 쉬운 F9 패널
+zh 更清晰的 F9 面板
+
+= frame rate, upscaler, frame generation and memory at a glance
+fr fps, upscaler, génération d'images et mémoire d'un coup d'œil
+de Bildrate, Upscaler, Frame Generation und Speicher auf einen Blick
+es fps, escalador, generación de fotogramas y memoria de un vistazo
+it fps, upscaler, generazione di fotogrammi e memoria a colpo d'occhio
+pt fps, upscaler, geração de quadros e memória num relance
+pl liczba klatek, upscaler, generowanie klatek i pamięć na pierwszy rzut oka
+ru частота кадров, апскейлер, генерация кадров и память с первого взгляда
+uk частота кадрів, апскейлер, генерація кадрів і пам'ять з першого погляду
+tr kare hızı, ölçekleyici, kare üretimi ve bellek tek bakışta
+nl framerate, upscaler, framegeneratie en geheugen in één oogopslag
+ja フレームレート、アップスケーラー、フレーム生成、メモリをひと目で
+ko 프레임 속도, 업스케일러, 프레임 생성, 메모리를 한눈에
+zh 帧率、超分、帧生成和内存一目了然

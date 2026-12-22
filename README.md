@@ -19,7 +19,30 @@ comes with its own launcher: unpack it, start it, press PLAY.
 **This repository contains no game files, code or assets.** You need your own copy of the
 game. Yotikz is not affiliated with or endorsed by the game's developer or publisher.
 
-## What's new in v3.1
+## What's new in v4.0
+
+More frames without frame generation, multi frame generation, and new menus in the game:
+
+- **More frames, natively:** the game's lighting lists are recorded in pieces on several threads,
+  the threads that record the game's lists no longer wait for one another at the descriptor
+  heap (one lock became one per 64 KiB stripe), and the texture transitions of one barrier call
+  of the game go to the driver as one call. About 10% more frames a second in town on our test
+  PC (RTX 4060, 1080p, DLSS quality), with no change to the picture.
+- **Frame generation up to 6x:** 3x, 4x and 6x next to 2x in F10. The launcher downloads
+  MFG Unlocker (dashdogy, MIT) and sets it up; its own menu and note stay hidden.
+- **Sharper and more detailed:** the game's own texture streaming budget unless you choose one
+  (a 3,000 MB cap made textures coarse and the town look low poly on some 8 GB cards), and the
+  8 GB preset starts at DLSS quality with high textures and no extra sharpening.
+- **A new F10 menu:** in the launcher's look, settings in clean categories, smooth animations,
+  rounded and slightly see-through, usable with the mouse (a click opens an option, a second
+  one sets it; the wheel never changes a setting by itself).
+- **A clearer F9 panel:** the build, frame rate and its graph, upscaler, frame generation and
+  its multiplier, card use, video memory and RAM.
+- **Launcher:** its own dialogs in place of Windows' message boxes, and opaque panels.
+
+No shader changed: nothing is prepared again after updating from v2.14 or later.
+
+## What was new in v3.1
 
 Fixes, and less work on the processor:
 

@@ -12,7 +12,7 @@ use std::path::Path;
 use std::time::Duration;
 
 /// The version whose news [`NEWS`] tells. Changed with the news, at each release.
-pub const RELEASE: &str = "3.1";
+pub const RELEASE: &str = "4.0";
 
 /// How long the card takes to go once closed.
 pub const OUT: Duration = Duration::from_millis(400);
@@ -42,11 +42,11 @@ const WELCOME: [Item; 6] = [
 ];
 
 const NEWS: [Item; 5] = [
-    Item { title: "Steadier on 8 GB cards", line: "no more crash opening the map when video memory runs low" },
-    Item { title: "A fix for AMD cards", line: "a ray-traced shader that could stop RX 9000 cards" },
-    Item { title: "Lighter on the processor", line: "less work for each draw the game sends" },
-    Item { title: "A Mods tab", line: "drop a mod on the window and it is in" },
-    Item { title: "Faster everywhere", line: "about 4 frames a second more in town on our test PC" },
+    Item { title: "More frames, natively", line: "about 10% more in town on our test PC, with no frame generation" },
+    Item { title: "Frame generation up to 6x", line: "3x, 4x or 6x, set up by the launcher for you" },
+    Item { title: "A new F10 menu", line: "clean categories, easy to use with the mouse" },
+    Item { title: "Sharper and more detailed", line: "textures at the game's own budget, DLSS at quality" },
+    Item { title: "A clearer F9 panel", line: "frame rate, upscaler, frame generation and memory at a glance" },
 ];
 
 /// The card's small line on top, its title and the line under it, and its lines.
