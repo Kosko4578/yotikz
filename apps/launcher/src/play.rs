@@ -53,12 +53,21 @@ impl Layout {
 }
 
 /// The game's stream budget a start asks for: the one chosen, else the game's own (3977 MB as a
-/// Series S, its textures at their full detail). A card short of video memory has the budget
-/// lowered as it runs, never under what the game's streaming holds (the layer's
-/// `YOTIKZ_STREAM_FOLLOW`); a fixed 3000 MB (2500 with frame generation) on cards under 10 GB
-/// made textures blurrier than the game's own (2026-12-19).
+/// Series S, its textures at their full detail), which a card of less than 10 GB begins under
+/// ([`stream_start`]).
 pub fn stream_budget(o: &Options, _vram_mb: Option<u64>, _frame_generation: bool) -> Option<u64> {
     o.stream_budget
+}
+
+/// Where the game's own stream budget begins on a card of less than 10 GB of video memory
+/// (`vram_mb`), in MB: 3000, or 2500 with frame generation on at the start. The layer raises it to
+/// the game's own while the card has room (`YOTIKZ_STREAM_START`). Kept there for the whole run, as
+/// up to v3.1, textures were blurrier than the game's own; without it, v4.0 and v4.1 ran 1 GB past
+/// the memory of an RTX 5060 (2026-12-22).
+fn stream_start(o: &Options, vram_mb: Option<u64>, frame_generation: bool) -> Option<u64> {
+    const ROOMY_MB: u64 = 10 * 1024;
+    let small = o.stream_budget.is_none() && vram_mb.is_some_and(|mb| mb < ROOMY_MB);
+    small.then_some(if frame_generation { 2500 } else { 3000 })
 }
 
 /// The layer's arguments for the game at `exe`, on a card of `vram_mb` of video memory, with
@@ -216,8 +225,11 @@ pub fn start(l: &Layout, o: &Options, vram_mb: Option<u64>, amd: bool) -> Result
         }
     }
     play.envs(env(l, o, amd));
+    if let Some(mb) = stream_start(o, vram_mb, frame_generation) {
+        play.env("YOTIKZ_STREAM_START", mb.to_string());
+    }
     if safe {
-        play.env("YOTIKZ_FRAME_GENERATION", "off");
+        play.env("YOTIKZ_SAFE_START", "1");
     }
     play.current_dir(&l.here)
         .args(args(o, &exe, vram_mb, frame_generation))
@@ -328,12 +340,18 @@ mod tests {
     #[test]
     fn the_game_keeps_its_own_budget_unless_one_is_chosen() {
         let o = Options::default();
-        assert_eq!(stream_budget(&o, Some(8000), false), None, "the game's own, lowered as it runs");
+        assert_eq!(stream_budget(&o, Some(8000), false), None, "the game's own");
         assert_eq!(stream_budget(&o, Some(8000), true), None);
         assert_eq!(stream_budget(&o, Some(16_000), true), None, "a 16 GB card has room");
         assert_eq!(stream_budget(&o, None, true), None, "the card not known yet");
         let chosen = Options { stream_budget: Some(6000), ..o.clone() };
         assert_eq!(stream_budget(&chosen, Some(8000), true), Some(6000), "a budget chosen is kept");
+        // Begun lower on a small card, unless one was chosen.
+        assert_eq!(stream_start(&o, Some(8000), false), Some(3000));
+        assert_eq!(stream_start(&o, Some(8000), true), Some(2500));
+        assert_eq!(stream_start(&o, Some(16_000), true), None);
+        assert_eq!(stream_start(&o, None, true), None);
+        assert_eq!(stream_start(&chosen, Some(8000), true), None);
         // Frame generation is the game's setting, which its menu changes: never fixed by a variable.
         let fg = Options { frame_generation: true, ..o };
         let env: Vec<&str> = env(&layout(), &fg, false).into_iter().map(|(k, _)| k).collect();

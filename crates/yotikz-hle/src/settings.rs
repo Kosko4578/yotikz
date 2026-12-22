@@ -332,7 +332,13 @@ pub fn load(path: PathBuf) {
             ),
         }
     }
+    // The start after one the card stopped in (the launcher's): frame generation begins off,
+    // whatever the file says, and the menu turns it on again.
+    let safe = std::env::var("YOTIKZ_SAFE_START").is_ok_and(|v| v.trim() == "1");
     for o in &mut opts {
+        if safe && o.def.target == Target::FrameGeneration {
+            o.wanted = parse(o.def, "off").flatten();
+        }
         o.running = o.wanted;
         ours(o.def.target, o.written());
     }

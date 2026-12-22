@@ -188,18 +188,45 @@ pub fn install(title: Title, in_flight: fn(usize, usize) -> bool, budget: Option
 /// the title's leaves the title's.
 fn lower_budget() {
     let asked = ASKED.load(Relaxed) & !0xFFFF;
-    if asked == 0 {
-        return;
-    }
     let t = title();
     // SAFETY: the title's pool budget, eight bytes in its mapped image.
     let own = unsafe { (t.budget as *const u64).read_volatile() };
-    if own == 0 || asked >= own {
-        tracing::warn!(
-            asked_mb = asked >> 20,
-            title_mb = own >> 20,
-            "streamed memory: the budget asked for (--stream-budget) is not below the title's, which stays"
-        );
+    if own == 0 {
+        return;
+    }
+    if asked == 0 || asked >= own {
+        if asked != 0 {
+            tracing::warn!(
+                asked_mb = asked >> 20,
+                title_mb = own >> 20,
+                "streamed memory: the budget asked for (--stream-budget) is not below the title's, which stays"
+            );
+        }
+        // The title's own, begun lower on a card short of memory and raised to it while there is
+        // room ([`follow_card`]).
+        let mut categories = [0u64; CATEGORIES];
+        for (i, c) in categories.iter_mut().enumerate() {
+            // SAFETY: the title's ten budgets, eight bytes each, in its mapped image.
+            *c = unsafe { ((t.categories + i * 8) as *const u64).read_volatile() };
+        }
+        let start = match asked {
+            0 => start_budget().map_or(own, |s| s.min(own)) & !0xFFFF,
+            _ => own,
+        };
+        if start < own {
+            write_categories(&categories, start, own);
+            // SAFETY: the title's pool budget, eight aligned bytes in its mapped image; nothing
+            // reads it before a hand-out.
+            unsafe { (t.budget as *mut u64).write_volatile(start) };
+            tracing::info!(
+                "streamed memory: the title's pool budget begins at {} MB (YOTIKZ_STREAM_START) and rises to its own {} MB \
+                 while the card has room",
+                start >> 20,
+                own >> 20
+            );
+        }
+        *FULL.lock().unwrap_or_else(|e| e.into_inner()) = Some((own, categories));
+        NOW.store(start, Relaxed);
         return;
     }
     let mut categories = [[0u64; 2]; CATEGORIES];
@@ -229,28 +256,73 @@ fn lower_budget() {
     NOW.store(asked, Relaxed);
 }
 
+/// Where the title's budget begins on a card short of memory, in bytes (`YOTIKZ_STREAM_START`, in
+/// MB; the launcher gives it for a card of less than 10 GB). It has to begin low: once the pool has
+/// filled, lowering the budgets gives little of the card's memory back (measured 2026-12-22: 2.6 GB
+/// held with the budget at 2 GB), and what the title lets go leaves holes in the layer's heaps. Without
+/// it (v4.0, v4.1) an RTX 5060 stayed 1 GB past its budget for a whole run, at 10 frames a second.
+fn start_budget() -> Option<u64> {
+    std::env::var("YOTIKZ_STREAM_START").ok()?.trim().parse::<u64>().ok().filter(|mb| (512..=65_536).contains(mb)).map(|mb| mb << 20)
+}
+
+/// Writes the title's category budgets: `of` in the ratio of `budget` to `full`.
+fn write_categories(of: &[u64; CATEGORIES], budget: u64, full: u64) {
+    for (i, &c) in of.iter().enumerate() {
+        let scaled = ((u128::from(c) * u128::from(budget) / u128::from(full)) as u64) & !0xFFFF;
+        // SAFETY: the title's ten budgets, eight aligned bytes each, in its
+        // mapped image; the title reads each whole.
+        unsafe { ((title().categories + i * 8) as *mut u64).write_volatile(scaled) };
+    }
+}
+
+/// The pool's budget for a streaming budget `want`, with `pool` handed out and `current` in force:
+/// where it is lowered, kept [`POOL_MARGIN`] above what is handed out, but never raised for it.
+fn pool_budget(want: u64, pool: u64, current: u64) -> u64 {
+    want.max(current.min(pool.saturating_add(POOL_MARGIN))) & !0xFFFF
+}
+
 /// What [`follow_card`] keeps the pool budget above the title's pool use.
 const POOL_MARGIN: u64 = 192 << 20;
 
-/// The budgets [`lower_budget`] set: the pool's and each category's, the
+/// The budgets [`lower_budget`] set or left: the pool's and each category's, the
 /// most [`follow_card`] gives back.
 static FULL: std::sync::Mutex<Option<(u64, [u64; CATEGORIES])>> = std::sync::Mutex::new(None);
-/// The pool budget in force ([`follow_card`]).
+/// The streaming budget in force ([`follow_card`]).
 static NOW: AtomicU64 = AtomicU64::new(0);
-/// When [`follow_card`] last changed the budgets.
-static FOLLOWED: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+/// When [`follow_card`] last looked, and last lowered the budgets.
+static FOLLOWED: std::sync::Mutex<(Option<std::time::Instant>, Option<std::time::Instant>)> =
+    std::sync::Mutex::new((None, None));
 
-/// The card's memory as the system gives it to the process now: its
-/// budget `system`, the use `used`, and the use the layer aims under,
-/// `target` (`crate::cardmem` `Figures::target`). The title's pool and
-/// category budgets follow it (`YOTIKZ_STREAM_FOLLOW=0` leaves them as
-/// [`lower_budget`] set them): lowered while the use is past the system's
-/// budget (where the system moves the card's memory into the PC's, which the
-/// card reads across the bus), 256 MB at most at a time and never under half
-/// the launch's budget (nor 1 GB), and given back 128 MB at a time while the
-/// use stays 768 MB under it, up to the launch's; at most one change in two
-/// seconds. (One of our own runs on an 8 GB card used 6.69 GB on average in
-/// town against a budget of 6.21 GB.)
+/// The least time between two changes of the budgets ([`follow_card`]) where
+/// the first lowered them: what the title lets go leaves the card over
+/// some seconds.
+const SETTLES: std::time::Duration = std::time::Duration::from_secs(4);
+
+/// The streaming budget wanted next, of the one `now` in force and the most
+/// `full`: lowered by what the use `used` is past the card's budget
+/// `card`, from what the title's pool holds, `pool`, where that is less (a
+/// budget above it thins nothing), 512 MB at most at a time and never under
+/// half of `full` (nor 1 GB); given back 128 MB at a time while the use is
+/// 512 MB under and the pool nearly fills it (raised with the pool empty, as
+/// while the game loads, it would be at its most before the world comes).
+fn wanted(card: u64, used: u64, now: u64, full: u64, pool: u64) -> u64 {
+    let least = (full / 2).max(1 << 30).min(full);
+    (if used > card {
+        now.min(pool).saturating_sub((used - card).min(512 << 20)).max(least).min(now)
+    } else if used + (512 << 20) < card && pool + (256 << 20) > now {
+        (now + (128 << 20)).min(full)
+    } else {
+        now
+    }) & !0xFFFF
+}
+
+/// The card's memory as the layer goes by it now: its budget `card`, the use
+/// `used`, and the use the layer aims under, `target` (`crate::cardmem`
+/// `Figures::target`). The title's pool and category budgets follow it
+/// (`YOTIKZ_STREAM_FOLLOW=0` leaves them as [`lower_budget`] left them):
+/// lowered while the use is past the budget (where the system moves the
+/// card's memory into the PC's, which the card reads across the bus), and
+/// given back while there is room ([`wanted`]), a look every two seconds.
 ///
 /// The system lowers the budget as other programs take the card's memory:
 /// a player's run kept 7.47 GB at the menu and 5.9 GB from the world's
@@ -258,9 +330,14 @@ static FOLLOWED: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex
 /// before), and the title went on streaming for the larger figure. Its fit
 /// thins a category over its budget, as at its own init.
 ///
+/// The categories' budgets alone go under what the title holds: the pool's
+/// stays above its use ([`POOL_MARGIN`]), or the title's tile heap stops it
+/// (an assert in its frame tick; an 8 GB card, issue #11: 1648 MB used,
+/// budget lowered to 1603 MB).
+///
 /// No lock is taken: the figures are read where the title's pager lock may
 /// be held. Each budget is eight aligned bytes the title reads whole.
-pub(crate) fn follow_card(system: u64, used: u64, target: u64) {
+pub(crate) fn follow_card(card: u64, used: u64, target: u64) {
     static ON: OnceLock<bool> = OnceLock::new();
     if !*ON.get_or_init(|| std::env::var("YOTIKZ_STREAM_FOLLOW").map_or(true, |v| v.trim() != "0")) {
         return;
@@ -269,45 +346,39 @@ pub(crate) fn follow_card(system: u64, used: u64, target: u64) {
         return;
     };
     let mut followed = FOLLOWED.lock().unwrap_or_else(|e| e.into_inner());
-    if followed.is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(2)) {
+    let (looked, lowered) = *followed;
+    if looked.is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(2)) {
         return;
     }
-    let now = NOW.load(Relaxed);
-    let least = (full / 2).max(1 << 30).min(full);
+    followed.0 = Some(std::time::Instant::now());
     let t = title();
-    // Never under what the title's pool holds now and a margin: its tile
-    // heap stops the title (an assert in its frame tick) when its use is
-    // past the budget (an 8 GB card, issue #11: 1648 MB used, budget
-    // lowered to 1603 MB).
     // SAFETY: the title's pool use, eight aligned bytes it writes whole.
     let pool = unsafe { (t.used as *const u64).read_volatile() };
-    let floor = least.max(pool.saturating_add(POOL_MARGIN)).min(full);
-    let want = if used > system {
-        now.saturating_sub((used - system).min(256 << 20)).max(floor)
-    } else if used + (768 << 20) < system && now < full {
-        (now + (128 << 20)).min(full)
-    } else {
-        now
-    } & !0xFFFF;
-    if want == now || want == 0 {
+    let now = NOW.load(Relaxed);
+    let mut want = wanted(card, used, now, full, pool);
+    if want < now && lowered.is_some_and(|at| at.elapsed() < SETTLES) {
+        want = now;
+    }
+    // SAFETY: the title's pool budget, eight aligned bytes in its mapped image, read whole.
+    unsafe {
+        let budget = t.budget as *mut u64;
+        budget.write_volatile(pool_budget(want, pool, budget.read_volatile()));
+    }
+    if want == now {
         return;
     }
-    for (i, &c) in categories.iter().enumerate() {
-        let budget = ((u128::from(c) * u128::from(want) / u128::from(full)) as u64) & !0xFFFF;
-        // SAFETY: the title's ten budgets, eight aligned bytes each, in its
-        // mapped image; the title reads each whole.
-        unsafe { ((t.categories + i * 8) as *mut u64).write_volatile(budget) };
+    if want < now {
+        followed.1 = followed.0;
     }
-    // SAFETY: the title's pool budget, as above.
-    unsafe { (t.budget as *mut u64).write_volatile(want) };
+    write_categories(&categories, want, full);
     NOW.store(want, Relaxed);
-    *followed = Some(std::time::Instant::now());
     tracing::info!(
-        "streamed memory: the card's budget {} MB, {} MB in use (aimed under {} MB): the title's pool budget {} MB → {} MB \
-         (YOTIKZ_STREAM_FOLLOW)",
-        system >> 20,
+        "streamed memory: the card's budget {} MB, {} MB in use (aimed under {} MB), the title's pool holds {} MB: its \
+         streaming budget {} MB → {} MB (YOTIKZ_STREAM_FOLLOW)",
+        card >> 20,
         used >> 20,
         target >> 20,
+        pool >> 20,
         now >> 20,
         want >> 20
     );
@@ -1125,4 +1196,31 @@ pub(crate) fn line(frames: f64) {
         mb(crate::mips::given_up_bytes()),
         BREACHES.load(Relaxed),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An 8 GB card with 5.9 GB of budget: lowered from what the title holds, not from a budget
+    /// it never filled, down to half; given back with room; left alone in between.
+    #[test]
+    fn the_streaming_budget_follows_the_card() {
+        const MB: u64 = 1 << 20;
+        let next = |used: u64, now: u64, pool: u64| wanted(5900 * MB, used * MB, now * MB, 3977 * MB, pool * MB) / MB;
+        assert_eq!(next(6900, 3977, 2580), 2068);
+        assert_eq!(next(6000, 3977, 2580), 2480);
+        assert_eq!(next(6900, 2068, 2300), 1988, "half at least");
+        assert_eq!(next(5700, 2068, 2000), 2068);
+        assert_eq!(next(5000, 2068, 2000), 2196);
+        assert_eq!(next(1400, 2500, 300), 2500, "nothing asks for more yet");
+        assert_eq!(next(5000, 3900, 3800), 3977, "the launch's at most");
+        assert_eq!(next(6900, 1988, 1500), 1988);
+        // The pool's own: above what is handed out where lowered, not following it up.
+        let pool = |want: u64, held: u64, current: u64| pool_budget(want * MB, held * MB, current * MB) / MB;
+        assert_eq!(pool(2000, 2600, 3977), 2792);
+        assert_eq!(pool(2500, 2450, 2500), 2500);
+        assert_eq!(pool(2000, 2600, 2650), 2650);
+        assert_eq!(pool(3000, 2450, 2500), 3000);
+    }
 }

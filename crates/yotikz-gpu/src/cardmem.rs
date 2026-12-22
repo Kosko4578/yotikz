@@ -174,7 +174,7 @@ fn look() -> (Option<Figures>, u64) {
     // The title's streaming budgets follow the card's (`crate::pager`; it
     // takes no lock of ours or the title's).
     if let Some(f) = l.figures {
-        crate::pager::follow_card(f.system, f.used, f.target());
+        crate::pager::follow_card(f.budget, f.used, f.target());
     }
     (l.figures, l.heaps)
 }

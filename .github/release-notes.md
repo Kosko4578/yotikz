@@ -1,25 +1,30 @@
 <p align="center"><img src="https://raw.githubusercontent.com/Kosko4578/yotikz/main/.github/logo.png" alt="Yotikz" width="110"></p>
 
-**v4.1: a finer picture for everyone, for those who update too.**
+**v4.1.1: frame rate fixed on 8 GB cards.**
 
 **Download** `yotikz-<version>-windows-x64.zip`, unpack it anywhere, start `Yotikz.exe` and
 press PLAY. You need your own copy of the game. The first start prepares the game's shaders
 (15 to 30 minutes, the progress at the top of the screen); later starts take under a minute.
 
-**Updating from v2.14 or later:** open the launcher's **Update** tab and click **Update to 4.1**;
+**Updating from v2.14 or later:** open the launcher's **Update** tab and click **Update to 4.1.1**;
 no shader changed, so nothing is prepared again. **From v2.13 or older:** unpack the new version
 into a new folder and start it: it finds your earlier Yotikz and offers to bring everything over
 (the shaders are translated again once, about ten minutes).
 
-## New in v4.1: a finer picture for everyone
+## Fixed in v4.1.1: the frame rate on 8 GB cards
 
-- **After an update too.** The better picture settings of v4.0 only reached new installs. An
-  install with no upscaler mode chosen rendered at *performance* (half the output's size each
-  way); it now gets *quality*, or *balanced* at 4K. Textures an old launcher had set to low go to
-  high. This is done once, and what you chose yourself is kept.
-- **PCs with more than 8 GB of video memory** start at *balanced* in place of *performance*.
-- **Want the frames back?** A finer picture costs some where the graphics card is the limit: F10,
-  Upscaler mode, *performance* is what you had before.
+- **The card's memory no longer overflows.** Since v4.0 the game could stay a whole gigabyte past
+  what Windows gives it on the card (6.9 GB in use of 5.9 GB, on an RTX 5060), which cost up to
+  half of the frames. The game's texture streaming begins lower again on cards of less than 10 GB,
+  and now rises to the game's own while the card has room. The view distance is not touched.
+- **A middle way for the upscaler.** Installs where none was chosen, and 8 GB cards, get
+  *balanced*. v4.1 had put in *quality*, which was too heavy for some. **If you had chosen quality
+  yourself and used v4.1, choose it again in F10** (Upscaler mode). It is changed once only.
+- **Frame generation can be turned on again after a crash.** The start that follows a graphics card
+  reset begins without it, and F10 said it was "fixed" and refused; now F10 turns it on.
+- **AMD cards generate 2x at most:** AMD's own frame generation, which they use, makes one frame to
+  each. 3x, 4x and 6x are NVIDIA's.
+- From v4.1: textures an old launcher had set to low are at high.
 
 # From v4.0
 
@@ -43,9 +48,8 @@ MIT licence) and sets it up for you; its own menu and its note at the start stay
 
 ## Sharper and more detailed
 
-- The game's own texture streaming budget is used unless you choose one. A 3,000 MB cap made
-  textures coarse and the town look low poly on some 8 GB cards.
-- The 8 GB preset starts at DLSS quality, with high textures and no extra sharpening.
+- The game's own texture streaming budget where the card has room for it (see above).
+- The 8 GB preset starts with high textures and no extra sharpening.
 
 ## New menus in the game
 

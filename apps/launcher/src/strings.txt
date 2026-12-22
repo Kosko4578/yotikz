@@ -3892,35 +3892,35 @@ ja 整理されたカテゴリー、マウスで簡単操作
 ko 깔끔한 카테고리, 마우스로 쉽게
 zh 分类清晰，鼠标操作方便
 
-= A finer picture for everyone
-fr Une plus belle image pour tous
-de Ein schöneres Bild für alle
-es Una imagen mejor para todos
-it Un'immagine migliore per tutti
-pt Uma imagem melhor para todos
-pl Ładniejszy obraz dla wszystkich
-ru Более красивая картинка для всех
-uk Краща картинка для всіх
-tr Herkes için daha güzel görüntü
-nl Een mooier beeld voor iedereen
-ja 誰でもより美しい映像に
-ko 모두에게 더 좋은 화질
-zh 人人都有更好的画质
+= Frame rate fixed on 8 GB cards
+fr Fps corrigés sur les cartes 8 Go
+de Bildrate auf 8-GB-Karten behoben
+es Fps corregidos en tarjetas de 8 GB
+it Fps corretti sulle schede da 8 GB
+pt Fps corrigidos em placas de 8 GB
+pl Poprawiony fps na kartach 8 GB
+ru Исправлен fps на картах с 8 ГБ
+uk Виправлено fps на картах із 8 ГБ
+tr 8 GB kartlarda fps düzeltildi
+nl Fps hersteld op kaarten van 8 GB
+ja 8GBカードのフレームレートを修正
+ko 8GB 그래픽 카드의 프레임 저하 수정
+zh 修复 8 GB 显卡的帧率问题
 
-= a sharper upscaler mode and high textures, for those who update too
-fr un upscaler plus net et des textures élevées, même après une mise à jour
-de ein schärferer Upscaler-Modus und hohe Texturen, auch nach einem Update
-es un modo de escalado más nítido y texturas altas, también al actualizar
-it una modalità di upscaling più nitida e texture alte, anche per chi aggiorna
-pt um modo de upscaling mais nítido e texturas altas, também para quem atualiza
-pl ostrzejszy tryb upscalera i wysokie tekstury, także po aktualizacji
-ru более чёткий режим апскейлера и высокие текстуры, в том числе после обновления
-uk чіткіший режим апскейлера та високі текстури, також після оновлення
-tr daha keskin ölçekleyici modu ve yüksek dokular, güncelleyenler için de
-nl een scherpere upscalermodus en hoge texturen, ook na een update
-ja より鮮明なアップスケーラーと高品質テクスチャを、更新した方にも
-ko 더 선명한 업스케일러 모드와 높은 텍스처, 업데이트한 분들에게도
-zh 更清晰的超分模式和高质量纹理，更新用户同样适用
+= the game no longer overfills the card's memory
+fr le jeu ne déborde plus de la mémoire de la carte
+de das Spiel überfüllt den Speicher der Karte nicht mehr
+es el juego ya no desborda la memoria de la tarjeta
+it il gioco non riempie più oltre il limite la memoria della scheda
+pt o jogo já não ultrapassa a memória da placa
+pl gra nie przepełnia już pamięci karty
+ru игра больше не переполняет память карты
+uk гра більше не переповнює пам'ять карти
+tr oyun artık kartın belleğini taşırmıyor
+nl het spel overschrijdt het geheugen van de kaart niet meer
+ja ゲームがカードのメモリを超過しなくなりました
+ko 게임이 더 이상 그래픽 메모리를 초과하지 않습니다
+zh 游戏不再超出显存容量
 
 = A clearer F9 panel
 fr Un panneau F9 plus clair

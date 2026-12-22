@@ -351,7 +351,7 @@ impl App {
             }
         }
         if self.game == GameState::Found
-            && let Err(e) = system::lift_old_picture(&self.layout.data(), Path::new(&self.options.game_dir), &self.options)
+            && let Err(e) = system::lift_old_picture(&self.layout.data(), Path::new(&self.options.game_dir))
         {
             self.tell(Note::Warn, e);
         }

@@ -19,19 +19,20 @@ comes with its own launcher: unpack it, start it, press PLAY.
 **This repository contains no game files, code or assets.** You need your own copy of the
 game. Yotikz is not affiliated with or endorsed by the game's developer or publisher.
 
-## What's new in v4.1
+## What's new in v4.1.1
 
-A finer picture for everyone, not only for new installs:
+- **Frame rate fixed on 8 GB cards:** since v4.0 the game could stay a whole gigabyte past the
+  card's memory (6.9 GB in use of the 5.9 GB Windows gave it, on an RTX 5060), which cost up to
+  half of the frames. The game's texture streaming begins lower again on cards of less than
+  10 GB, and now rises to the game's own while the card has room. The view distance is not
+  touched.
+- **A middle way for the upscaler:** installs where none was chosen, and 8 GB cards, get
+  *balanced*. v4.1 had put in *quality*, which was too heavy for some. If you had chosen quality
+  yourself and used v4.1, choose it again in F10. It is changed once only.
+- **Frame generation can be turned on again after a crash:** the start that follows a graphics
+  card reset begins without it, and F10 said it was fixed; now F10 turns it on.
 
-- **After an update too:** the better picture settings of v4.0 only reached new installs. An
-  install with no upscaler mode chosen rendered at *performance* (half the output's size each
-  way); it now gets *quality*, or *balanced* at 4K. Textures an old launcher had set to low go
-  to high. This is done once, and what you chose yourself is kept.
-- **PCs with more than 8 GB of video memory** start at *balanced* in place of *performance*.
-
-A finer picture costs frames where the graphics card is the limit: F10, Upscaler mode,
-*performance* gives the earlier picture and speed back. No shader changed: nothing is prepared
-again after updating from v2.14 or later.
+No shader changed: nothing is prepared again after updating from v2.14 or later.
 
 ## What was new in v4.0
 

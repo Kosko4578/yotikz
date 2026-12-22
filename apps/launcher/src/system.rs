@@ -98,7 +98,7 @@ const MEDIUM_SETTINGS: &str = "\
 ; Written by the launcher for a PC with 8 GB of video memory or 16 GB of RAM. The menu in the
 ; game (F10) changes any of it and adds the other options here.
 [picture]
-upscaler_mode = quality
+upscaler_mode = balanced
 upscaler_sharpening = off
 
 [untested]
@@ -183,22 +183,20 @@ pub fn seed_title_settings(data: &Path, game_dir: &Path, seed: &str) -> Result<b
     Ok(true)
 }
 
-/// The upscaler mode a start with no mode chosen gets: quality, as the 8 GB preset, but balanced
-/// for a Series X's own output size and any other of 2160 lines (1,254 lines rendered; quality's
-/// 1,440 cost a card far more there, where the eye sees least of it).
-fn upscaler_mode_for(o: &Options) -> &'static str {
-    let lines = o.resolution.as_deref().and_then(|r| r.split_once('x')).and_then(|(_, h)| h.parse::<u32>().ok());
-    if lines.unwrap_or(if o.series_s { 1080 } else { 2160 }) > 1440 { "balanced" } else { "quality" }
-}
+/// The upscaler mode a start with no mode chosen gets, as the presets: between performance (the
+/// layer's own default) and quality, which v4.1 put in and which took too many frames from the
+/// cards it was meant for.
+const MODE: &str = "balanced";
 
 /// Once per data folder: a settings file from before v4.0 brought to what the presets start with
 /// now, for those who update. Only what the player did not choose changes: an upscaler mode the
 /// file does not name (the layer then renders at performance), and `texture_quality = low` in a
-/// file the launcher wrote (the first presets' value). `picture-4.1.txt` beside the file says it
-/// was done, so a choice made later stays. Whether the file changed.
-pub fn lift_old_picture(data: &Path, game_dir: &Path, o: &Options) -> Result<bool, String> {
+/// file the launcher wrote (the first presets' value). Where v4.1 had its turn (its
+/// `picture-4.1.txt` is there), quality goes back to [`MODE`]. `picture-4.1.1.txt` beside the
+/// file says it was done, so a choice made later stays. Whether the file changed.
+pub fn lift_old_picture(data: &Path, game_dir: &Path) -> Result<bool, String> {
     let Some(file) = title_settings_file(data, game_dir) else { return Ok(false) };
-    let done = file.with_file_name("picture-4.1.txt");
+    let done = file.with_file_name("picture-4.1.1.txt");
     if done.exists() {
         return Ok(false);
     }
@@ -207,22 +205,23 @@ pub fn lift_old_picture(data: &Path, game_dir: &Path, o: &Options) -> Result<boo
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(format!("{} could not be read: {e}", file.display())),
     };
-    let new = lifted(&text, upscaler_mode_for(o));
+    let new = lifted(&text, file.with_file_name("picture-4.1.txt").exists());
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{} could not be made: {e}", dir.display()))?;
     }
     if new != text {
         std::fs::write(&file, &new).map_err(|e| format!("{} could not be written: {e}", file.display()))?;
     }
-    std::fs::write(&done, "The picture settings of v4.1 were put in once.\n")
+    std::fs::write(&done, "The picture settings of v4.1.1 were put in once.\n")
         .map_err(|e| format!("{} could not be written: {e}", done.display()))?;
     Ok(new != text)
 }
 
-fn lifted(text: &str, mode: &str) -> String {
+/// `text` with the presets' picture; `by_4_1` if v4.1 changed it before.
+fn lifted(text: &str, by_4_1: bool) -> String {
     let mut new = text.to_owned();
-    if setting_in(&new, "upscaler_mode").is_none_or(|v| v == "default") {
-        new = with_setting(&new, "picture", "upscaler_mode", mode);
+    if setting_in(&new, "upscaler_mode").is_none_or(|v| v == "default" || by_4_1 && v == "quality") {
+        new = with_setting(&new, "picture", "upscaler_mode", MODE);
     }
     if text.contains("Written by the launcher") && setting_in(&new, "texture_quality").as_deref() == Some("low") {
         new = with_setting(&new, "untested", "texture_quality", "high");
@@ -408,33 +407,27 @@ mod tests {
     #[test]
     fn an_old_picture_is_lifted_once_and_choices_are_kept() {
         let old = "; Written by the launcher for a PC\r\n[untested]\r\nmirror_quality = low\r\ntexture_quality = low\r\n";
-        let new = lifted(old, "quality");
-        assert_eq!(setting_in(&new, "upscaler_mode").as_deref(), Some("quality"));
+        let new = lifted(old, false);
+        assert_eq!(setting_in(&new, "upscaler_mode").as_deref(), Some("balanced"));
         assert_eq!(setting_in(&new, "texture_quality").as_deref(), Some("high"));
         assert_eq!(setting_in(&new, "mirror_quality").as_deref(), Some("low"));
         // The player's own choices.
         let chosen = "[picture]\nupscaler_mode = performance\n[untested]\ntexture_quality = low\n";
-        assert_eq!(lifted(chosen, "quality"), chosen);
-        // By the output's size.
-        let mut o = Options::default();
-        for (series_s, size, mode) in [
-            (true, None, "quality"),
-            (false, None, "balanced"),
-            (false, Some("2560x1440"), "quality"),
-            (true, Some("3840x2160"), "balanced"),
-        ] {
-            (o.series_s, o.resolution) = (series_s, size.map(str::to_owned));
-            assert_eq!(upscaler_mode_for(&o), mode, "{series_s} {size:?}");
-        }
+        assert_eq!(lifted(chosen, false), chosen);
+        assert_eq!(lifted(chosen, true), chosen);
+        // Quality: a choice, unless v4.1 may have put it in.
+        let quality = "[picture]\nupscaler_mode = quality\n";
+        assert_eq!(lifted(quality, false), quality);
+        assert_eq!(lifted(quality, true), "[picture]\nupscaler_mode = balanced\n");
         // Once: a later choice stays.
         let dir = std::env::temp_dir().join(format!("launcher-lift-{}", std::process::id()));
         let (game, data) = (dir.join("game"), dir.join("data"));
         std::fs::create_dir_all(&game).unwrap();
         std::fs::write(game.join("MicrosoftGame.config"), "<Game><TitleId>1234ABCD</TitleId></Game>").unwrap();
-        assert_eq!(lift_old_picture(&data, &game, &o), Ok(true));
+        assert_eq!(lift_old_picture(&data, &game), Ok(true));
         let file = data.join("1234ABCD").join("settings.ini");
         std::fs::write(&file, "[picture]\n").unwrap();
-        assert_eq!(lift_old_picture(&data, &game, &o), Ok(false));
+        assert_eq!(lift_old_picture(&data, &game), Ok(false));
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "[picture]\n");
         let _ = std::fs::remove_dir_all(&dir);
     }
