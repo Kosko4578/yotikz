@@ -3,7 +3,7 @@
 //! said with the frame-rate line. A taking that finds the lock free costs one more atomic.
 
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::sync::{Mutex, MutexGuard, TryLockError};
+use std::sync::{Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard, TryLockError};
 use std::time::Instant;
 
 pub(crate) const VIEWS: usize = 0;
@@ -28,6 +28,40 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>, which: usize) -> MutexGuard<'_, T> {
             let guard = mutex.lock().unwrap_or_else(|e| e.into_inner());
             WAITS[which][0].fetch_add(1, Relaxed);
             WAITS[which][1].fetch_add(since.elapsed().as_nanos() as u64, Relaxed);
+            guard
+        }
+    }
+}
+
+/// Waits counted for lock `which` (taken after `since`).
+fn waited(which: usize, since: Instant) {
+    WAITS[which][0].fetch_add(1, Relaxed);
+    WAITS[which][1].fetch_add(since.elapsed().as_nanos() as u64, Relaxed);
+}
+
+/// Takes `lock`, numbered `which`, to read, counting a wait if a writer holds it.
+pub(crate) fn read<T>(lock: &RwLock<T>, which: usize) -> RwLockReadGuard<'_, T> {
+    match lock.try_read() {
+        Ok(guard) => guard,
+        Err(TryLockError::Poisoned(e)) => e.into_inner(),
+        Err(TryLockError::WouldBlock) => {
+            let since = Instant::now();
+            let guard = lock.read().unwrap_or_else(|e| e.into_inner());
+            waited(which, since);
+            guard
+        }
+    }
+}
+
+/// Takes `lock`, numbered `which`, to write, counting a wait if another thread holds it.
+pub(crate) fn write<T>(lock: &RwLock<T>, which: usize) -> RwLockWriteGuard<'_, T> {
+    match lock.try_write() {
+        Ok(guard) => guard,
+        Err(TryLockError::Poisoned(e)) => e.into_inner(),
+        Err(TryLockError::WouldBlock) => {
+            let since = Instant::now();
+            let guard = lock.write().unwrap_or_else(|e| e.into_inner());
+            waited(which, since);
             guard
         }
     }
