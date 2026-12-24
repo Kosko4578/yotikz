@@ -243,6 +243,11 @@ pub(crate) fn create(desc: *const u8) -> (Context, u32) {
         max_upscale: title.max_upscale,
         message: Some(message as Message),
     };
+    if crate::native30() && title.max_upscale == [1920,1080] {
+        for (limit,out) in create.max_render.iter_mut().zip(title.max_upscale) {
+            *limit=(*limit).max(out);
+        }
+    }
     let mut context: ffx::Context = std::ptr::null_mut();
     // (What the context takes of the card is in no pool of the account:
     // the system's figures around its making say it.)
@@ -367,6 +372,9 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
         let mut result = None;
         if missing.is_empty() {
             let mut d = title;
+            if crate::native30() {
+                d.pre_exposure = sound_pre_exposure(d.pre_exposure);
+            }
             d.header.next = std::ptr::null_mut();
             d.command_list = list.list.as_raw();
             for (i, resource) in d.resources.iter_mut().enumerate() {
@@ -405,6 +413,15 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
         if result != ffx::OK {
             once_failed("dispatching", result);
             return;
+        }
+        if crate::native30() {
+            static LAST: std::sync::Mutex<Option<([u32;2],[u32;2])>> = std::sync::Mutex::new(None);
+            let mut last = LAST.lock().unwrap_or_else(|e|e.into_inner());
+            if *last != Some((title.render,title.upscale)) {
+                println!("native30: successful FSR dispatch input {:?}, output {:?}, exact 1080p: {}",
+                    title.render,title.upscale,title.render==[1920,1080] && title.upscale==[1920,1080]);
+                *last=Some((title.render,title.upscale));
+            }
         }
         EVALUATED.fetch_add(1, Relaxed);
         code = ffx::OK;
@@ -449,4 +466,20 @@ pub(crate) fn report(frames: f64) -> String {
         DESTROYED.load(Relaxed),
         REFUSED.load(Relaxed),
     )
+}
+
+/// The pre-exposure the runtime is given: the title's where it is a
+/// positive finite number, else 1 (FidelityFX divides the colour by it: a
+/// zero or a NaN would poison the history).
+fn sound_pre_exposure(title: f32) -> f32 {
+    if title.is_finite() && title > 0.0 { title } else { 1.0 }
+}
+
+#[test]
+fn pre_exposure_given_is_positive_and_finite() {
+    assert_eq!(sound_pre_exposure(0.5), 0.5);
+    assert_eq!(sound_pre_exposure(0.0), 1.0);
+    assert_eq!(sound_pre_exposure(-2.0), 1.0);
+    assert_eq!(sound_pre_exposure(f32::NAN), 1.0);
+    assert_eq!(sound_pre_exposure(f32::INFINITY), 1.0);
 }

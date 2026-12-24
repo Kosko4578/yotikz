@@ -4794,7 +4794,6 @@ impl State {
     /// What a draw or dispatch runs, for the device-removed report of a
     /// build without diagnostics (`HostList::note_program`): its kind and
     /// the pipeline, whose name is its programs'.
-    #[cfg(not(feature = "diagnostics"))]
     fn program_text(&self, kind: &str) -> String {
         match crate::pipeline::host_pipeline(self.pipeline as This) {
             Some(p) => format!("{kind} {}", p.name),
@@ -6939,8 +6938,13 @@ impl State {
         let exempt = based
             .and(p.stages.first())
             .and_then(|stage| crate::indirect::bounded(stage.shader.hash.as_str()));
+        // (as many as the picture's size can fill: 1 runs the record as the title made it)
+        let split = match p.stages.first() {
+            Some(stage) if based.is_some() && exempt.is_none() => crate::indirect::parts_of(&stage.shader.hash),
+            _ => crate::indirect::SPLIT,
+        };
         let parts = based
-            .filter(|_| exempt.is_none())
+            .filter(|_| exempt.is_none() && split > 1)
             .zip(host_signature(DISPATCH, crate::indirect::PART_BYTES as u32));
         let (bounded, at) = {
             args.refresh(list, arguments, len, Ask::sized(Who::Indirect, len));
@@ -7034,7 +7038,7 @@ impl State {
         // host copies are kept alive by the list, and the signature is cached.
         unsafe {
             if let Some(((param, dword), signature)) = &parts {
-                for part in 0..crate::indirect::SPLIT {
+                for part in 0..split {
                     list.list.SetComputeRoot32BitConstant(*param, part * crate::indirect::PART, *dword);
                     let at = at + u64::from(part) * crate::indirect::PART_BYTES;
                     list.list.ExecuteIndirect(signature, 1, &bounded, at, None, 0);

@@ -126,6 +126,11 @@ fn asked_upscaler() -> u32 {
     match ASKED_UPSCALER.load(Relaxed) {
         DEFAULT => [DLSS, FSR].into_iter().find(|&u| ready(u)).unwrap_or(OWN),
         u if ready(u) => u,
+        FSR if crate::native30() => {
+            static WARN: std::sync::Once = std::sync::Once::new();
+            WARN.call_once(|| println!("native30: FSR unavailable, game fallback is NOT native 1080p"));
+            OWN
+        }
         _ => OWN,
     }
 }
@@ -272,7 +277,35 @@ pub fn answers() -> bool {
 /// `height`: each side the scale taken of the output's, to the nearest
 /// line of the title's grid ([`GRID`]) that is not past the output's.
 pub fn render_size(width: i32, height: i32) -> (i32, i32) {
-    let scale = f64::from(f32::from_bits(taken() as u32));
+    let current = taken();
+    let scale = f64::from(f32::from_bits(current as u32));
+    let native = crate::native30() && upscaler_of(current) == FSR && scale == 1.0;
+    let size = if native {scaled_size(width,height,scale)} else {legacy_size(width,height,scale)};
+    static LAST: std::sync::Mutex<Option<(i32, i32, (i32, i32), bool)>> = std::sync::Mutex::new(None);
+    if crate::native30() {
+        let state = (width, height, size, native);
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        if *last != Some(state) {
+            println!("native30: calculated scene {}x{}, output {width}x{height}, FSR unity {native}", size.0, size.1);
+            *last = Some(state);
+        }
+    }
+    size
+}
+
+// ReVIve 629f4dd (larpcity/larp#6803).
+fn scaled_size(width: i32, height: i32, scale: f64) -> (i32, i32) {
+    if scale >= 1.0 {
+        return (width.max(1), height.max(1));
+    }
+    let side = |output: i32| {
+        let lines = (f64::from(output) * scale / f64::from(GRID) + 0.5).floor() as i32;
+        lines.min(output / GRID).max(1) * GRID
+    };
+    (side(width), side(height))
+}
+
+fn legacy_size(width:i32,height:i32,scale:f64)->(i32,i32){
     let side = |output: i32| {
         let lines = (f64::from(output) * scale / f64::from(GRID) + 0.5).floor() as i32;
         lines.min(output / GRID).max(1) * GRID
@@ -910,6 +943,7 @@ pub extern "system" fn create_context(context: *mut *mut c_void, desc: *const u8
         refused: Mutex::new(None),
         fsr,
     };
+    crate::indirect::renders([ctx.max_render, ctx.max_upscale]);
     tracing::info!(
         upscaler = name(upscaler),
         flags = format_args!("{:#x}", ctx.flags),
@@ -1456,3 +1490,14 @@ pub(crate) fn report(frames: f64) {
         FORCED.load(Relaxed),
     );
 }
+
+    #[test]
+    fn native_1080p_preserves_all_scanlines() {
+        assert_eq!(scaled_size(1920, 1080, 1.0), (1920, 1080));
+        assert_eq!(scaled_size(2560, 1440, 1.0), (2560, 1440));
+        assert_eq!(scaled_size(3440, 1440, 1.0), (3440, 1440));
+        assert_eq!(scaled_size(3840, 2160, 1.0), (3840, 2160));
+        // Sub-native scales remain aligned to 16-pixel tiles.
+        assert_eq!(scaled_size(1920, 1080, 2.0 / 3.0), (1280, 720));
+        assert_eq!(scaled_size(1920, 1080, 0.5), (960, 544));
+    }
