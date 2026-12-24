@@ -1582,6 +1582,7 @@ impl Shadow {
     }
 
     /// The copy's own number (see the field).
+    #[cfg(feature = "diagnostics")]
     pub(crate) fn id(&self) -> u64 {
         self.id
     }
@@ -1665,6 +1666,25 @@ impl Shadow {
     /// that the list holds it ([`Shadow::owned_use`]).
     pub(crate) fn only_held(&self) -> bool {
         self.owned
+    }
+
+    /// Whether a list that reads the copy through a slot of the title's view
+    /// heap needs no hold of it: the fed heap's or a buffer object's. The
+    /// slot holds the copy's buffer while it shows it and until the lists
+    /// sent before it changed have run (`HostHeap::keep`), and no copy of
+    /// these two is a reason to order the host queues (`crate::host`'s
+    /// `meet`). Of a buffer object, the object. (With the feed's check, a
+    /// diagnostics build's, the fed heap is asked of the list, which notes
+    /// the read: [`Shadow::owned_use`].)
+    pub(crate) fn held_by_slot(&self) -> Option<Option<&Arc<crate::bufobj::Object>>> {
+        #[cfg(feature = "diagnostics")]
+        if self.fed && crate::heapfeed::check_on() {
+            return None;
+        }
+        match &self.uploaded {
+            Some(object) => Some(Some(object)),
+            None => self.fed.then_some(None),
+        }
     }
 
     /// An ask of `list` for `asked` bytes at `address` (by `ask`) of a copy
@@ -2883,6 +2903,7 @@ impl Shadow {
         // SAFETY: inside the mapping (`from` and `to` are within the buffer).
         let at = unsafe { self.data.add(from - start) };
         crate::host::copy_mapped(at, from as *const u8, to - from, false);
+        crate::bus::sent(crate::bus::By::Copies, (to - from) as u64);
         self.card_changed(from - start, to - start);
         to - from
     }
@@ -3221,7 +3242,7 @@ static OPENED: AtomicU64 = AtomicU64::new(0);
 /// thread until its next ask no answer meets ([`found`]): at most [`KEPT`]
 /// copies, with a thread that asks no more.
 ///
-/// Why the span answers alike ([`holding_span`]): the buffer that holds an
+/// Why the span answers alike ([`holding_from`], [`holding_until`]): the buffer that holds an
 /// ask is the first, going down from the ask's address among the buffers
 /// that start at or below it, that ends at or past the ask's end. From
 /// `from` to `until` the buffers that start at or below the address are the
@@ -3806,8 +3827,12 @@ pub(crate) fn owned_sends_up(number: u64) -> Vec<OwnedSend> {
 /// [`Shadow::refresh`] of each of `asks` (a copy whose card buffer is not
 /// the layer's, an address, bytes), asked of `list` in one go, `ask` giving
 /// each its asker.
-pub(crate) fn refresh_many(list: &HostList, asks: &[(&Arc<Shadow>, u64, u64)], ask: impl Fn(u64) -> crate::askwhy::Ask) {
-    list.defer_refreshes(asks.iter().map(|&(shadow, address, len)| {
+pub(crate) fn refresh_many<'a>(
+    list: &HostList,
+    asks: impl Iterator<Item = (&'a Arc<Shadow>, u64, u64)>,
+    ask: impl Fn(u64) -> crate::askwhy::Ask,
+) {
+    list.defer_refreshes(asks.map(|(shadow, address, len)| {
         let len = shadow.refresh_len(address, len);
         (shadow, address as usize, len as usize, ask(len))
     }));
@@ -3865,14 +3890,8 @@ pub(crate) fn found(address: u64, len: u64) -> Option<Found> {
         KEPT_ASKS[0].fetch_add(1, Ordering::Relaxed);
         return Some(Found::Kept(copy));
     }
-    // Not answered: the answers the table's change has ended go, with
-    // their copies, whatever this ask finds.
-    let opened = OPENED.load(Ordering::Acquire);
-    KEPT_ANSWERS.with_borrow_mut(|(kept, _)| {
-        if kept.iter().any(|k| k.opened != opened) {
-            kept.retain(|k| k.opened == opened);
-        }
-    });
+    // Not answered: whatever this ask finds.
+    let_ended_go();
     lookup(address, len, end).map(Found::Shared)
 }
 
@@ -3979,26 +3998,109 @@ fn heap_buffer(map: &Buffers, key: (u64, usize)) -> Option<(u64, u64)> {
         .min_by_key(|&(start, end)| (start, std::cmp::Reverse(end)))
 }
 
-/// [`holding`], with the span of addresses whose asks ending at or below
-/// the holder's end find the same holder while the table is as it is
-/// ([`Kept`]): from the start of the first buffer at or below `address`, or
-/// the furthest end of the buffers passed over if that is higher, up to the
-/// start of the next buffer above `address`.
-fn holding_span(map: &Buffers, address: u64, end: u64) -> Option<((u64, usize), u64, u64)> {
+/// [`holding`], with the holder's entry and the lowest address whose asks
+/// ending at or below the holder's end find the same holder while the table
+/// is as it is ([`Kept`]): the start of the first buffer at or below
+/// `address`, or the furthest end of the buffers passed over if that is
+/// higher.
+fn holding_from(map: &Buffers, address: u64, end: u64) -> Option<((u64, usize), &Entry, u64)> {
     let mut from = None;
     let mut passed = 0;
     for (k, e) in map.range(..=(address, usize::MAX)).rev().take(64) {
         let from = *from.get_or_insert(k.0);
         if e.end >= end {
-            let until = map
-                .range((std::ops::Bound::Excluded((address, usize::MAX)), std::ops::Bound::Unbounded))
-                .next()
-                .map_or(u64::MAX, |(k, _)| k.0);
-            return Some((*k, from.max(passed), until));
+            return Some((*k, e, from.max(passed)));
         }
         passed = passed.max(e.end);
     }
     None
+}
+
+/// Where the span of [`holding_from`] ends: the start of the next buffer
+/// above `address`.
+fn holding_until(map: &Buffers, address: u64) -> u64 {
+    map.range((std::ops::Bound::Excluded((address, usize::MAX)), std::ops::Bound::Unbounded))
+        .next()
+        .map_or(u64::MAX, |(k, _)| k.0)
+}
+
+/// The copy that answers an ask at `address` held by `entry` ([`holding_from`],
+/// with its `from`), if it is made and stands: not the uploaded copy of a
+/// buffer object that left its class, which [`lookup`] replaces. The fed
+/// heap's is kept by the thread ([`Kept`]).
+fn stands(map: &Buffers, address: u64, entry: &Entry, from: u64) -> Option<Arc<Shadow>> {
+    let shadow = entry.shadow.as_ref()?;
+    match &entry.object {
+        // A buffer object in its class: its copy as made.
+        Some(object) if object.in_class() => {}
+        // One that left its class: once its uploaded copy is replaced, the
+        // mirrored copy.
+        Some(_) if shadow.uploaded.is_some() => return None,
+        Some(_) => note_small(shadow),
+        None => {
+            // The fed heap, which is no buffer object's: its copy stands
+            // until the table is opened, and the thread keeps the answer
+            // (under the read lock: the count is the table's as read).
+            if shadow.fed {
+                #[cfg(feature = "diagnostics")]
+                KEPT_ASKS[1].fetch_add(1, Ordering::Relaxed);
+                keep(Kept {
+                    opened: OPENED.load(Ordering::Acquire),
+                    from,
+                    until: holding_until(map, address),
+                    end: entry.end,
+                    copy: std::rc::Rc::new(shadow.clone()),
+                });
+            }
+            note_small(shadow);
+        }
+    }
+    Some(shadow.clone())
+}
+
+/// The bytes from `base` a buffer view described as `[base, base + width)`
+/// is found by ([`view_extent`]) and the copy [`found`] gives for them, in
+/// one walk of the table where a registered buffer whose copy stands holds
+/// `[base, base + width)`: `view_extent` leaves the width there, and
+/// `found` finds that buffer.
+#[track_caller]
+pub(crate) fn found_extent(base: u64, width: u64, read_end: u64) -> (u64, Option<Found>) {
+    // (Diagnostics: an ask in the streaming allocator's arena is counted by
+    // `found`.)
+    #[cfg(feature = "diagnostics")]
+    let counted = crate::pager::in_arena(base as usize, 1);
+    #[cfg(not(feature = "diagnostics"))]
+    let counted = false;
+    if let Some(end) = base.checked_add(width.max(1))
+        && !counted
+        && !crate::pieces::holds(base, width)
+    {
+        if let Some(copy) = kept(base, end, std::rc::Rc::clone) {
+            #[cfg(feature = "diagnostics")]
+            KEPT_ASKS[0].fetch_add(1, Ordering::Relaxed);
+            return (width, Some(Found::Kept(copy)));
+        }
+        let_ended_go();
+        let map = buffers();
+        if let Some((_, entry, from)) = holding_from(&map, base, end)
+            && let Some(copy) = stands(&map, base, entry, from)
+        {
+            return (width, Some(Found::Shared(copy)));
+        }
+    }
+    let extent = view_extent(base, width, read_end);
+    (extent, found(base, extent))
+}
+
+/// The answers the calling thread keeps that the table's change has ended
+/// go, with their copies.
+fn let_ended_go() {
+    let opened = OPENED.load(Ordering::Acquire);
+    KEPT_ANSWERS.with_borrow_mut(|(kept, _)| {
+        if kept.iter().any(|k| k.opened != opened) {
+            kept.retain(|k| k.opened == opened);
+        }
+    });
 }
 
 /// The bytes from `base` a buffer view described as `[base, base + width)`
@@ -4285,36 +4387,11 @@ fn lookup(address: u64, len: u64, end: u64) -> Option<Arc<Shadow>> {
         // to make is decided there.
         let (key, seen, plan) = {
             let map = buffers();
-            let Some((key, from, until)) = holding_span(&map, address, end) else {
+            let Some((key, entry, from)) = holding_from(&map, address, end) else {
                 return missed(map, address, end, len);
             };
-            let entry = &map[&key];
-            if let Some(shadow) = &entry.shadow {
-                // The fed heap, which is no buffer object's: its copy stands
-                // until the table is opened, and the thread keeps the answer
-                // (under the read lock: the count is the table's as read).
-                if entry.object.is_none() && shadow.fed {
-                    #[cfg(feature = "diagnostics")]
-                    KEPT_ASKS[1].fetch_add(1, Ordering::Relaxed);
-                    keep(Kept {
-                        opened: OPENED.load(Ordering::Acquire),
-                        from,
-                        until,
-                        end: entry.end,
-                        copy: std::rc::Rc::new(shadow.clone()),
-                    });
-                }
-                match &entry.object {
-                    // A buffer object in its class: its copy as made.
-                    Some(object) if object.in_class() => return Some(shadow.clone()),
-                    // One that left its class: once its uploaded copy is
-                    // replaced (below), the mirrored copy.
-                    Some(_) if shadow.uploaded.is_some() => {}
-                    _ => {
-                        note_small(shadow);
-                        return Some(shadow.clone());
-                    }
-                }
+            if let Some(copy) = stands(&map, address, entry, from) {
+                return Some(copy);
             }
             let bytes = entry.end - key.0;
             let plan = match &entry.object {

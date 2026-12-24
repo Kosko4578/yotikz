@@ -21,24 +21,82 @@ pub struct Pc {
     /// Whether the card is AMD's: its shaders are then made as for NVIDIA's
     /// (`crate::play::env`, `amd_compatibility`).
     pub amd: bool,
+    /// Whether the card is Intel's: none of them has run the game to its world.
+    pub intel: bool,
+    /// Whether the card runs mesh shaders, which draw the game's world: none before NVIDIA's
+    /// GTX 16 and RTX 20 or AMD's RX 6000 does. `None`: Windows did not say.
+    pub mesh: Option<bool>,
+    /// The card's driver, as Windows numbers it ("32.0.15.9174"); empty when it did not say.
+    pub driver: String,
 }
 
-/// The PCI vendor ids of NVIDIA's and AMD's cards.
+/// The PCI vendor ids of NVIDIA's, AMD's and Intel's cards.
 const NVIDIA: u32 = 0x10DE;
 const AMD: u32 = 0x1002;
+const INTEL: u32 = 0x8086;
 
 pub fn pc() -> Pc {
-    let (card, vram_mb, vendor) = card().unwrap_or_default();
-    Pc { card, vram_mb, ram_mb: ram_mb(), nvidia: vendor == NVIDIA, amd: vendor == AMD }
+    let ram_mb = ram_mb();
+    let Some((card, vram_mb, vendor, adapter)) = card() else { return Pc { ram_mb, ..Pc::default() } };
+    Pc {
+        card,
+        vram_mb,
+        ram_mb,
+        nvidia: vendor == NVIDIA,
+        amd: vendor == AMD,
+        intel: vendor == INTEL,
+        mesh: mesh_shaders(&adapter),
+        driver: driver_version(&adapter).unwrap_or_default(),
+    }
 }
 
-/// The hardware adapter with the most memory of its own: its name, that memory in MB, and its
-/// maker's PCI vendor id.
-fn card() -> Option<(String, u64, u32)> {
-    use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIFactory1};
+/// Whether `adapter` runs mesh shaders, asked of a Direct3D 12 device made on it and let go at
+/// once; `None` where no answer came (a Windows that does not know the question, a driver being
+/// installed): that is not a no. A card too old for the device itself has none.
+fn mesh_shaders(adapter: &windows::Win32::Graphics::Dxgi::IDXGIAdapter1) -> Option<bool> {
+    use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_11_0;
+    use windows::Win32::Graphics::Direct3D12::{
+        D3D12_FEATURE_D3D12_OPTIONS7, D3D12_FEATURE_DATA_D3D12_OPTIONS7, D3D12_MESH_SHADER_TIER_NOT_SUPPORTED,
+        D3D12CreateDevice, ID3D12Device,
+    };
+    let mut device: Option<ID3D12Device> = None;
+    // SAFETY: a live adapter, and a device of our own, released when dropped.
+    unsafe { D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_11_0, &mut device) }.ok()?;
+    let device = device?;
+    let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS7::default();
+    // SAFETY: the structure that goes with this question, with its size.
+    unsafe {
+        device.CheckFeatureSupport(
+            D3D12_FEATURE_D3D12_OPTIONS7,
+            (&raw mut options).cast(),
+            size_of::<D3D12_FEATURE_DATA_D3D12_OPTIONS7>() as u32,
+        )
+    }
+    .ok()?;
+    Some(options.MeshShaderTier != D3D12_MESH_SHADER_TIER_NOT_SUPPORTED)
+}
+
+/// The version of `adapter`'s driver, as Windows' device manager writes it.
+fn driver_version(adapter: &windows::Win32::Graphics::Dxgi::IDXGIAdapter1) -> Option<String> {
+    use windows::Win32::Graphics::Dxgi::IDXGIDevice;
+    use windows::core::Interface;
+    // SAFETY: a live adapter; the interface is only named.
+    let v = unsafe { adapter.CheckInterfaceSupport(&IDXGIDevice::IID) }.ok()? as u64;
+    Some(version_text(v))
+}
+
+/// A driver's version from the number Windows gives, 16 bits a part.
+fn version_text(v: u64) -> String {
+    format!("{}.{}.{}.{}", v >> 48, v >> 32 & 0xFFFF, v >> 16 & 0xFFFF, v & 0xFFFF)
+}
+
+/// The hardware adapter with the most memory of its own: its name, that memory in MB, its
+/// maker's PCI vendor id, and itself.
+fn card() -> Option<(String, u64, u32, windows::Win32::Graphics::Dxgi::IDXGIAdapter1)> {
+    use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIAdapter1, IDXGIFactory1};
     // SAFETY: a factory of our own, released when dropped.
     let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }.ok()?;
-    let mut best: Option<(String, u64, u32)> = None;
+    let mut best: Option<(String, u64, u32, IDXGIAdapter1)> = None;
     for i in 0u32.. {
         // SAFETY: an index past the last adapter is an error, which ends the loop.
         let Ok(adapter) = (unsafe { factory.EnumAdapters1(i) }) else { break };
@@ -51,7 +109,7 @@ fn card() -> Option<(String, u64, u32)> {
         if best.as_ref().is_none_or(|b| mb > b.1) {
             let len = desc.Description.iter().position(|&c| c == 0).unwrap_or(desc.Description.len());
             let name = String::from_utf16_lossy(&desc.Description[..len]).trim().to_owned();
-            best = Some((name, mb, desc.VendorId));
+            best = Some((name, mb, desc.VendorId, adapter));
         }
     }
     best
@@ -93,7 +151,8 @@ pub enum Preset {
 /// The game's settings MEDIUM starts with, in the layer's settings file for the title: what held
 /// 30 frames a second with no texture faults on an RTX 4060 8 GB with 15 GB of RAM (2026-12-05,
 /// Series S, 1920x1080), textures at their high quality since the layer lowers the streaming
-/// budget as the card runs short (2026-12-19).
+/// budget as the card runs short (2026-12-19), and the sun's shadows at the game's own, medium:
+/// low, as before v4.2, made them coarser for no frame rate gained (2026-12-22).
 const MEDIUM_SETTINGS: &str = "\
 ; Written by the launcher for a PC with 8 GB of video memory or 16 GB of RAM. The menu in the
 ; game (F10) changes any of it and adds the other options here.
@@ -102,7 +161,6 @@ upscaler_mode = balanced
 upscaler_sharpening = off
 
 [untested]
-directional_shadow_quality = low
 mirror_quality = low
 texture_quality = high
 ";
@@ -192,29 +250,48 @@ const MODE: &str = "balanced";
 /// now, for those who update. Only what the player did not choose changes: an upscaler mode the
 /// file does not name (the layer then renders at performance), and `texture_quality = low` in a
 /// file the launcher wrote (the first presets' value). Where v4.1 had its turn (its
-/// `picture-4.1.txt` is there), quality goes back to [`MODE`]. `picture-4.1.1.txt` beside the
-/// file says it was done, so a choice made later stays. Whether the file changed.
+/// `picture-4.1.txt` is there), quality goes back to [`MODE`]. Then, once too, the sun's shadows
+/// ([`shadows_lifted`]). Whether the file changed.
 pub fn lift_old_picture(data: &Path, game_dir: &Path) -> Result<bool, String> {
     let Some(file) = title_settings_file(data, game_dir) else { return Ok(false) };
-    let done = file.with_file_name("picture-4.1.1.txt");
+    let by_4_1 = file.with_file_name("picture-4.1.txt").exists();
+    let picture = lift_once(&file, "4.1.1", |text| lifted(text, by_4_1))?;
+    let shadows = lift_once(&file, "4.2", shadows_lifted)?;
+    Ok(picture || shadows)
+}
+
+/// Writes what `lift` makes of settings file `file`, once: `picture-<version>.txt` beside it says
+/// it was done, so a choice made later stays. Whether the file changed.
+fn lift_once(file: &Path, version: &str, lift: impl Fn(&str) -> String) -> Result<bool, String> {
+    let done = file.with_file_name(format!("picture-{version}.txt"));
     if done.exists() {
         return Ok(false);
     }
-    let text = match std::fs::read_to_string(&file) {
+    let text = match std::fs::read_to_string(file) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(format!("{} could not be read: {e}", file.display())),
     };
-    let new = lifted(&text, file.with_file_name("picture-4.1.txt").exists());
+    let new = lift(&text);
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{} could not be made: {e}", dir.display()))?;
     }
     if new != text {
-        std::fs::write(&file, &new).map_err(|e| format!("{} could not be written: {e}", file.display()))?;
+        std::fs::write(file, &new).map_err(|e| format!("{} could not be written: {e}", file.display()))?;
     }
-    std::fs::write(&done, "The picture settings of v4.1.1 were put in once.\n")
+    std::fs::write(&done, format!("The picture settings of v{version} were put in once.\n"))
         .map_err(|e| format!("{} could not be written: {e}", done.display()))?;
     Ok(new != text)
+}
+
+/// `text` with the sun's shadows at the game's own quality, medium, where the launcher wrote the
+/// file with them at low, as it did before v4.2.
+fn shadows_lifted(text: &str) -> String {
+    if text.contains("Written by the launcher") && setting_in(text, "directional_shadow_quality").as_deref() == Some("low") {
+        with_setting(text, "untested", "directional_shadow_quality", "medium")
+    } else {
+        text.to_owned()
+    }
 }
 
 /// `text` with the presets' picture; `by_4_1` if v4.1 changed it before.
@@ -227,6 +304,55 @@ fn lifted(text: &str, by_4_1: bool) -> String {
         new = with_setting(&new, "untested", "texture_quality", "high");
     }
     new
+}
+
+/// Once per data folder, on an AMD card: the title's own quality values, which the presets and the
+/// menu had changed (the section `[untested]` taken out), and no frame generation, which takes the
+/// card's time from the game's own frames. The upscaler and every other choice stay. The file as it
+/// was is kept beside it as `settings-before-4.2.ini`; `amd-4.2.txt` says it was done, so a choice
+/// made later stays. Whether this was the time.
+pub fn lift_amd(data: &Path, game_dir: &Path) -> Result<bool, String> {
+    let Some(file) = title_settings_file(data, game_dir) else { return Ok(false) };
+    let done = file.with_file_name("amd-4.2.txt");
+    if done.exists() {
+        return Ok(false);
+    }
+    let failed = |p: &Path, e: std::io::Error| format!("{} could not be written: {e}", p.display());
+    match std::fs::read_to_string(&file) {
+        Ok(text) => {
+            let new = titles_own(&text);
+            if new != text {
+                let kept = file.with_file_name("settings-before-4.2.ini");
+                std::fs::write(&kept, &text).map_err(|e| failed(&kept, e))?;
+                std::fs::write(&file, new).map_err(|e| failed(&file, e))?;
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("{} could not be read: {e}", file.display())),
+    }
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| failed(dir, e))?;
+    }
+    std::fs::write(&done, "The game's own quality settings were put in once, for an AMD card.\n").map_err(|e| failed(&done, e))?;
+    Ok(true)
+}
+
+/// `text` without its section `[untested]` and with frame generation off if it was named.
+fn titles_own(text: &str) -> String {
+    let mut out = String::new();
+    let mut inside = false;
+    for line in text.split_inclusive('\n') {
+        if line.trim().starts_with('[') {
+            inside = line.trim().eq_ignore_ascii_case("[untested]");
+        }
+        if !inside {
+            out.push_str(line);
+        }
+    }
+    if setting_in(&out, "frame_generation").is_some_and(|v| v != "off") {
+        out = with_setting(&out, "picture", "frame_generation", "off");
+    }
+    out
 }
 
 /// The layer's settings file for the title of `game_dir`: `settings.ini` in its folder of `data`.
@@ -419,6 +545,12 @@ mod tests {
         let quality = "[picture]\nupscaler_mode = quality\n";
         assert_eq!(lifted(quality, false), quality);
         assert_eq!(lifted(quality, true), "[picture]\nupscaler_mode = balanced\n");
+        // The sun's shadows, where the launcher had lowered them.
+        let ours = "; Written by the launcher\n[untested]\ndirectional_shadow_quality = low\nmirror_quality = low\n";
+        assert_eq!(shadows_lifted(ours), "; Written by the launcher\n[untested]\ndirectional_shadow_quality = medium\nmirror_quality = low\n");
+        for own in ["[untested]\ndirectional_shadow_quality = low\n", "; Written by the launcher\n[untested]\ndirectional_shadow_quality = high\n", ""] {
+            assert_eq!(shadows_lifted(own), own);
+        }
         // Once: a later choice stays.
         let dir = std::env::temp_dir().join(format!("launcher-lift-{}", std::process::id()));
         let (game, data) = (dir.join("game"), dir.join("data"));
@@ -462,5 +594,30 @@ mod tests {
         assert_eq!(Driver::from_exit(Some(2)), Driver::NeedsAdmin);
         assert_eq!(Driver::from_exit(Some(3)), Driver::NotNvidia);
         assert_eq!(Driver::from_exit(None), Driver::Failed);
+    }
+
+    #[test]
+    fn an_amd_card_starts_with_the_titles_own_quality() {
+        let file = "; mine\r\n[untested]\r\ntessellation = high\r\nmirror_quality = low\r\n\r\n[picture]\r\nupscaler = fsr\r\nframe_generation = 2x\r\n";
+        assert_eq!(titles_own(file), "; mine\r\n[picture]\r\nupscaler = fsr\r\nframe_generation = off\r\n");
+        let plain = "[picture]\nupscaler_mode = quality\n";
+        assert_eq!(titles_own(plain), plain, "nothing to change");
+        assert_eq!(titles_own("[picture]\nupscaler = fsr\n[Untested]\na = 1\n"), "[picture]\nupscaler = fsr\n");
+        // Once, with the player's file kept: a later choice stays.
+        let dir = std::env::temp_dir().join(format!("launcher-amd-{}", std::process::id()));
+        let (game, data) = (dir.join("game"), dir.join("data"));
+        let folder = data.join("1234ABCD");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(game.join("MicrosoftGame.config"), "<Game><TitleId>1234ABCD</TitleId></Game>").unwrap();
+        let read = |name: &str| std::fs::read_to_string(folder.join(name)).unwrap();
+        std::fs::write(folder.join("settings.ini"), file).unwrap();
+        assert_eq!(lift_amd(&data, &game), Ok(true));
+        assert_eq!(read("settings.ini"), titles_own(file));
+        assert_eq!(read("settings-before-4.2.ini"), file);
+        std::fs::write(folder.join("settings.ini"), file).unwrap();
+        assert_eq!(lift_amd(&data, &game), Ok(false));
+        assert_eq!(read("settings.ini"), file);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

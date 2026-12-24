@@ -117,6 +117,7 @@ use std::sync::{Arc, Condvar, Mutex, RwLock};
 use windows::Win32::Graphics::Direct3D12::ID3D12Resource;
 
 use crate::shadow::Shadow;
+use crate::tally::{Apart, SHARDS, shard};
 
 /// A large buffer's bytes, and a slot of the address range.
 pub(crate) const LARGE: u64 = 256 << 20;
@@ -152,7 +153,7 @@ pub fn open(base: usize, len: usize) {
     let slots = len as u64 / LARGE;
     RANGE[0].store(base as u64, Relaxed);
     RANGE[1].store(slots * LARGE, Relaxed);
-    *SHADOWS.write().unwrap_or_else(|e| e.into_inner()) = vec![None; slots as usize];
+    shadows_set(|shadows| *shadows = vec![None; slots as usize]);
     tracing::debug!(
         base = format_args!("{base:#x}"),
         len = format_args!("{:#x}", slots * LARGE),
@@ -305,8 +306,20 @@ fn state() -> std::sync::MutexGuard<'static, Option<State>> {
 }
 
 /// The host copy object of each slot (an own buffer's in each of its
-/// slots), read at every bind without the state's lock.
-static SHADOWS: RwLock<Vec<Option<Arc<Shadow>>>> = RwLock::new(Vec::new());
+/// slots), read at every bind without the state's lock. Each thread reads
+/// a list of its own shard (`crate::tally`): the one lock's count of
+/// readers was a cache line every recording thread wrote at every bind.
+/// They are written one after the other, all before [`shadows_set`]
+/// returns.
+static SHADOWS: [Apart<RwLock<Vec<Option<Arc<Shadow>>>>>; SHARDS] = [const { Apart(RwLock::new(Vec::new())) }; SHARDS];
+
+/// Changes every shard's list of [`SHADOWS`]; under the state's lock, or
+/// before the title runs.
+fn shadows_set(change: impl Fn(&mut Vec<Option<Arc<Shadow>>>)) {
+    for shard in &SHADOWS {
+        change(&mut shard.0.write().unwrap_or_else(|e| e.into_inner()));
+    }
+}
 
 fn slot_of(address: u64) -> u32 {
     ((address - RANGE[0].load(Relaxed)) / LARGE) as u32
@@ -349,13 +362,16 @@ impl State {
                 }
                 Rest::Own(slot) => {
                     if let Some(b) = self.buffers.remove(&slot) {
-                        let mut shadows = SHADOWS.write().unwrap_or_else(|e| e.into_inner());
                         for s in slot..slot + b.slots {
                             self.taken[s as usize] = false;
-                            if let Some(e) = shadows.get_mut(s as usize) {
-                                *e = None;
-                            }
                         }
+                        shadows_set(|shadows| {
+                            for s in slot..slot + b.slots {
+                                if let Some(e) = shadows.get_mut(s as usize) {
+                                    *e = None;
+                                }
+                            }
+                        });
                         // Views staged there answer no more.
                         let start = slot_address(slot);
                         crate::descriptor::stage::changed(start, start + u64::from(b.slots) * LARGE);
@@ -426,13 +442,16 @@ impl State {
         });
         let shadow = Arc::new(Shadow::pieces(resource.clone(), start, size));
         {
-            let mut shadows = SHADOWS.write().unwrap_or_else(|e| e.into_inner());
             for s in slot..slot + slots {
                 self.taken[s as usize] = true;
-                if let Some(e) = shadows.get_mut(s as usize) {
-                    *e = Some(shadow.clone());
-                }
             }
+            shadows_set(|shadows| {
+                for s in slot..slot + slots {
+                    if let Some(e) = shadows.get_mut(s as usize) {
+                        *e = Some(shadow.clone());
+                    }
+                }
+            });
             crate::descriptor::stage::changed(start, start + u64::from(slots) * LARGE);
         }
         let free = large.then(|| BTreeMap::from([(0, UNITS)]));
@@ -524,7 +543,10 @@ impl State {
     fn cut(&mut self, len: u64, made: Option<Made>) -> Result<(Cut, Option<Made>), Want> {
         if len > OWN_UPLOAD {
             return match made {
-                Some(Made::Own(buffer, data)) => Ok(((buffer, 0, data), None)),
+                Some(Made::Own(buffer, data)) => {
+                    crate::bus::sent(crate::bus::By::Pieces, len);
+                    Ok(((buffer, 0, data), None))
+                }
                 _ => Err(Want::Own(len)),
             };
         }
@@ -538,6 +560,7 @@ impl State {
             made
         };
         let a = self.upload.as_mut().ok_or(Want::Upload)?;
+        crate::bus::sent(crate::bus::By::Pieces, len);
         let at = a.used;
         a.used += len16;
         // SAFETY: inside the upload buffer's mapping (`UPLOAD` bytes).
@@ -901,7 +924,7 @@ pub(crate) fn answer(address: u64) -> Option<Arc<Shadow>> {
     if !holds(address, 1) {
         return None;
     }
-    let shadow = SHADOWS.read().unwrap_or_else(|e| e.into_inner()).get(slot_of(address) as usize)?.clone();
+    let shadow = SHADOWS[shard()].0.read().unwrap_or_else(|e| e.into_inner()).get(slot_of(address) as usize)?.clone();
     #[cfg(feature = "diagnostics")]
     {
         ANSWERED.note(std::panic::Location::caller(), 1);

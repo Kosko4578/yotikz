@@ -11,6 +11,7 @@
 //! Resolution order for every import: an implementation in [`modules`],
 //! then the host if [`HostPolicy`] allows that DLL, then `Missing`.
 
+pub mod button_icons;
 mod host;
 pub mod modules;
 pub mod mouselook;
@@ -28,6 +29,7 @@ pub use yotikz_gpu::cardzones;
 pub use yotikz_gpu::dlss;
 pub use yotikz_gpu::dlssfg;
 pub use yotikz_gpu::ffx;
+pub use yotikz_gpu::framewaits;
 pub use yotikz_gpu::fsr;
 pub use yotikz_gpu::sharpen;
 pub use yotikz_gpu::console;

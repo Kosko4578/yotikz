@@ -817,6 +817,7 @@ dependencies = [
  "cc",
  "tracing",
  "windows",
+ "windows-numerics",
  "windows-sys",
  "yotikz-formats",
  "yotikz-pipeline",

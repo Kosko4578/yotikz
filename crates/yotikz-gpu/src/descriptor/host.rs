@@ -150,14 +150,14 @@ pub(crate) struct HostHeap {
     /// slot, for shaders that pick a buffer by an index they compute
     /// (`yotikz_shader::emit::SLOT_STRIDES`): an upload buffer of
     /// `SLOT_STRIDES_COUNT` dwords, its GPU address and its mapping.
-    strides: Option<(ID3D12Resource, u64, usize)>,
+    strides: Option<(ID3D12Resource, u64, Dwords)>,
     /// View heaps: the bytes (0, 4, 8 or 12) by which the raw buffer view
     /// at each host slot begins before the console's view it was made from
     /// (`yotikz_shader::emit::SLOT_SHIFTS`; 0 for any other view), written
     /// with the slot's descriptor ([`HostHeap::set_shift`]): as the
     /// stride table, `SLOT_STRIDES_COUNT` dwords, its GPU address and its
-    /// mapping ([`Shifts`]). Every slot of the heap lies below that count.
-    shifts: Option<(ID3D12Resource, u64, std::sync::Arc<Shifts>)>,
+    /// mapping ([`Dwords`]). Every slot of the heap lies below that count.
+    shifts: Option<(ID3D12Resource, u64, std::sync::Arc<Dwords>)>,
     /// Title slots holding buffer views. Such a view gets its host slot
     /// (and its memory a host copy) only when something reads it: a draw
     /// through a table, or [`HostHeap::buffer_slots`] for shaders that pick
@@ -543,9 +543,10 @@ impl HostHeap {
                 })
                 .flatten()
         };
-        let strides = table("element strides by view heap slot");
+        let strides = table("element strides by view heap slot")
+            .map(|(buffer, gpu, data)| (buffer, gpu, Dwords::new(data as *mut u32)));
         let shifts = table("raw view shifts by view heap slot")
-            .map(|(buffer, gpu, data)| (buffer, gpu, std::sync::Arc::new(Shifts::new(data as *mut u32))));
+            .map(|(buffer, gpu, data)| (buffer, gpu, std::sync::Arc::new(Dwords::new(data as *mut u32))));
         // A view heap: [0, count) the title's, `title_null` null, the single
         // slots, the staged views, null to the end.
         let (dynamic, dynamic_base) = if sampler {
@@ -1354,12 +1355,8 @@ impl HostHeap {
             _ => {}
         }
         let stride = view.and_then(view_stride);
-        if let Some((_, _, data)) = &self.strides
-            && index < yotikz_shader::emit::SLOT_STRIDES_COUNT
-        {
-            // SAFETY: inside the mapping; shaders read it while we write (a
-            // dword, either value is one the slot had).
-            unsafe { (*data as *mut u32).add(index as usize).write_volatile(stride.unwrap_or(0)) };
+        if let Some((_, _, strides)) = &self.strides {
+            strides.set(index, stride.unwrap_or(0));
         }
         let was = if stride.is_some() {
             self.buffers.insert(index);
@@ -1477,7 +1474,16 @@ impl HostHeap {
             crate::host::shown_after_let_go(resource, index, "kept by the slot");
         }
         if let Some(slot) = self.kept.get(index as usize) {
-            let old = std::mem::replace(&mut *slot.lock().unwrap_or_else(|e| e.into_inner()), resource);
+            use windows::core::Interface;
+            let mut kept = slot.lock().unwrap_or_else(|e| e.into_inner());
+            // The one it holds already (a view rewritten on the same copy, or
+            // null again): nothing is let go, so nothing waits for the card.
+            if kept.as_ref().map(|k| k.as_raw()) == resource.as_ref().map(|r| r.as_raw()) {
+                drop(kept);
+                return;
+            }
+            let old = std::mem::replace(&mut *kept, resource);
+            drop(kept);
             // A running submission may still read the old resource through
             // this slot.
             if let Some(old) = old {
@@ -1625,7 +1631,7 @@ impl HostHeap {
     pub(crate) fn remake(&self, index: u32, handle: u64, by: By) {
         #[cfg(feature = "diagnostics")]
         super::RECORDS[super::REMADE].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let _ = self.make_from(index, handle, by, true);
+        let _ = self.make_from(index, handle, by, true, &mut None);
     }
 
     /// [`HostHeap::mirror_by`] for a draw (`for_draw`), else as at the
@@ -1639,7 +1645,16 @@ impl HostHeap {
     /// views are made only for draws ([`By::Draw`]), which also copy their
     /// data: a host copy of a buffer is made on first use.
     pub(crate) fn mirror_by(&self, index: u32, handle: u64, by: By) -> Option<View> {
-        self.make_from(index, handle, by, false)
+        self.make_from(index, handle, by, false, &mut None)
+    }
+
+    /// [`HostHeap::mirror`] for a draw, with what [`buffer_copy_watched`]
+    /// gives of the view: the copy the making found, looked up once.
+    pub(crate) fn mirror_watched(&self, index: u32, handle: u64) -> Option<(View, Option<Watched>)> {
+        let mut whole = None;
+        let view = self.make_from(index, handle, By::Draw, false, &mut whole)?;
+        let watched = watched_given(&view, whole);
+        Some((view, watched))
     }
 
     /// [`HostHeap::mirror_by`]; `again`: the record is taken for changed
@@ -1657,7 +1672,10 @@ impl HostHeap {
     /// another texture now (kept on it by a hold, `crate::texevents::hold`):
     /// any making of the record makes the slot, and a record of no view
     /// makes it null.
-    fn make_from(&self, index: u32, handle: u64, by: By, again: bool) -> Option<View> {
+    ///
+    /// `whole`: the buffer a buffer view is of, where the making looked it
+    /// up ([`make_giving`]).
+    fn make_from(&self, index: u32, handle: u64, by: By, again: bool, whole: &mut Option<Whole>) -> Option<View> {
         let _zone = yotikz_tracy::zone_fine!("views: mirror a title slot");
         let for_draw = by == By::Draw;
         if !for_draw {
@@ -1937,7 +1955,7 @@ impl HostHeap {
                 }
                 event.map(|(kept, _)| (kept, 0))
             } else {
-                make(&view, self.cpu(index))
+                make_giving(&view, self.cpu(index), whole)
             };
             if kept.is_none() && !self.sampler {
                 null_for(&view, self.cpu(index));
@@ -2197,15 +2215,17 @@ pub(crate) fn buffer_range(view: &View) -> Option<(u64, u64)> {
     ))
 }
 
-/// The title memory the host slot of buffer view `view` is made on
-/// (address, bytes): the whole buffer the view is of, which is what
-/// [`make`] finds the host copy by. [`buffer_range`] is the part of it the
-/// view reads.
-pub(crate) fn buffer_extent(view: &View) -> Option<(u64, u64)> {
+/// The whole buffer a buffer view is of, by which [`make`] finds its host
+/// copy ([`buffer_range`] is the part of it the view reads): its title
+/// memory (address, bytes), and the copy there.
+pub(crate) type Whole = ((u64, u64), Option<crate::shadow::Found>);
+
+/// The buffer `view` is of, looked up; `None` for other views.
+fn buffer_whole(view: &View) -> Option<Whole> {
     match view {
         View::Shader(r, Some(_)) | View::Unordered(r, _, Some(_)) => {
             let (data, len) = crate::resource::buffer_bytes(*r as crate::object::This)?;
-            Some((data as u64, len))
+            Some(((data as u64, len), crate::shadow::found(data as u64, len)))
         }
         // The resource description's width, cut to the buffer it pads
         // (`crate::shadow::view_extent`).
@@ -2213,7 +2233,8 @@ pub(crate) fn buffer_extent(view: &View) -> Option<(u64, u64)> {
             let base = u64::from(desc[10]) | u64::from(desc[11]) << 32;
             let width = u64::from(resource[4]) | u64::from(resource[5]) << 32;
             let read_end = buffer_range(view).map_or(base.saturating_add(width), |(at, len)| at.saturating_add(len));
-            Some((base, crate::shadow::view_extent(base, width, read_end)))
+            let (extent, copy) = crate::shadow::found_extent(base, width, read_end);
+            Some(((base, extent), copy))
         }
         _ => None,
     }
@@ -2223,7 +2244,7 @@ pub(crate) fn buffer_extent(view: &View) -> Option<(u64, u64)> {
 /// bytes) it reads there; `None` for other views and empty ranges.
 ///
 /// The copy is the one the view's slot shows: [`make`] finds it by the
-/// whole buffer the view is of ([`buffer_extent`]). Looked up by the range
+/// whole buffer the view is of ([`buffer_whole`]). Looked up by the range
 /// the view reads, as it was, the copy is another one wherever the two
 /// lookups differ: for memory outside buffer objects, a view of a part of a
 /// buffer that crosses a window line (the buffer's window is two cells, the
@@ -2236,9 +2257,20 @@ pub(crate) fn buffer_copy(view: &View) -> Option<(crate::shadow::Found, u64, u64
 
 /// [`buffer_copy`], with the title range (address, bytes) the copy was
 /// found by: the whole buffer, or the range the view reads.
+#[allow(clippy::type_complexity)]
 pub(crate) fn buffer_copy_by(view: &View) -> Option<((crate::shadow::Found, u64, u64), (u64, u64))> {
     buffer_copy_watched(view)?.0
 }
+
+/// [`buffer_copy_by`] of a view made just now, whose making gave `whole`
+/// ([`make_giving`]).
+#[allow(clippy::type_complexity)]
+pub(super) fn buffer_copy_given(view: &View, whole: Option<Whole>) -> Option<((crate::shadow::Found, u64, u64), (u64, u64))> {
+    watched_given(view, whole)?.0
+}
+
+/// What [`buffer_copy_watched`] gives.
+pub(crate) type Watched = (Option<((crate::shadow::Found, u64, u64), (u64, u64))>, (u64, u64));
 
 /// The host copy as [`buffer_copy_by`] gives it, if the view's memory has
 /// one, with the title memory `[start, end)` whose host copies decide the
@@ -2246,24 +2278,26 @@ pub(crate) fn buffer_copy_by(view: &View) -> Option<((crate::shadow::Found, u64,
 /// of. While no change of the copies there is told
 /// (`super::stage::changed`), the answer stands. `None` for other views and
 /// empty ranges.
-#[allow(clippy::type_complexity)]
-pub(crate) fn buffer_copy_watched(
-    view: &View,
-) -> Option<(Option<((crate::shadow::Found, u64, u64), (u64, u64))>, (u64, u64))> {
+pub(crate) fn buffer_copy_watched(view: &View) -> Option<Watched> {
+    watched_given(view, None)
+}
+
+/// [`buffer_copy_watched`]; `whole`: the buffer the view is of, if it was
+/// looked up already.
+fn watched_given(view: &View, whole: Option<Whole>) -> Option<Watched> {
     let (address, len) = buffer_range(view)?;
     if len == 0 {
         return None;
     }
-    let extent = buffer_extent(view);
+    let whole = whole.or_else(|| buffer_whole(view));
     let end = address.saturating_add(len);
-    let watch = extent.map_or((address, end), |(base, width)| {
+    let watch = whole.as_ref().map_or((address, end), |&((base, width), _)| {
         (base.min(address), base.saturating_add(width.max(1)).max(end))
     });
-    if let Some((base, width)) = extent
+    if let Some(((base, width), Some(shadow))) = whole
         // (The console is lax: a view may begin past its buffer's end.)
         && address >= base
         && address - base < width.max(1)
-        && let Some(shadow) = crate::shadow::found(base, width)
     {
         return Some((Some(((shadow, address, len), (base, width))), watch));
     }
@@ -2326,7 +2360,8 @@ fn raw_window(offset: u64, first: u64, count: u32, element: u32) -> Option<(u64,
     Some(((start - shift) / 4, dwords, shift as u32))
 }
 
-/// A view heap's table of raw view shifts ([`HostHeap::set_shift`]): the
+/// A table of a view heap's with a dword a slot (raw view shifts,
+/// [`HostHeap::set_shift`]; element strides, [`HostHeap::note_buffer`]): the
 /// dwords shaders read, mapped, and what each of them holds, in memory of
 /// ours.
 ///
@@ -2334,53 +2369,65 @@ fn raw_window(offset: u64, first: u64, count: u32, element: u32) -> Option<(u64,
 /// upload buffer). A store to it stays in the processor's write-combining
 /// buffer, and the next locked instruction waits until that buffer has gone
 /// out: the unlock of the lock its maker holds, at every view made. So a
-/// dword is stored only when its slot's shift changes, and the table is
+/// dword is stored only when its slot's value changes, and the table is
 /// never read back.
-pub(crate) struct Shifts {
+pub(crate) struct Dwords {
     card: *mut u32,
-    /// The shift each dword holds (0, 4, 8 or 12: `raw_window`).
-    held: Box<[std::sync::atomic::AtomicU8]>,
+    /// The value each dword holds, or [`Dwords::LARGE`] for one of that and
+    /// more, which is stored every time.
+    held: Box<[std::sync::atomic::AtomicU16]>,
 }
 // SAFETY: the mapping stands for the run; a slot's dword has one writer at a
-// time ([`write_shift`]).
-unsafe impl Send for Shifts {}
+// time ([`Dwords::set`]).
+unsafe impl Send for Dwords {}
 // SAFETY: as above.
-unsafe impl Sync for Shifts {}
+unsafe impl Sync for Dwords {}
 
 /// Shifts stored to a table, and those its slot held already (diagnostics
 /// builds).
 #[cfg(feature = "diagnostics")]
 static SHIFTS_SET: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
 
-impl Shifts {
+impl Dwords {
+    const LARGE: u16 = u16::MAX;
+
     /// Over the table mapped at `card`: `SLOT_STRIDES_COUNT` dwords of zero.
     fn new(card: *mut u32) -> Self {
-        let held = (0..yotikz_shader::emit::SLOT_STRIDES_COUNT).map(|_| std::sync::atomic::AtomicU8::new(0)).collect();
+        // (Zeroed by the allocator: a page no slot's value was noted in
+        // takes no memory.)
+        let held = vec![0u16; yotikz_shader::emit::SLOT_STRIDES_COUNT as usize].into_boxed_slice();
+        // SAFETY: the same size, alignment and values, owned alone.
+        let held = unsafe { Box::from_raw(Box::into_raw(held) as *mut [std::sync::atomic::AtomicU16]) };
         Self { card, held }
+    }
+
+    /// Dword `index` holds `value`: whether it had to be stored; nothing
+    /// past the table's end. By the slot's one maker at a time: the thread a
+    /// staging slot is with, a list's own slot, the title's writer of a slot
+    /// of its heap.
+    fn set(&self, index: u32, value: u32) -> bool {
+        use std::sync::atomic::Ordering::Relaxed;
+        let Some(held) = self.held.get(index as usize) else { return false };
+        let value_held = u16::try_from(value).unwrap_or(Self::LARGE);
+        if value_held != Self::LARGE && held.load(Relaxed) == value_held {
+            return false;
+        }
+        held.store(value_held, Relaxed);
+        // SAFETY: inside the mapping; shaders read it while we write (a
+        // dword, written with the slot's descriptor, which they read at the
+        // same time likewise).
+        unsafe { self.card.add(index as usize).write_volatile(value) };
+        true
     }
 }
 
 /// Host slot `index` of the heap whose table is `shifts` (none: no table)
 /// holds a view that begins `shift` bytes early ([`HostHeap::set_shift`]).
-/// By the slot's one maker at a time: the thread a staging slot is with, a
-/// list's own slot, the title's writer of a slot of its heap.
-pub(super) fn write_shift(shifts: Option<&Shifts>, index: u32, shift: u32) {
-    use std::sync::atomic::Ordering::Relaxed;
-    let Some((shifts, held)) = shifts.and_then(|s| Some((s, s.held.get(index as usize)?))) else {
-        return;
-    };
-    // (A shift past a byte never equals what is held, and is stored.)
-    let same = u32::from(held.load(Relaxed)) == shift;
+pub(super) fn write_shift(shifts: Option<&Dwords>, index: u32, shift: u32) {
+    let Some(shifts) = shifts else { return };
+    let _stored = shifts.set(index, shift);
     #[cfg(feature = "diagnostics")]
-    SHIFTS_SET[usize::from(same)].fetch_add(1, Relaxed);
-    if same {
-        return;
-    }
-    held.store(shift as u8, Relaxed);
-    // SAFETY: inside the mapping; shaders read it while we write (a
-    // dword, written with the slot's descriptor, which they read at the
-    // same time likewise).
-    unsafe { shifts.card.add(index as usize).write_volatile(shift) };
+    SHIFTS_SET[usize::from(!_stored)].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// The report's line (diagnostics builds).
@@ -2584,16 +2631,15 @@ fn typeless_as_float(format: DXGI_FORMAT) -> Option<DXGI_FORMAT> {
 }
 
 fn buffer_srv(
-    address: u64,
-    len: u64,
+    whole: &Whole,
     desc: D3D12_SHADER_RESOURCE_VIEW_DESC,
     at: D3D12_CPU_DESCRIPTOR_HANDLE,
 ) -> Option<(Kept, u32)> {
-    let Some(shadow) = crate::shadow::found(address, len) else {
+    let &((address, len), Some(ref shadow)) = whole else {
         null_buffer(buffer_null::NO_COPY);
         return None;
     };
-    let (on_grid, shift) = buffer_srv_on(&shadow, address, len, desc, at)?;
+    let (on_grid, shift) = buffer_srv_on(shadow, address, len, desc, at)?;
     Some((Some(on_grid.unwrap_or_else(|| shadow.buffer.clone())), shift))
 }
 
@@ -2794,13 +2840,12 @@ fn buffer_srv_on(
 /// shortcut: what shaders write stays in the host copy; title memory (and
 /// so the CPU, and copies run on the CPU) does not see it.
 fn buffer_uav(
-    address: u64,
-    len: u64,
+    whole: &Whole,
     mut desc: D3D12_UNORDERED_ACCESS_VIEW_DESC,
     at: D3D12_CPU_DESCRIPTOR_HANDLE,
 ) -> Option<(Kept, u32)> {
     use buffer_null as w;
-    let Some(shadow) = crate::shadow::found(address, len) else {
+    let &((address, len), Some(ref shadow)) = whole else {
         null_buffer(w::NO_COPY);
         return None;
     };
@@ -3154,6 +3199,13 @@ fn constant_bytes(size: u32) -> u32 {
 /// entry in its heap's table of shifts must say ([`HostHeap::set_shift`]);
 /// or `None` if it cannot.
 pub(super) fn make(view: &View, at: D3D12_CPU_DESCRIPTOR_HANDLE) -> Option<(Kept, u32)> {
+    make_giving(view, at, &mut None)
+}
+
+/// [`make`]; of a buffer view, the buffer it is of is given in `whole` as
+/// the making looked it up: a caller that asks for the view's copy next
+/// ([`watched_given`]) does not look it up again.
+pub(super) fn make_giving(view: &View, at: D3D12_CPU_DESCRIPTOR_HANDLE, whole: &mut Option<Whole>) -> Option<(Kept, u32)> {
     let host = host()?;
     let device = &host.device;
     match view {
@@ -3223,10 +3275,8 @@ pub(super) fn make(view: &View, at: D3D12_CPU_DESCRIPTOR_HANDLE) -> Option<(Kept
                 };
                 crate::shows::wrote(at, Some(texture), "as a shader view of an object");
                 Some((Some(texture.clone()), 0))
-            } else if let (Some((data, len)), Some(desc)) =
-                (crate::resource::buffer_bytes(resource), desc)
-            {
-                buffer_srv(data as u64, len, srv_desc(desc), at)
+            } else if let (Some(found), Some(desc)) = (buffer_whole(view), desc) {
+                buffer_srv(whole.insert(found), srv_desc(desc), at)
             } else {
                 None
             }
@@ -3234,10 +3284,8 @@ pub(super) fn make(view: &View, at: D3D12_CPU_DESCRIPTOR_HANDLE) -> Option<(Kept
         View::Unordered(resource, _counter, desc) => {
             let resource = *resource as crate::object::This;
             let Some(texture) = crate::resource::host_resource(resource) else {
-                return match (crate::resource::buffer_bytes(resource), desc) {
-                    (Some((data, len)), Some(desc)) => {
-                        buffer_uav(data as u64, len, uav_desc(desc), at)
-                    }
+                return match (buffer_whole(view), desc) {
+                    (Some(found), Some(desc)) => buffer_uav(whole.insert(found), uav_desc(desc), at),
                     _ => None,
                 };
             };
@@ -3307,6 +3355,7 @@ pub(super) fn make(view: &View, at: D3D12_CPU_DESCRIPTOR_HANDLE) -> Option<(Kept
             let desc = crate::sampler::console(words);
             // SAFETY: a slot of our sampler heap.
             unsafe { device.CreateSampler(&desc, at) };
+            crate::sampler::wrote(at, words);
             Some((None, 0))
         }
         View::Placed(unordered, resource, desc) => {
@@ -3340,13 +3389,13 @@ pub(super) fn make(view: &View, at: D3D12_CPU_DESCRIPTOR_HANDLE) -> Option<(Kept
                 return None;
             }
             // The resource description's width, after the alignment, cut
-            // to the buffer it pads ([`buffer_extent`]).
-            let (address, len) = buffer_extent(view)?;
+            // to the buffer it pads ([`buffer_whole`]).
+            let found = whole.insert(buffer_whole(view)?);
             let words: &[u32; 10] = desc[..10].try_into().unwrap_or(&[0; 10]);
             if *unordered {
-                buffer_uav(address, len, uav_desc(words), at)
+                buffer_uav(found, uav_desc(words), at)
             } else {
-                buffer_srv(address, len, srv_desc(words), at)
+                buffer_srv(found, srv_desc(words), at)
             }
         }
     }

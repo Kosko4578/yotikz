@@ -261,6 +261,23 @@ pub(crate) struct Texture {
     flags: u32,
 }
 
+impl Texture {
+    /// Its change of layout alone, behind nothing and ahead of nothing
+    /// ([`crate::turns::Way::NoTextureSync`]).
+    fn unordered(&mut self) {
+        self.sync = [SYNC_NONE; 2];
+        self.access = [ACCESS_NO_ACCESS; 2];
+    }
+
+    /// Whether it orders anything or changes a layout: not from reads to
+    /// reads in one layout.
+    fn orders(&self) -> bool {
+        const READS: u32 = ACCESS_SHADER_RESOURCE | ACCESS_COPY_SOURCE | 0x40 | 0x2000 | 0x10000;
+        let reads = |access: u32| access != ACCESS_COMMON && access & !READS == 0;
+        self.layout[0] != self.layout[1] || self.flags != 0 || !self.access.iter().all(|&a| reads(a))
+    }
+}
+
 /// Every subresource of a texture, as a barrier's range.
 pub(crate) const WHOLE: [u32; 6] = [ALL_SUBRESOURCES, 0, 0, 0, 0, 0];
 
@@ -334,6 +351,39 @@ pub(crate) fn state_layout(state: u32) -> u32 {
         state if state & 0x20 != 0 => LAYOUT_DIRECT_GENERIC_READ,
         _ => LAYOUT_GENERIC_READ,
     }
+}
+
+/// The stages and accesses a legacy resource state of a texture stands for
+/// (the enhanced barriers specification's table of the legacy states'
+/// equivalents): a state's writes are made, and its reads begin, in those
+/// stages alone. Unordered access has the clears of its views too. The common
+/// state, and any with a bit not of a texture's, is every stage and access.
+fn state_uses(state: u32) -> (u32, u32) {
+    const RENDER_TARGET: u32 = 0x40;
+    const NON_PIXEL_SHADING: u32 = 0x8 | SYNC_COMPUTE_SHADING;
+    const PIXEL_SHADING: u32 = 0x10;
+    const RESOLVE: u32 = 0x400;
+    const CLEAR_UNORDERED: u32 = 0x8000;
+    const USES: [(u32, u32, u32); 10] = [
+        (0x4, RENDER_TARGET, 0x8),
+        (0x8, SYNC_ALL_SHADING | CLEAR_UNORDERED, ACCESS_UNORDERED_ACCESS),
+        (0x10, SYNC_DEPTH_STENCIL, ACCESS_DEPTH_STENCIL_WRITE),
+        (0x20, SYNC_DEPTH_STENCIL, 0x40),
+        (0x40, NON_PIXEL_SHADING, ACCESS_SHADER_RESOURCE),
+        (0x80, PIXEL_SHADING, ACCESS_SHADER_RESOURCE),
+        (0x400, SYNC_COPY, ACCESS_COPY_DEST),
+        (0x800, SYNC_COPY, ACCESS_COPY_SOURCE),
+        (0x1000, RESOLVE, 0x1000),
+        (0x2000, RESOLVE, 0x2000),
+    ];
+    let state = crate::host::texture_state(state);
+    let (mut sync, mut access, mut known) = (0, 0, 0);
+    for (bit, s, a) in USES {
+        if state & bit != 0 {
+            (sync, access, known) = (sync | s, access | a, known | bit);
+        }
+    }
+    if known == 0 || known != state { (SYNC_ALL, ACCESS_COMMON) } else { (sync, access) }
 }
 
 /// Whether a texture in host layout `layout` may be used with `access`
@@ -808,7 +858,19 @@ impl Read {
             return;
         }
         let depth_unordered = crate::resource::depth_and_unordered(resource);
-        let [before, after] = [0, 1].map(|i| side(r.layout[i], r.access[i], r.sync[i], depth_unordered));
+        let [before, mut after] = [0, 1].map(|i| side(r.layout[i], r.access[i], r.sync[i], depth_unordered));
+        // With the barriers between reads left out ([`Texture::orders`]), one that ends a
+        // write is behind every stage that may read the texture after it, not the first
+        // reader's alone: the title states the later ones in those barriers.
+        if after.0 == LAYOUT_GENERIC_READ
+            && after.1 != ACCESS_NO_ACCESS
+            && after.2 & SYNC_ALL == 0
+            && after.2 != SYNC_NONE
+            && crate::turns::on(crate::turns::Way::ReadRead)
+        {
+            after.2 |= SYNC_ALL_SHADING | SYNC_COPY;
+            after.1 |= ACCESS_SHADER_RESOURCE | ACCESS_COPY_SOURCE;
+        }
         let at = match self.copies.iter().position(|c| std::sync::Arc::ptr_eq(c, &copy)) {
             Some(at) => at,
             None => {
@@ -1080,6 +1142,12 @@ pub(crate) fn title_groups(list: &HostList, count: u32, groups: *const u8) -> bo
         self::read(count, groups, read);
         read.widen();
         read.host_access();
+        let texture_barriers = !crate::turns::on(crate::turns::Way::ReadRead) || read.textures.iter().any(Texture::orders);
+        if crate::turns::on(crate::turns::Way::NoGlobal) {
+            read.kept.retain(Global::orders_indirect);
+        } else if crate::turns::on(crate::turns::Way::NoUnordered) {
+            read.kept.retain(|g| g.access != [ACCESS_UNORDERED_ACCESS; 2]);
+        }
         #[cfg(feature = "diagnostics")]
         list.note_op(|| {
             let recorded = if read.kept.is_empty() && read.textures.is_empty() {
@@ -1103,10 +1171,15 @@ pub(crate) fn title_groups(list: &HostList, count: u32, groups: *const u8) -> bo
         for (_, at, twin, sub) in read.twins.iter().filter(|t| !t.0) {
             list.twin_out(&read.copies[*at], twin, *sub);
         }
-        if !(read.kept.is_empty() && read.textures.is_empty()) {
+        // (All of the call's or none: the entries' places are named beside them.)
+        if crate::turns::on(crate::turns::Way::NoTextureSync) {
+            read.textures.iter_mut().for_each(Texture::unordered);
+        }
+        let textures: &[Texture] = if texture_barriers { &read.textures } else { &[] };
+        if !(read.kept.is_empty() && textures.is_empty()) {
             #[cfg(feature = "diagnostics")]
             crate::passes::by(stats::SITE_TITLE);
-            record(&list.list7, &read.kept, &read.textures);
+            record(&list.list7, &read.kept, textures);
             #[cfg(feature = "diagnostics")]
             recorded(list, stats::SITE_TITLE);
         }
@@ -1156,16 +1229,7 @@ fn zeros(bytes: u64) -> Option<ID3D12Resource> {
     let host = crate::host::host()?;
     let size = bytes.next_power_of_two().max(1 << 20);
     let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
-    let desc = D3D12_RESOURCE_DESC {
-        Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
-        Width: size,
-        Height: 1,
-        DepthOrArraySize: 1,
-        MipLevels: 1,
-        SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
-        Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
-        ..Default::default()
-    };
+    let desc = crate::host::buffer_desc(size, D3D12_RESOURCE_FLAG_NONE);
     let mut made: Option<ID3D12Resource> = None;
     // SAFETY: plain creation of a buffer (committed: its memory comes zeroed).
     unsafe {
@@ -1326,16 +1390,20 @@ pub(crate) fn title_transitions(list: &HostList, each: &[(usize, u32, u32, u32)]
     if each.is_empty() {
         return;
     }
+    let precise = crate::turns::on(crate::turns::Way::Precise);
     let records: Vec<TextureRecord> = each
         .iter()
-        .map(|&(resource, subresource, before, after)| TextureRecord {
-            sync: [SYNC_ALL, SYNC_ALL],
-            access: [ACCESS_COMMON, ACCESS_COMMON],
-            layout: [state_layout(before), state_layout(after)],
-            resource,
-            sub: [subresource, 0, 0, 0, 0, 0],
-            flags: 0,
-            _pad: 0,
+        .map(|&(resource, subresource, before, after)| {
+            let [from, to] = if precise { [before, after].map(state_uses) } else { [(SYNC_ALL, ACCESS_COMMON); 2] };
+            TextureRecord {
+                sync: [from.0, to.0],
+                access: [from.1, to.1],
+                layout: [state_layout(before), state_layout(after)],
+                resource,
+                sub: [subresource, 0, 0, 0, 0, 0],
+                flags: 0,
+                _pad: 0,
+            }
         })
         .collect();
     let group = Group { kind: GROUP_TEXTURE, count: records.len() as u32, records: records.as_ptr().cast() };

@@ -15,6 +15,8 @@
 //! priority. `YOTIKZ_DRIVER_BACKGROUND=1` leaves them as they are.
 
 use std::collections::HashSet;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE, LocalFree};
@@ -22,13 +24,46 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
 };
 use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, GetCurrentProcessId, GetProcessAffinityMask, GetThreadDescription, OpenThread,
-    SetThreadAffinityMask, SetThreadPriority, THREAD_PRIORITY_LOWEST, THREAD_QUERY_LIMITED_INFORMATION,
+    GetCurrentProcess, GetCurrentProcessId, GetProcessAffinityMask, GetThreadDescription, GetThreadPriority, OpenThread,
+    SetThreadAffinityMask, SetThreadPriority, THREAD_PRIORITY_IDLE, THREAD_PRIORITY_LOWEST, THREAD_QUERY_LIMITED_INFORMATION,
     THREAD_SET_INFORMATION,
 };
 
 /// The threads' names begin so.
 const NAME: &str = "D3D Background Thread";
+
+/// Streamline's thread that times the flips of generated frames: it spins, a
+/// hardware thread of its own, with frame generation off too (RTX 4060,
+/// Streamline 2.14.16, 2026-12-23: 100 % of the time at `frame_generation = off`).
+const FLIPS: &str = "nv.sl.dlss_g.thread.flip-tracker";
+
+/// The [`FLIPS`] threads found: open handles (kept for the run), and the
+/// priority and processors each had.
+static SPINNERS: Mutex<Vec<(usize, i32, usize)>> = Mutex::new(Vec::new());
+/// Whether they are out of the way now.
+static QUIET: AtomicBool = AtomicBool::new(false);
+
+/// Moves Streamline's flip tracker out of the way of the title's threads, or
+/// back where it was: at the idle priority on the last core it runs when
+/// nothing else would.
+pub(crate) fn quiet(on: bool) {
+    if QUIET.swap(on, Ordering::Relaxed) != on {
+        place(on);
+    }
+}
+
+fn place(aside: bool) {
+    let mask = last_core();
+    for &(thread, priority, processors) in SPINNERS.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+        // SAFETY: a handle of ours, open for the run.
+        unsafe {
+            SetThreadPriority(thread as _, if aside { THREAD_PRIORITY_IDLE } else { priority });
+            if mask != 0 && processors != 0 {
+                SetThreadAffinityMask(thread as _, if aside { mask } else { processors });
+            }
+        }
+    }
+}
 
 /// Starts the thread that looks for them: every 2 s for the first two
 /// minutes (the runtime starts them with the device and as work comes), then
@@ -99,6 +134,18 @@ fn look(mask: usize, done: &mut HashSet<u32>) -> usize {
                             SetThreadPriority(thread, THREAD_PRIORITY_LOWEST);
                             done.insert(id);
                             found += 1;
+                        } else if name == FLIPS {
+                            done.insert(id);
+                            // (Its processors: the process's, as a new thread has.)
+                            let (mut process, mut system) = (0usize, 0usize);
+                            GetProcessAffinityMask(GetCurrentProcess(), &mut process, &mut system);
+                            SPINNERS.lock().unwrap_or_else(|e| e.into_inner()).push((thread as usize, GetThreadPriority(thread), process));
+                            tracing::info!(id, "driver threads: Streamline's flip tracker found");
+                            if QUIET.load(Ordering::Relaxed) {
+                                place(true);
+                            }
+                            more = Thread32Next(snapshot, &mut entry) != 0;
+                            continue;
                         }
                     }
                     CloseHandle(thread);

@@ -68,6 +68,8 @@ extern "system" fn query(this: This, iid: *const Iid, out: *mut This) -> HRESULT
     )
 }
 extern "system" fn release(this: This) -> u32 {
+    // (A signal of it may be on the line.)
+    crate::submitter::drain();
     object::release_boxed::<Fence>(this)
 }
 /// The title's call: the value.
@@ -95,6 +97,7 @@ extern "system" fn set_event_on_completion(this: This, value: u64, event: *mut c
         // settled, which sets it.
         if crate::host::late() {
             drop(waiters);
+            crate::submitter::drain();
             crate::host::settle_for_fence();
             if fence.value.load(Ordering::Acquire) >= value {
                 return S_OK;

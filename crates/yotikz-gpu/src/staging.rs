@@ -162,6 +162,7 @@ impl Staging {
     /// A piece of `piece` bytes (on 16) from the current arena, which has
     /// room for it.
     fn cut_current(&mut self, piece: u64) -> Piece {
+        crate::bus::sent(crate::bus::By::Objects, piece);
         let i = self.current.expect("an arena with room is current");
         let a = &mut self.arenas[i];
         let at = a.used;

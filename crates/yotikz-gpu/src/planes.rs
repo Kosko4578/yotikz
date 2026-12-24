@@ -110,22 +110,9 @@ impl Pass {
             ShaderVisibility: D3D12_SHADER_VISIBILITY_PIXEL,
             ..Default::default()
         };
-        let desc = D3D12_ROOT_SIGNATURE_DESC {
-            NumParameters: 1,
-            pParameters: &param,
-            NumStaticSamplers: 1,
-            pStaticSamplers: &sampler,
-            Flags: D3D12_ROOT_SIGNATURE_FLAG_NONE,
-        };
-        // SAFETY: the description points at the live parameter, range and
-        // sampler; the blob's bytes are used before it is dropped; plain
-        // heap creation and queries.
+        let root = crate::host::root_signature_with_samplers(device, std::slice::from_ref(&param), std::slice::from_ref(&sampler))?;
+        // SAFETY: plain heap creation and queries.
         unsafe {
-            let mut blob: Option<windows::Win32::Graphics::Direct3D::ID3DBlob> = None;
-            D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &mut blob, None)?;
-            let blob = blob.ok_or_else(windows::core::Error::empty)?;
-            let bytes = std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize());
-            let root: ID3D12RootSignature = device.CreateRootSignature(0, bytes)?;
             let views: ID3D12DescriptorHeap = device.CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
                 Type: kind,
                 NumDescriptors: VIEWS,

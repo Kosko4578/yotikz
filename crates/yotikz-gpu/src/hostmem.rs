@@ -341,6 +341,34 @@ pub(crate) fn now() -> Account {
     Account { pools, free, streamed_free }
 }
 
+/// Whether the card has room for the title to make its renderer's resources again (its frame
+/// reset): the old ones stand until the frames using them have ended, so for a while it holds
+/// both. Without the room the host refuses textures and buffers by the hundred, and NVIDIA's
+/// driver then writes to memory it did not get (the game was lost so on a card of 8 GB,
+/// 2026-12-23, two resets seven seconds apart at 6.9 of 7.4 GB). True before there is a device.
+pub fn room_for_reset() -> bool {
+    let Some(groups) = crate::host::host().and_then(|h| h.video_memory_groups()) else { return true };
+    let of = |pool: Pool| BYTES[pool as usize][Place::Card as usize].load(Ordering::Relaxed);
+    fits(groups[0][0], groups[0][1], of(Pool::Textures) + of(Pool::AliasPool))
+}
+
+/// Whether `again` more bytes, and a margin, fit a card's `budget` with `used` of it in use.
+fn fits(budget: u64, used: u64, again: u64) -> bool {
+    const MARGIN: u64 = 256 << 20;
+    used + again + MARGIN <= budget
+}
+
+#[cfg(test)]
+mod reset_tests {
+    #[test]
+    fn a_reset_needs_room_for_both_sets() {
+        const MB: u64 = 1 << 20;
+        assert!(!super::fits(7030 * MB, 6560 * MB, 1332 * MB), "in town on a card of 8 GB");
+        assert!(super::fits(7190 * MB, 1580 * MB, 760 * MB), "in the menu on the same card");
+        assert!(super::fits(14750 * MB, 9000 * MB, 1332 * MB), "in town on a card of 16 GB");
+    }
+}
+
 /// The title's write-combined heap's allocator object, 0 until named
 /// ([`title_wc_heap`]).
 static TITLE_WC_HEAP: AtomicU64 = AtomicU64::new(0);

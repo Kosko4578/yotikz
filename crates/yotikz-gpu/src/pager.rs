@@ -305,11 +305,15 @@ const SETTLES: std::time::Duration = std::time::Duration::from_secs(4);
 /// half of `full` (nor 1 GB); given back 128 MB at a time while the use is
 /// 512 MB under and the pool nearly fills it (raised with the pool empty, as
 /// while the game loads, it would be at its most before the world comes).
-fn wanted(card: u64, used: u64, now: u64, full: u64, pool: u64) -> u64 {
+/// Of the use, `spare` is what the layer only keeps for later (the kept
+/// textures and the free space of their heaps, `crate::mips`): it gives way
+/// to the title's, so it does not hold the budget down. Counted as use, a
+/// session stood at 3512 MB of 3977 for ten minutes beside 1.2 GB of it.
+fn wanted(card: u64, used: u64, spare: u64, now: u64, full: u64, pool: u64) -> u64 {
     let least = (full / 2).max(1 << 30).min(full);
     (if used > card {
         now.min(pool).saturating_sub((used - card).min(512 << 20)).max(least).min(now)
-    } else if used + (512 << 20) < card && pool + (256 << 20) > now {
+    } else if used.saturating_sub(spare) + (512 << 20) < card && pool + (256 << 20) > now {
         (now + (128 << 20)).min(full)
     } else {
         now
@@ -337,7 +341,7 @@ fn wanted(card: u64, used: u64, now: u64, full: u64, pool: u64) -> u64 {
 ///
 /// No lock is taken: the figures are read where the title's pager lock may
 /// be held. Each budget is eight aligned bytes the title reads whole.
-pub(crate) fn follow_card(card: u64, used: u64, target: u64) {
+pub(crate) fn follow_card(card: u64, used: u64, target: u64, spare: u64) {
     static ON: OnceLock<bool> = OnceLock::new();
     if !*ON.get_or_init(|| std::env::var("YOTIKZ_STREAM_FOLLOW").map_or(true, |v| v.trim() != "0")) {
         return;
@@ -355,7 +359,7 @@ pub(crate) fn follow_card(card: u64, used: u64, target: u64) {
     // SAFETY: the title's pool use, eight aligned bytes it writes whole.
     let pool = unsafe { (t.used as *const u64).read_volatile() };
     let now = NOW.load(Relaxed);
-    let mut want = wanted(card, used, now, full, pool);
+    let mut want = wanted(card, used, spare, now, full, pool);
     if want < now && lowered.is_some_and(|at| at.elapsed() < SETTLES) {
         want = now;
     }
@@ -373,15 +377,27 @@ pub(crate) fn follow_card(card: u64, used: u64, target: u64) {
     write_categories(&categories, want, full);
     NOW.store(want, Relaxed);
     tracing::info!(
-        "streamed memory: the card's budget {} MB, {} MB in use (aimed under {} MB), the title's pool holds {} MB: its \
+        "streamed memory: the card's budget {} MB, {} MB in use (aimed under {} MB; {} MB of it only kept for later), the \
+         title's pool holds {} MB: its \
          streaming budget {} MB → {} MB (YOTIKZ_STREAM_FOLLOW)",
         card >> 20,
         used >> 20,
         target >> 20,
+        spare >> 20,
         pool >> 20,
         now >> 20,
         want >> 20
     );
+}
+
+/// The title's pool in the memory's line (`crate::hostmem`): what it holds
+/// and the streaming budget in force, in MB. At its budget the title lowers
+/// the detail of what it shows.
+pub(crate) fn pool_line() -> String {
+    let Some(t) = TITLE.get() else { return String::new() };
+    // SAFETY: the title's pool use, eight aligned bytes it writes whole.
+    let pool = unsafe { (t.used as *const u64).read_volatile() };
+    format!("; the title's streaming pool holds {} MB of a budget of {} MB", pool >> 20, NOW.load(Relaxed) >> 20)
 }
 
 /// The arena `[base, base + len)` was reserved (in place of
@@ -1207,7 +1223,7 @@ mod tests {
     #[test]
     fn the_streaming_budget_follows_the_card() {
         const MB: u64 = 1 << 20;
-        let next = |used: u64, now: u64, pool: u64| wanted(5900 * MB, used * MB, now * MB, 3977 * MB, pool * MB) / MB;
+        let next = |used: u64, now: u64, pool: u64| wanted(5900 * MB, used * MB, 0, now * MB, 3977 * MB, pool * MB) / MB;
         assert_eq!(next(6900, 3977, 2580), 2068);
         assert_eq!(next(6000, 3977, 2580), 2480);
         assert_eq!(next(6900, 2068, 2300), 1988, "half at least");
@@ -1216,6 +1232,11 @@ mod tests {
         assert_eq!(next(1400, 2500, 300), 2500, "nothing asks for more yet");
         assert_eq!(next(5000, 3900, 3800), 3977, "the launch's at most");
         assert_eq!(next(6900, 1988, 1500), 1988);
+        // What the layer only keeps for later is room, but the use past the card's budget is past it.
+        let spared = |used: u64, spare: u64| wanted(5900 * MB, used * MB, spare * MB, 3512 * MB, 3977 * MB, 3400 * MB) / MB;
+        assert_eq!(spared(5800, 0), 3512);
+        assert_eq!(spared(5800, 1200), 3640);
+        assert!(spared(6100, 1200) < 3512);
         // The pool's own: above what is handed out where lowered, not following it up.
         let pool = |want: u64, held: u64, current: u64| pool_budget(want * MB, held * MB, current * MB) / MB;
         assert_eq!(pool(2000, 2600, 3977), 2792);

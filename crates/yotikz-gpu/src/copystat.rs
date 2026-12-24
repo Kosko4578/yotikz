@@ -790,7 +790,7 @@ fn log_memory() {
         mb(window[4]),
         window[5],
         mb(window[6]),
-        crate::draw::HEAP_VIEWS_ELSEWHERE.load(Relaxed),
+        crate::heappass::ELSEWHERE.load(Relaxed),
         views[0],
         views[1],
         mb(views[2]),

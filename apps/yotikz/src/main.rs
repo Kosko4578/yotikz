@@ -13,6 +13,7 @@ mod mips;
 mod mods;
 mod pieces;
 mod run;
+mod phasesampler;
 mod sampler;
 mod shader;
 mod subrender;

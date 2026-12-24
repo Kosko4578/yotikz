@@ -503,6 +503,7 @@ struct Mips {
     /// By the address of their bytes.
     buffers: BTreeMap<usize, Buffer>,
     store: Store,
+    emptying: Emptying,
 }
 
 static MIPS: Mutex<Option<Mips>> = Mutex::new(None);
@@ -1624,7 +1625,9 @@ impl Store {
         }
         if s.users == 0 {
             self.kept.remove(&s.since);
-            self.kept_bytes = self.kept_bytes.saturating_sub(s.bytes);
+            let bytes = s.bytes;
+            self.kept_bytes = self.kept_bytes.saturating_sub(bytes);
+            KEPT.store(self.kept_bytes, Relaxed);
             add(FROM_KEPT, 1);
         } else {
             add(FROM_SHOWN, 1);
@@ -1646,6 +1649,7 @@ impl Store {
             }
             self.kept.remove(&s.since);
             self.kept_bytes = self.kept_bytes.saturating_sub(s.bytes);
+            KEPT.store(self.kept_bytes, Relaxed);
             add(SUPERSEDED, 1);
         }
         self.by_name.insert(name, Stored { hosted: hosted.clone(), key, users: 1, since: 0, bytes: 0, hashes });
@@ -1669,6 +1673,7 @@ impl Store {
         (s.since, s.bytes) = (self.tick, bytes);
         self.kept.insert(self.tick, name);
         self.kept_bytes += bytes;
+        KEPT.store(self.kept_bytes, Relaxed);
         add(KEPT_ENTERED, 1);
         self.trim();
     }
@@ -1711,9 +1716,16 @@ impl Store {
     /// The least recently kept texture leaves the store (counted): its
     /// bytes, none with nothing kept.
     fn drop_oldest(&mut self, frame: u64) -> Option<u64> {
-        let (_, name) = self.kept.pop_first()?;
+        let since = *self.kept.first_key_value()?.0;
+        self.drop_kept(since, frame)
+    }
+
+    /// The texture kept at `since` leaves the store, as [`Store::drop_oldest`].
+    fn drop_kept(&mut self, since: u64, frame: u64) -> Option<u64> {
+        let name = self.kept.remove(&since)?;
         let s = self.by_name.remove(&name)?;
         self.kept_bytes = self.kept_bytes.saturating_sub(s.bytes);
+        KEPT.store(self.kept_bytes, Relaxed);
         self.going.push_back((crate::host::started(), frame, s.bytes));
         add(DROPPED, 1);
         add(DROPPED_BYTES, s.bytes);
@@ -1723,16 +1735,249 @@ impl Store {
     }
 }
 
+/// [`Store::kept_bytes`] as it last was, for who cannot take the handles'
+/// lock ([`kept_about`]).
+static KEPT: AtomicU64 = AtomicU64::new(0);
+
+/// The bytes of the kept textures, with no lock taken.
+pub(crate) fn kept_about() -> u64 {
+    KEPT.load(Relaxed)
+}
+
 /// The bytes of the kept textures (`crate::hostmem`'s line), under the
 /// handles' lock.
 pub(crate) fn kept_bytes() -> u64 {
     with_mips(|m| m.store.kept_bytes)
 }
 
+/// A heap being emptied ([`empty_a_heap`]): the textures still to move out
+/// of it, each with the handles that showed it at the look.
+struct Emptied {
+    heap: usize,
+    begun: std::time::Instant,
+    list: Vec<(Arc<Hosted>, Vec<u64>)>,
+    left: u64,
+}
+
+/// What [`empty_a_heap`] is at: the heap being emptied, the last look for
+/// one, the frame of the last move, and the heaps left alone until a time
+/// (emptied of all that could go; one still there then holds something
+/// else. By time: a heap made later may have the same address).
+#[derive(Default)]
+struct Emptying {
+    now: Option<Emptied>,
+    looked: Option<std::time::Instant>,
+    frame: u64,
+    alone: BTreeMap<usize, std::time::Instant>,
+}
+
+/// How long a heap is left alone after it was emptied.
+const ALONE: std::time::Duration = std::time::Duration::from_secs(60);
+/// The least time between two looks for a heap to empty.
+const LOOK_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
+/// The longest a heap is being emptied: what is left then is in use.
+const EMPTY_WITHIN: std::time::Duration = std::time::Duration::from_secs(8);
+/// The most moved in a frame: textures, and their bytes.
+const MOVES: usize = 16;
+const MOVED_BYTES: u64 = 6 << 20;
+/// Free space the other heaps must have beyond what the emptied one holds.
+const ROOM_LEFT: u64 = 48 << 20;
+
+/// The heap to empty, of `heaps` (its name, the bytes in it that can go,
+/// the bytes that cannot): the one with least in it of those that hold
+/// nothing that must stay, if it is at most two thirds full and the others
+/// have room for it with [`ROOM_LEFT`] over.
+fn heap_to_empty(heaps: &[(usize, u64, u64)]) -> Option<usize> {
+    let block = crate::texheap::BLOCK;
+    let free: u64 = heaps.iter().map(|&(_, go, stay)| block.saturating_sub(go + stay)).sum();
+    let &(heap, go, _) = heaps.iter().filter(|h| h.2 == 0).min_by_key(|h| h.1)?;
+    let elsewhere = free - block.saturating_sub(go);
+    (go <= block / 3 * 2 && elsewhere >= go + go / 4 + ROOM_LEFT).then_some(heap)
+}
+
+/// Gives heaps of the streamed textures back to the system while the card's
+/// use is near the target. Textures come and go all over the heaps, and a
+/// heap goes back only when it is empty: a drive of six minutes on an 8 GB
+/// card ended with 852 MB of free space in heaps of 1984 MB, the card past
+/// its budget and every kept texture dropped, frame after frame, for
+/// nothing. Here the heap with least in it is emptied, a few textures a
+/// frame: a kept one is dropped, a shown one is copied on the card into a
+/// texture of the same description in another heap, which its handles show
+/// from then on, by the same exchange as a change of levels ([`complete`]).
+/// No level is lost and nothing is read again.
+///
+/// Only textures of 64 KiB pieces, whose heaps are the many; a handle with a
+/// change open, a loaded one, and one the CPU reads keep their texture.
+/// `YOTIKZ_HEAP_EMPTYING=0` turns it off.
+fn empty_a_heap(m: &mut Mips) {
+    static ON: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| std::env::var("YOTIKZ_HEAP_EMPTYING").map_or(true, |v| v.trim() != "0"));
+    if !*ON {
+        return;
+    }
+    let frame = crate::frame::current();
+    if m.emptying.now.is_some() {
+        if m.emptying.frame != frame {
+            m.emptying.frame = frame;
+            let begun = std::time::Instant::now();
+            move_out(m);
+            EMPTIED[4].fetch_max(begun.elapsed().as_micros() as u64, Relaxed);
+        }
+    } else if m.emptying.looked.is_none_or(|at| at.elapsed() >= LOOK_EVERY) {
+        let begun = std::time::Instant::now();
+        m.emptying.looked = Some(begun);
+        if crate::cardmem::figures().is_some_and(|f| f.used + crate::texheap::BLOCK > f.target()) {
+            m.emptying.now = look_for_a_heap(m, frame);
+            EMPTIED[4].fetch_max(begun.elapsed().as_micros() as u64, Relaxed);
+        }
+    }
+}
+
+/// The heap to empty now, if there is one, with what is to be moved out of
+/// it; the kept textures in it are dropped (the cache the budget drops
+/// anyway).
+fn look_for_a_heap(m: &mut Mips, frame: u64) -> Option<Emptied> {
+    let large = |h: &Hosted| h.heap().filter(|&(.., on_4k)| !on_4k).map(|(heap, bytes, _)| (heap, bytes));
+    let stays = |r: &Record, h: &Hosted| r.loaded.is_some() || r.range.cpu_read || !r.changes.is_empty() || !h.ready();
+    let mut heaps: BTreeMap<usize, (u64, u64)> = BTreeMap::new();
+    let mut seen = std::collections::HashSet::new();
+    for r in m.slots.iter().filter_map(|s| s.record.as_ref()) {
+        let Some((_, _, hosted)) = &r.shown else { continue };
+        let Some((heap, bytes)) = large(hosted) else { continue };
+        if seen.insert(Arc::as_ptr(hosted) as usize) {
+            let h = heaps.entry(heap).or_default();
+            *(if stays(r, hosted) { &mut h.1 } else { &mut h.0 }) += bytes;
+        }
+    }
+    for s in m.store.by_name.values().filter(|s| s.users == 0) {
+        if let Some((heap, bytes)) = large(&s.hosted) {
+            heaps.entry(heap).or_default().0 += bytes;
+        }
+    }
+    let now = std::time::Instant::now();
+    m.emptying.alone.retain(|_, until| *until > now);
+    let alone = &m.emptying.alone;
+    let heaps: Vec<_> =
+        heaps.into_iter().map(|(h, (go, stay))| (h, go, if alone.contains_key(&h) { stay.max(1) } else { stay })).collect();
+    let heap = heap_to_empty(&heaps)?;
+    let within = |h: &Hosted| large(h).is_some_and(|(at, _)| at == heap);
+    let kept: Vec<u64> = m
+        .store
+        .kept
+        .iter()
+        .filter(|(_, name)| m.store.by_name.get(name).is_some_and(|s| within(&s.hosted)))
+        .map(|(&since, _)| since)
+        .collect();
+    for since in kept {
+        m.store.drop_kept(since, frame);
+    }
+    let mut list: HashMap<usize, (Arc<Hosted>, Vec<u64>)> = HashMap::new();
+    for (i, slot) in m.slots.iter().enumerate() {
+        if let Some((_, _, hosted)) = slot.record.as_ref().and_then(|r| r.shown.as_ref())
+            && within(hosted)
+        {
+            let entry = list.entry(Arc::as_ptr(hosted) as usize).or_insert_with(|| (hosted.clone(), Vec::new()));
+            entry.1.push(handle_of(i as u32, slot.generation));
+        }
+    }
+    Some(Emptied { heap, begun: now, list: list.into_values().collect(), left: 0 })
+}
+
+/// Whether `handles` are all that use `old`, and none has a change open: it
+/// can be exchanged for them now. The store counts every user of a texture
+/// of its own (a change that found it too); one with no name is its one
+/// handle's.
+fn can_move(m: &mut Mips, old: &Arc<Hosted>, handles: &[u64]) -> bool {
+    let mut name = None;
+    for &handle in handles {
+        let Ok(r) = mip_record(m, handle) else { return false };
+        if !r.changes.is_empty() || r.range.cpu_read || !r.shown.as_ref().is_some_and(|(_, _, h)| Arc::ptr_eq(h, old)) {
+            return false;
+        }
+        name = r.shown_name;
+    }
+    old.ready()
+        && match name {
+            Some(name) => {
+                m.store.by_name.get(&name).is_some_and(|s| Arc::ptr_eq(&s.hosted, old) && s.users as usize == handles.len())
+            }
+            None => handles.len() == 1,
+        }
+}
+
+/// Moves the next textures out of the heap being emptied.
+fn move_out(m: &mut Mips) {
+    let Some(mut now) = m.emptying.now.take() else { return };
+    let (mut moves, mut bytes, mut full) = (0, 0, false);
+    while moves < MOVES && bytes < MOVED_BYTES {
+        let Some((old, handles)) = now.list.pop() else { break };
+        // Gone since the look (let go, or its handles show another).
+        if Arc::strong_count(&old) == 1 {
+            continue;
+        }
+        if !can_move(m, &old, &handles) {
+            now.left += 1;
+            continue;
+        }
+        let Some(shape) = mip_record(m, handles[0]).ok().and_then(|r| r.shown.as_ref()).map(|(_, shape, _)| shape.clone()) else {
+            continue;
+        };
+        let Some(new) = Hosted::for_handle(&shape) else { continue };
+        // Made now, to see where it is: in the same heap, or in one made for
+        // it, the others have no room for it.
+        let heaps = || crate::texheap::bytes().map(|b| b[0]);
+        let before = heaps();
+        let made = new.texture(crate::texevents::Maker::Drain).is_some();
+        if !made || new.heap().is_none_or(|(heap, ..)| heap == now.heap) || heaps() > before {
+            full = true;
+            break;
+        }
+        let d = new.desc();
+        let slices = if d.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D { 1 } else { u32::from(d.DepthOrArraySize) };
+        let subresources = (0..u32::from(d.MipLevels) * slices).map(|s| (s, s)).collect();
+        let mut ops = vec![Op::Copy { from: old.clone(), into: new.clone(), subresources }];
+        for &handle in &handles {
+            let Ok(r) = record_in(&mut m.slots, handle) else { continue };
+            let Some((first, shape, _)) = r.shown.clone() else { continue };
+            exchange(handle, r, first, shape.clone(), new.clone(), std::mem::take(&mut ops));
+            r.shown = Some((first, shape, new.clone()));
+            if let Some(s) = r.shown_name.and_then(|name| m.store.by_name.get_mut(&name))
+                && Arc::ptr_eq(&s.hosted, &old)
+            {
+                s.hosted = new.clone();
+            }
+        }
+        moves += 1;
+        bytes += old.heap().map_or(0, |(_, bytes, _)| bytes);
+    }
+    EMPTIED[1].fetch_add(moves as u64, Relaxed);
+    EMPTIED[2].fetch_add(bytes, Relaxed);
+    if !full && !now.list.is_empty() && now.begun.elapsed() < EMPTY_WITHIN {
+        m.emptying.now = Some(now);
+        return;
+    }
+    let whole = !full && now.list.is_empty() && now.left == 0;
+    EMPTIED[if whole { 0 } else { 3 }].fetch_add(1, Relaxed);
+    m.emptying.alone.insert(now.heap, std::time::Instant::now() + ALONE);
+}
+
+/// Since the last line: heaps emptied, textures moved for it, their bytes,
+/// heaps given up before they were empty, and the longest look or move (us).
+static EMPTIED: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
+
+/// The emptied heaps' part of the budget's line.
+pub(crate) fn emptied_line() -> String {
+    let c: [u64; 5] = std::array::from_fn(|i| EMPTIED[i].swap(0, Relaxed));
+    format!("; heaps emptied {}, by {} textures moved ({} MB), given up {}, {:.2} ms at most in a frame", c[0], c[1], c[2] >> 20, c[3], c[4] as f64 / 1e3)
+}
+
 /// The store's look at the card's memory once a submission
 /// (`Host::mips_send`).
 pub(crate) fn submission() {
-    with_mips(|m| m.store.trim());
+    with_mips(|m| {
+        m.store.trim();
+        empty_a_heap(m);
+    });
 }
 
 /// Diagnostics builds with `YOTIKZ_KEPT_CHECK=1` (read once): a change
@@ -2697,5 +2942,25 @@ pub(crate) fn line(frames: f64) {
         let all: Vec<String> =
             wrong.iter().zip(PREMISE_NAMES).filter(|(n, _)| **n > 0).map(|(n, name)| format!("{name} {n}")).collect();
         tracing::warn!("mip handles: premises found wrong since the start (each said once): {}", all.join("; "));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::heap_to_empty;
+
+    const MB: u64 = 1 << 20;
+
+    #[test]
+    fn the_emptiest_heap_goes_where_the_others_have_room() {
+        // The one with least in it.
+        assert_eq!(heap_to_empty(&[(1, 30 * MB, 0), (2, 7 * MB, 0), (3, 14 * MB, 0)]), Some(2));
+        // Not one with something that must stay: the next.
+        assert_eq!(heap_to_empty(&[(1, 30 * MB, 0), (2, 7 * MB, MB), (3, 14 * MB, 0)]), Some(3));
+        // Not where the others are full, nor a heap that is nearly full itself.
+        assert_eq!(heap_to_empty(&[(1, 60 * MB, 0), (2, 7 * MB, 0), (3, 62 * MB, 0)]), None);
+        assert_eq!(heap_to_empty(&[(1, 50 * MB, 0), (2, 50 * MB, 0), (3, 0, 10 * MB), (4, 0, 10 * MB)]), None);
+        assert_eq!(heap_to_empty(&[]), None);
+        assert_eq!(heap_to_empty(&[(1, 7 * MB, 0)]), None);
     }
 }

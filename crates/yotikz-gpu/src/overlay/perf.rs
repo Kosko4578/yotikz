@@ -238,7 +238,7 @@ mod sampler {
                 Ok(v) if !v.trim().is_empty() => format!("Yotikz {}", v.trim()),
                 _ => "Yotikz".to_owned(),
             });
-            let mut rows = vec![Row { band: Band::Plain, spans: vec![span(0, build.clone(), Tone::Rgb(GENERATED))] }];
+            let mut rows = vec![Row { band: Band::Name, spans: vec![span(0, build.clone(), Tone::Rgb(GENERATED))] }];
             rows.push(Row { band: Band::Head, spans: head });
             // The frames' times, a bar each, the top of the graph the
             // longest (at least 33.3 ms, a frame at 30 fps); one more than

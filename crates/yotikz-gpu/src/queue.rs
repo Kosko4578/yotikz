@@ -225,15 +225,16 @@ fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// (`crate::list::detach_parts`): the waits of a part, then its host
 /// lists. [`release_held`] runs the queue's line as far as the values are
 /// there, now and whenever a submission has run.
-fn submit_cut(this: This, lists: &[This]) {
+fn submit_cut(this: This, lists: &[This], named: &[This]) {
     let Some(host) = crate::host::host() else {
         return;
     };
     submit_delay();
+    let _submitting = crate::framewaits::submitting();
     // An upscaler dispatch among them is the one the next present's frame
     // generation goes by, whether its list runs now or is held at a wait:
     // the present runs what the queues still hold before it shows anything.
-    crate::dlssfg::submitted(lists);
+    crate::dlssfg::submitted(named);
     // Small lists that deferred their recording are recorded now at the
     // end of the host lists ahead of them (`crate::list::play`); what
     // follows takes those.
@@ -765,6 +766,7 @@ extern "system" fn query(this: This, iid: *const Iid, out: *mut This) -> HRESULT
 /// one finds it there freed. A release that leaves a reference takes
 /// neither.
 extern "system" fn release(this: This) -> u32 {
+    crate::submitter::drain();
     object::release_boxed_held::<Queue, _>(this, || {
         let one = releasing(Releaser::Queue);
         let mut waiting = lock(&WAITING);
@@ -779,10 +781,23 @@ extern "system" fn execute(this: This, count: u32, lists: *const This) {
     if lists.is_null() {
         return;
     }
+    // SAFETY: the title passes `count` lists.
+    let lists = unsafe { std::slice::from_raw_parts(lists, count as usize) };
+    if !this.is_null() && crate::submitter::apart() {
+        if let Some(over) = crate::list::hand_over(lists) {
+            crate::submitter::give(crate::submitter::Call::Execute { queue: this as usize, over });
+            return;
+        }
+        crate::submitter::drain();
+    }
+    make_execute(this, lists, lists);
+}
+
+/// [`execute`], made here; `named`: the title's own lists, by their addresses
+/// alone, where `lists` stand in for them ([`crate::list::hand_over`]).
+pub(crate) fn make_execute(this: This, lists: &[This], named: &[This]) {
     let _timed = crate::framewaits::call(crate::framewaits::Call::Execute);
     if let Some(host) = crate::host::host() {
-        // SAFETY: the title passes `count` lists.
-        let lists = unsafe { std::slice::from_raw_parts(lists, count as usize) };
         yotikz_tracy::title_thread_name("title: submits");
         let _zones = crate::submitzones::enter(crate::submitzones::Place::Queue);
         #[cfg(feature = "diagnostics")]
@@ -792,7 +807,7 @@ extern "system" fn execute(this: This, count: u32, lists: *const This) {
             lists.iter().flat_map(|&l| crate::list::host_parts(l)),
         );
         if !this.is_null() {
-            submit_cut(this, lists);
+            submit_cut(this, lists, named);
             return;
         }
         crate::list::settle(lists);
@@ -832,7 +847,7 @@ extern "system" fn execute(this: This, count: u32, lists: *const This) {
     let _ = this;
     static ONCE: AtomicBool = AtomicBool::new(false);
     if !ONCE.swap(true, Ordering::Relaxed) {
-        tracing::warn!(count, "queues: command lists submitted with no host device to run them");
+        tracing::warn!(count = lists.len(), "queues: command lists submitted with no host device to run them");
     }
 }
 
@@ -874,6 +889,15 @@ extern "system" fn signal(this: This, fence: This, value: u64) -> HRESULT {
     if fence.is_null() {
         return E_INVALIDARG;
     }
+    if crate::submitter::apart() {
+        crate::submitter::give(crate::submitter::Call::Signal { queue: this as usize, fence: fence as usize, value });
+        return S_OK;
+    }
+    make_signal(this, fence, value)
+}
+
+/// [`signal`], made here.
+pub(crate) fn make_signal(this: This, fence: This, value: u64) -> HRESULT {
     let _zones = crate::submitzones::enter(crate::submitzones::Place::Signal);
     let _timed = crate::framewaits::call(crate::framewaits::Call::Signal);
     crate::framewaits::signalled(fence as usize, value);
@@ -900,6 +924,16 @@ extern "system" fn wait(this: This, fence: This, value: u64) -> HRESULT {
     if fence.is_null() {
         return E_INVALIDARG;
     }
+    if crate::submitter::apart() {
+        crate::submitter::give(crate::submitter::Call::Wait { queue: this as usize, fence: fence as usize, value });
+        return S_OK;
+    }
+    make_wait(this, fence, value);
+    S_OK
+}
+
+/// [`wait`], made here.
+pub(crate) fn make_wait(this: This, fence: This, value: u64) {
     let _zones = crate::submitzones::enter(crate::submitzones::Place::Wait);
     let _timed = crate::framewaits::call(crate::framewaits::Call::Wait);
     if !this.is_null() {
@@ -943,8 +977,6 @@ extern "system" fn wait(this: This, fence: This, value: u64) -> HRESULT {
             release_held(false, Releaser::Queue);
         }
     }
-    let _ = (this, value);
-    S_OK
 }
 /// Ticks per second of GPU timestamps (see [`Written::GpuTimestamp`]).
 extern "system" fn timestamp_frequency(_: This, out: *mut u64) -> HRESULT {
@@ -1070,6 +1102,32 @@ extern "system" fn present(
     plane_parameters: *const Plane,
     _parameters: *const u8,
 ) -> HRESULT {
+    // SAFETY: the title passes `planes` plane descriptions; each lists
+    // `count` resources.
+    let shown = Shown((0..if plane_parameters.is_null() { 0 } else { planes as usize }).map(|i| unsafe {
+        let plane = &*plane_parameters.add(i);
+        if plane.count > 0 && !plane.resources.is_null() { *plane.resources as usize } else { 0 }
+    }).collect());
+    if crate::submitter::apart() {
+        crate::submitter::give(crate::submitter::Call::Present(shown));
+    } else {
+        shown.make();
+    }
+    S_OK
+}
+
+/// What a present shows: the first resource of each plane (its address; 0:
+/// none).
+pub(crate) struct Shown(Vec<usize>);
+
+impl Shown {
+    /// [`present`], made here.
+    pub(crate) fn make(self) {
+        make_present(&self.0);
+    }
+}
+
+fn make_present(planes: &[usize]) {
     yotikz_tracy::title_thread_name("title: presents");
     let _zones = crate::submitzones::enter(crate::submitzones::Place::Present);
     let _timed = crate::framewaits::call(crate::framewaits::Call::Present);
@@ -1132,13 +1190,7 @@ extern "system" fn present(
     if crate::capture::listed(frame) {
         crate::capture::dump_targets(frame);
     }
-    if planes > 0
-        // SAFETY: the title passes `planes` plane descriptions.
-        && let Some(plane) = unsafe { plane_parameters.as_ref() }
-        && plane.count > 0
-        && !plane.resources.is_null()
-        // SAFETY: the plane lists `count` resources.
-        && let resource = unsafe { *plane.resources }
+    if let Some(resource) = planes.first().map(|&r| r as This).filter(|r| !r.is_null())
         && let Some((texture, _)) = crate::resource::host_side(resource)
         && let Some(host) = crate::host::host()
     {
@@ -1147,16 +1199,8 @@ extern "system" fn present(
             tracing::debug!(frame, resource = ?resource, layouts = ?texture.layouts(), "present: a captured frame's picture");
         }
         // The planes after the first, each by its first resource.
-        let over: Vec<_> = (1..planes as usize)
-            // SAFETY: the title passes `planes` plane descriptions; each
-            // lists `count` resources.
-            .filter_map(|i| unsafe {
-                let plane = &*plane_parameters.add(i);
-                (plane.count > 0 && !plane.resources.is_null())
-                    .then(|| crate::resource::host_copy(*plane.resources))
-                    .flatten()
-            })
-            .collect();
+        let over: Vec<_> =
+            planes[1..].iter().filter(|&&r| r != 0).filter_map(|&r| crate::resource::host_copy(r as This)).collect();
         let reflex = crate::reflex::present_begin();
         let shown = host.present(&texture, &over, frame);
         crate::reflex::present_end(reflex);
@@ -1173,7 +1217,6 @@ extern "system" fn present(
     }
     // The profiler's frame: from present to present.
     yotikz_tracy::frame_mark();
-    S_OK
 }
 /// Diagnostics: logs a presented frame that is black after one that was
 /// not, with what was presented and how many draws ran since.

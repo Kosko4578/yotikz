@@ -162,6 +162,20 @@ extern "C" HRESULT yotikz_d3d12ma_texture(Heaps* heaps, ID3D12Device* device, co
     return place(heaps, device, &desc, &whole, false, state, grow, texture, how);
 }
 
+// The heap a texture of `yotikz_d3d12ma_texture` has its piece in, as a name for it (not a reference),
+// and the piece's size; null for any other texture.
+extern "C" void* yotikz_d3d12ma_heap_of(ID3D12Resource* texture, UINT64* bytes) {
+    D3D12MA::Allocation* piece = nullptr;
+    UINT size = sizeof(piece);
+    *bytes = 0;
+    if (FAILED(texture->GetPrivateData(PIECE, &size, &piece)) || !piece) return nullptr;
+    void* heap = piece->GetHeap();
+    *bytes = piece->GetSize();
+    // The texture holds the piece: this is the reference GetPrivateData added.
+    piece->Release();
+    return heap;
+}
+
 // The bytes of the allocator's heaps of the card's own memory, and those of them in pieces taken (the
 // allocator's own counts; no pass over its heaps).
 extern "C" void yotikz_d3d12ma_bytes(Heaps* heaps, UINT64* all, UINT64* taken) {

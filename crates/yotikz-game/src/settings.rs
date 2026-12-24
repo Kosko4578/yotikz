@@ -9,6 +9,9 @@
 //! at +0x4E0 and its video part at +0x628. Offsets here are of the
 //! block, as read in the title's code.
 
+mod help;
+pub use help::help;
+
 /// The size of a settings block.
 pub const BLOCK_SIZE: usize = 0x6F8;
 
@@ -47,6 +50,15 @@ pub enum Target {
     /// The levels below the title's choice every streamed texture is asked
     /// for (`yotikz_gpu::cardmem` `ask_texture_drop`): 0 to 2.
     TextureDetail,
+    /// The least anisotropy of the title's anisotropic samplers
+    /// (`yotikz_gpu::sampler`): 0 the title's own, to 16.
+    Anisotropy,
+    /// Whether presents are held back to come at even times
+    /// (`yotikz_gpu::pace`).
+    Pacing,
+    /// The pad the title's button icons are of (`yotikz_hle`
+    /// `button_icons`): 0 the one connected, 1 Xbox, 2 PlayStation.
+    ButtonIcons,
     /// A size, two u32 fields of the title's settings block: the width at
     /// `width_at`, the height at `height_at`. Its choices' values are
     /// [`size`]'s.
@@ -67,6 +79,9 @@ impl Target {
             Target::FrameGeneration => Some("off"),
             Target::FrameGenerator => Some("DLSS where the card has it, else FSR"),
             Target::TextureDetail => Some("full"),
+            Target::Anisotropy => Some("16x"),
+            Target::Pacing => Some("on"),
+            Target::ButtonIcons => Some("auto"),
         }
     }
 
@@ -81,7 +96,10 @@ impl Target {
             | Target::Sharpening
             | Target::FrameGeneration
             | Target::FrameGenerator
-            | Target::TextureDetail => false,
+            | Target::TextureDetail
+            | Target::Anisotropy
+            | Target::Pacing
+            | Target::ButtonIcons => false,
         }
     }
 }
@@ -398,6 +416,36 @@ pub const SETTINGS: &[Setting] = &[
         choices: &[c("full", 0.0), c("1 level down", 1.0), c("2 levels down", 2.0)],
         when: When::Now,
         env: Some("YOTIKZ_TEXTURE_DETAIL"),
+    },
+    Setting {
+        key: "texture_filtering",
+        page: Page::Picture,
+        label: "Texture filtering",
+        about: "Anisotropic filtering: roads, floors and walls seen at a low angle stay sharp farther away. The title's own is 4x to 8x. A change takes effect the next time the game starts.",
+        target: Target::Anisotropy,
+        choices: &[c("title's own", 0.0), c("8x", 8.0), c("16x", 16.0)],
+        when: When::Now,
+        env: Some("YOTIKZ_ANISOTROPY"),
+    },
+    Setting {
+        key: "smooth_pacing",
+        page: Page::Picture,
+        label: "Smooth frame pacing",
+        about: "Where the processor limits the frame rate, a frame that is ready early waits a few milliseconds for its time, so that frames show at even intervals. Off with frame generation, which paces its frames itself.",
+        target: Target::Pacing,
+        choices: &[c("off", 0.0), c("on", 1.0)],
+        when: When::Now,
+        env: Some("YOTIKZ_PACING"),
+    },
+    Setting {
+        key: "button_icons",
+        page: Page::Picture,
+        label: "Button icons",
+        about: "The buttons shown in the game's prompts: auto shows those of the pad connected as the game starts, else of the last one used. Choose PlayStation for such a pad seen as an Xbox one (Steam, DS4Windows). A change takes effect the next time the game starts.",
+        target: Target::ButtonIcons,
+        choices: &[c("auto", 0.0), c("xbox", 1.0), c("playstation", 2.0)],
+        when: When::Now,
+        env: Some("YOTIKZ_BUTTON_ICONS"),
     },
     Setting {
         key: "scaling_mode",

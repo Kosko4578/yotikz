@@ -19,7 +19,37 @@ comes with its own launcher: unpack it, start it, press PLAY.
 **This repository contains no game files, code or assets.** You need your own copy of the
 game. Yotikz is not affiliated with or endorsed by the game's developer or publisher.
 
-## What's new in v4.1.1
+## What's new in v4.2
+
+A cleaner picture, steadier frames, and updates that keep your saves where they are:
+
+- **Cleaner sun shadows:** the game drew the sun's soft shadows for half of the pixels, in a
+  checkerboard, and Yotikz now has it draw them all: less grain on their edges, for no
+  measurable frame rate. The settings Yotikz writes for 8 GB cards had them at low; they are at the
+  game's own, medium, again.
+- **Sharper roads, floors and walls:** 16x texture filtering by default (the game's own is 4x to
+  8x). F10, Texture filtering.
+- **Steadier, and slightly faster:** the threads that record the game's draws run at the priority of
+  its workers: 28.8 frames a second instead of 27.7, on and off in turns within one play session
+  (RTX 4060, 1080p). Where the processor limits, frames are shown at more even intervals (F10,
+  Smooth frame pacing).
+- **Safer updates:** from this version on, an update goes into the same folder: saves, options,
+  shaders and mods do not move, your shortcut stays good, and an update that fails is undone.
+- **PlayStation button icons** in the game's prompts, for a PlayStation controller.
+- **Every F10 option explained:** point at the **?** next to it.
+- **AMD cards:** the game's own quality settings, AMD's own form of the shaders and less overhead.
+  Some RX 6000 cards still crash at the start; we are working on it.
+- **The launcher says if a graphics card cannot run the game,** and keeps the log of a run that
+  crashed (`logs\play-crash.log`) when the game is started again.
+
+**Updating from v4.1.1 or older:** the old launcher still puts the new version into a folder of its
+own. Answer **Yes** when it offers to bring everything over: the earlier version is then deleted, once
+your saves have been read again in the new one. Make your desktop shortcut again, this once.
+
+Nothing is prepared again after updating from v2.14 or later, on an NVIDIA card. On an AMD card
+the shaders are translated again once.
+
+## What was new in v4.1.1
 
 - **Frame rate fixed on 8 GB cards:** since v4.0 the game could stay a whole gigabyte past the
   card's memory (6.9 GB in use of the 5.9 GB Windows gave it, on an RTX 5060), which cost up to
@@ -271,6 +301,7 @@ Beside `Yotikz.exe`:
 | `options.ini` | what the launcher starts the game with (its settings page writes it) |
 | `bindings.ini` | the mouse and keyboard bindings |
 | `logs\play.log` | the last run's log (*Open logs* in the launcher) |
+| `logs\play-crash.log` | the log of the last run that ended badly, kept when the game is started again |
 | `data\` | your saves and the game's settings |
 | `cache\` | translated shaders, compiled pipelines and decompressed game data |
 
@@ -302,9 +333,10 @@ and frame generation off.
 
 - Windows 10 or 11, 64-bit.
 - A processor with AVX2 (most from 2013 on); the launcher checks it.
-- A DirectX 12 graphics card with 8 GB of memory or more; DLSS and its frame generation need
-  an NVIDIA RTX card (frame generation an RTX 40 or 50), FSR works on any. On an AMD card,
-  keep the driver up to date.
+- A graphics card with mesh shaders and 8 GB of memory or more: NVIDIA GTX 16, RTX 20 or newer,
+  or AMD RX 6000 or newer (the RX 500 and RX 5000 series have none; Intel is not supported).
+  DLSS and its frame generation need an NVIDIA RTX card (frame generation an RTX 40 or 50), FSR
+  works on any. On an AMD card, keep the driver up to date.
 - 16 GB of RAM. Close other programs while you play: the game uses 6 to 8 GB.
 - Your own copy of the game.
 

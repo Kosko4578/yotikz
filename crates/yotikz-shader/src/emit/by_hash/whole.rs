@@ -70,11 +70,12 @@
     // of values made of scalars (0x268, 0x670, 0x3d84; be6c 0x64c, 0x1380, 0x13a4, 0x1de0).
     (0x922e1d0ee1e19a85, Rule::LanePairs), // CS_ShadowRenderTiledCascadesAlphaCB
     (0xbe6ce5d849d51127, Rule::LanePairs), // CS_ShadowRenderTiledCascadesCB
-    // The rest of the family (`CS_ShadowRenderTiled*_9945271c` but Cascades, which has a
-    // replacement): the same kinds of wave-wide values steer the filter of each wave's block
+    // The rest of the family (`CS_ShadowRenderTiled*_9945271c`): the same kinds of wave-wide
+    // values steer the filter of each wave's block
     // of pixels. They went to the stripped forms, where each half-wave decides for its own 32
     // lanes: in game (an RTX 4060, 2026-12-11) shadows of lamps, hair and cascades came out
     // in big square blocks, the two halves of a block filtered each its own way.
+    (0x191ecaed66eea3b1, Rule::LanePairs), // CS_ShadowRenderTiledCascades
     (0xab5455fc6abb804f, Rule::LanePairs), // CS_ShadowRenderTiledCascadesAlpha
     (0xd7db57731ada919b, Rule::LanePairs), // CS_ShadowRenderTiledCascadesAlphaPPPC
     (0x65de113e23fa4fdd, Rule::LanePairs), // CS_ShadowRenderTiledMisc

@@ -282,14 +282,35 @@ static QUEUED: AtomicBool = AtomicBool::new(false);
 /// dropped before the card buffer was made and their bytes; reads of title
 /// memory that faulted and went through the kernel; microseconds the
 /// feed's lock was held by announcements.
-static COUNTS: [AtomicU64; 2 * EVENTS + 6] = [const { AtomicU64::new(0) }; 2 * EVENTS + 6];
+static COUNTS: crate::tally::Tally<{ 2 * EVENTS + 6 }> = crate::tally::Tally::new();
 const REFUSED: usize = 2 * EVENTS;
 const DROPPED: usize = 2 * EVENTS + 2;
 const FAULTED: usize = 2 * EVENTS + 4;
 const HELD_US: usize = 2 * EVENTS + 5;
 
+/// The ranges written in place by their length (under 256 bytes, 4 KB, 32 KB, 256 KB, 2 MB, more):
+/// how many, then the bytes.
+static SIZES: crate::tally::Tally<12> = crate::tally::Tally::new();
+
+fn sized(len: usize) {
+    let class = [256, 4 << 10, 32 << 10, 256 << 10, 2 << 20].iter().take_while(|&&most| len >= most).count();
+    SIZES.add(class, 1);
+    SIZES.add(6 + class, len as u64);
+}
+
+/// The line of [`SIZES`], over `frames` frames.
+pub(crate) fn sizes(frames: f64) -> String {
+    let frames = frames.max(1.0);
+    let names = ["under 256 B", "4 KB", "32 KB", "256 KB", "2 MB", "more"];
+    let said = names.iter().enumerate().map(|(i, name)| {
+        let (n, bytes) = (SIZES.take(i) as f64 / frames, SIZES.take(6 + i) as f64 / frames);
+        format!("{name} {n:.0} ({:.2} MB)", bytes / 1048576.0)
+    });
+    said.collect::<Vec<_>>().join(", ")
+}
+
 fn count(at: usize, n: u64) {
-    COUNTS[at].fetch_add(n, Ordering::Relaxed);
+    COUNTS.add(at, n);
 }
 
 /// Upload buffers made for the feed since the start: arenas, buffers of
@@ -337,6 +358,7 @@ impl Feed {
             // SAFETY: the mapping covers the heap's range from its start (checked above); a
             // range is written by one thread at a time, under the feed's lock.
             let into = unsafe { direct.add(from - start) };
+            crate::bus::sent(crate::bus::By::Heap, len);
             #[cfg(feature = "diagnostics")]
             if let Some(model) = &mut self.model {
                 let beside = &mut model[from - start..to - start];
@@ -520,17 +542,22 @@ pub(crate) fn card_buffer() -> Option<(ID3D12Resource, u64, u64)> {
 /// `[from, to)` without the ranges in `skip` (sorted and apart), in order.
 fn outside(from: usize, to: usize, skip: &[(usize, usize)]) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
+    each_outside(from, to, skip, |a, b| out.push((a, b)));
+    out
+}
+
+/// Each range of [`outside`], given to `each`.
+fn each_outside(from: usize, to: usize, skip: &[(usize, usize)], mut each: impl FnMut(usize, usize)) {
     let mut at = from;
     for &(a, b) in skip.iter().filter(|&&(a, b)| a < to && b > from) {
         if a > at {
-            out.push((at, a));
+            each(at, a);
         }
         at = at.max(b);
     }
     if at < to {
-        out.push((at, to));
+        each(at, to);
     }
-    out
 }
 
 /// These bytes of title memory, `[address, address + len)`, are final now
@@ -626,13 +653,91 @@ pub fn written(address: usize, len: usize, event: Event) {
     }
 }
 
-/// The locks of the heap's stripes ([`written_in_place`]), by the stripe's number.
-static STRIPES: [Mutex<()>; 512] = [const { Mutex::new(()) }; 512];
+/// The locks of the heap's stripes ([`copy`]): a stripe's is found by its number, scattered so
+/// that stripes side by side, which several of the title's workers fill at once, have theirs in
+/// lines of the processor's cache apart.
+static STRIPES: [Mutex<()>; 4096] = [const { Mutex::new(()) }; 4096];
 /// The bytes of a stripe of the heap: its first byte at a multiple of this from the heap's start.
-const STRIPE: usize = 1 << 16;
+/// (64 KB until 2026-12-23: the title's workers write short records side by side, and waited for
+/// each other.)
+const STRIPE: usize = 1 << 12;
 
-/// The card's own ranges as [`cards_own`] last set them, read with no lock of the feed's.
-static OWN: std::sync::RwLock<Vec<(usize, usize)>> = std::sync::RwLock::new(Vec::new());
+fn stripe(number: usize) -> &'static Mutex<()> {
+    &STRIPES[(number.wrapping_mul(0x9E37_79B9) >> 16) % STRIPES.len()]
+}
+
+/// The most ranges of the card's own read without a lock ([`Own`]).
+const OWN_MOST: usize = 8;
+
+/// The card's own ranges as [`cards_own`] last set them, read at every announcement by the title's
+/// threads: with no lock, and nothing written that they share.
+#[repr(align(64))]
+struct Own {
+    /// Odd while the rest changes.
+    version: AtomicU64,
+    /// How many there are; more than fit: `usize::MAX`.
+    many: std::sync::atomic::AtomicUsize,
+    ranges: [[std::sync::atomic::AtomicUsize; 2]; OWN_MOST],
+}
+
+static OWN: Own = Own::new();
+
+impl Own {
+    const fn new() -> Own {
+        use std::sync::atomic::AtomicUsize;
+        Own {
+            version: AtomicU64::new(0),
+            many: AtomicUsize::new(0),
+            ranges: [const { [const { AtomicUsize::new(0) }; 2] }; OWN_MOST],
+        }
+    }
+
+    /// Set by one thread at a time (under the feed's lock).
+    fn set(&self, ranges: &[(usize, usize)]) {
+        let version = self.version.load(Ordering::Relaxed);
+        self.version.store(version + 1, Ordering::Relaxed);
+        std::sync::atomic::fence(Ordering::Release);
+        for (to, &(a, b)) in self.ranges.iter().zip(ranges) {
+            to[0].store(a, Ordering::Relaxed);
+            to[1].store(b, Ordering::Relaxed);
+        }
+        self.many.store(if ranges.len() > OWN_MOST { usize::MAX } else { ranges.len() }, Ordering::Relaxed);
+        self.version.store(version + 2, Ordering::Release);
+    }
+
+    /// The ranges, the first so many of the array; none if there are more than fit.
+    fn get(&self) -> Option<([(usize, usize); OWN_MOST], usize)> {
+        loop {
+            let version = self.version.load(Ordering::Acquire);
+            if version & 1 == 0 {
+                let many = self.many.load(Ordering::Relaxed);
+                let ranges = self.ranges.each_ref().map(|r| (r[0].load(Ordering::Relaxed), r[1].load(Ordering::Relaxed)));
+                std::sync::atomic::fence(Ordering::Acquire);
+                if self.version.load(Ordering::Relaxed) == version {
+                    return (many <= OWN_MOST).then_some((ranges, many));
+                }
+            }
+            std::hint::spin_loop();
+        }
+    }
+}
+
+/// Title bytes `[from, to)` of the heap, written in place ([`written_in_place`], which found them
+/// in the mapping), into the card's memory: each stripe's under its lock.
+pub(crate) fn copy(from: usize, to: usize) {
+    let direct = DIRECT.load(Ordering::Acquire);
+    let start = RANGE[0].load(Ordering::Acquire) as usize;
+    let mut at = from;
+    while at < to {
+        let number = (at - start) / STRIPE;
+        let until = (start + (number + 1) * STRIPE).min(to);
+        let _held = stripe(number).lock().unwrap_or_else(|e| e.into_inner());
+        // SAFETY: the mapping covers the heap's range from its start (the caller's check); these
+        // bytes are written under their stripe's lock alone.
+        take(at, unsafe { direct.add(at - start) }, until - at);
+        at = until;
+    }
+}
 
 /// [`written`] where the heap is written in place ([`direct_wanted`]) and its range is known
 /// (after its first fill): no upload memory and no queued copy, so the feed's one lock is not
@@ -659,23 +764,17 @@ fn written_in_place(address: usize, end: usize, start: usize, stop: usize, event
     if (to - start) as u64 > DIRECT_BYTES.load(Ordering::Acquire) {
         return false;
     }
-    let pieces = {
-        let own = OWN.read().unwrap_or_else(|e| e.into_inner());
-        outside(from, to, &own)
-    };
-    let kept: usize = pieces.iter().map(|&(a, b)| b - a).sum();
-    for (a, b) in pieces {
-        let mut at = a;
-        while at < b {
-            let stripe = (at - start) / STRIPE;
-            let until = (start + (stripe + 1) * STRIPE).min(b);
-            let _held = STRIPES[stripe % STRIPES.len()].lock().unwrap_or_else(|e| e.into_inner());
-            // SAFETY: the mapping covers the heap's range from its start (checked above); these
-            // bytes are written under their stripe's lock alone.
-            take(at, unsafe { direct.add(at - start) }, until - at);
-            at = until;
+    let Some((own, many)) = OWN.get() else { return false };
+    let later = crate::turns::on(crate::turns::Way::FeedLater);
+    let mut kept = 0;
+    each_outside(from, to, &own[..many], |a, b| {
+        kept += b - a;
+        sized(b - a);
+        if !(later && b - a >= crate::feedlater::LONG && crate::feedlater::note(a, b)) {
+            copy(a, b);
         }
-    }
+    });
+    crate::bus::sent(crate::bus::By::Heap, kept as u64);
     if kept > 0 {
         count(2 * event as usize, 1);
         count(2 * event as usize + 1, kept as u64);
@@ -713,8 +812,9 @@ pub fn cards_own(ranges: &[(usize, usize)]) {
             _ => joined.push((a, b)),
         }
     }
-    *OWN.write().unwrap_or_else(|e| e.into_inner()) = joined.clone();
-    feed().cards_own = joined;
+    let mut feed = feed();
+    OWN.set(&joined);
+    feed.cards_own = joined;
 }
 
 /// The heap's named parts are now `named` (the title's frame heaps' buffers
@@ -1605,7 +1705,7 @@ pub(crate) fn report(frames: f64) {
 /// queue was sent, and the submissions put behind it: `crate::host`
 /// `copy_line`.)
 pub(crate) fn line(frames: f64) {
-    let c: [u64; 2 * EVENTS + 6] = std::array::from_fn(|i| COUNTS[i].swap(0, Ordering::Relaxed));
+    let c: [u64; 2 * EVENTS + 6] = std::array::from_fn(|i| COUNTS.take(i));
     if !made() {
         return;
     }
@@ -1775,5 +1875,46 @@ pub(crate) fn send(host: &crate::host::Host, number: u64) {
         if q.arena.is_none() {
             crate::host::retire(q.buffer);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{OWN_MOST, Own, outside};
+
+    #[test]
+    fn what_is_outside_the_ranges_passed_over() {
+        let skip = [(10, 20), (30, 40)];
+        assert_eq!(outside(0, 50, &skip), [(0, 10), (20, 30), (40, 50)]);
+        assert_eq!(outside(12, 35, &skip), [(20, 30)]);
+        assert_eq!(outside(10, 20, &skip), []);
+        assert_eq!(outside(20, 30, &skip), [(20, 30)]);
+        assert_eq!(outside(5, 6, &[]), [(5, 6)]);
+    }
+
+    #[test]
+    fn the_cards_own_ranges_are_read_whole_while_they_change() {
+        static OWN: Own = Own::new();
+        assert_eq!(OWN.get().map(|(_, many)| many), Some(0));
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                for i in 1..20_000 {
+                    OWN.set(&[(i, i + 1), (i + 2, i + 3)]);
+                }
+            });
+            for _ in 0..3 {
+                scope.spawn(|| {
+                    for _ in 0..20_000 {
+                        let (ranges, many) = OWN.get().unwrap();
+                        if many != 0 {
+                            let i = ranges[0].0;
+                            assert_eq!((many, ranges[0], ranges[1]), (2, (i, i + 1), (i + 2, i + 3)));
+                        }
+                    }
+                });
+            }
+        });
+        OWN.set(&[(1, 2); OWN_MOST + 1]);
+        assert!(OWN.get().is_none());
     }
 }

@@ -122,18 +122,20 @@ impl Figures {
 
     /// The free space the streamed textures' heaps are held at while the
     /// use is near the target (`crate::mips` `Store::trim`): what the
-    /// textures of the next frames take with no heap made. A sixteenth of
-    /// the budget, between [`RESERVE_LEAST`] and [`RESERVE_MOST`].
+    /// textures of the next frames take with no heap made. A fortieth of
+    /// the budget, between [`RESERVE_LEAST`] and [`RESERVE_MOST`]. (A
+    /// sixteenth, 430 MB on an 8 GB card, stood empty for a whole session
+    /// while up to 700 kept textures a second were dropped, many to be read again.)
     pub(crate) fn reserve(&self) -> u64 {
-        (self.budget / 16).clamp(RESERVE_LEAST, RESERVE_MOST)
+        (self.budget / 40).clamp(RESERVE_LEAST, RESERVE_MOST)
     }
 }
 
 /// The least margin between the budget and the target.
 const MARGIN_LEAST: u64 = 256 << 20;
 /// The bounds of [`Figures::reserve`].
-const RESERVE_LEAST: u64 = 256 << 20;
-const RESERVE_MOST: u64 = 1 << 30;
+const RESERVE_LEAST: u64 = 160 << 20;
+const RESERVE_MOST: u64 = 512 << 20;
 
 /// How long figures are held when no frame begins (a load).
 const HELD: Duration = Duration::from_millis(50);
@@ -174,7 +176,9 @@ fn look() -> (Option<Figures>, u64) {
     // The title's streaming budgets follow the card's (`crate::pager`; it
     // takes no lock of ours or the title's).
     if let Some(f) = l.figures {
-        crate::pager::follow_card(f.budget, f.used, f.target());
+        // What the layer keeps for a later use is room for the title's own.
+        let holes = crate::texheap::bytes().map_or(0, |[heaps, taken]| heaps.saturating_sub(taken));
+        crate::pager::follow_card(f.budget, f.used, f.target(), crate::mips::kept_about() + holes);
     }
     (l.figures, l.heaps)
 }
@@ -329,6 +333,7 @@ pub(crate) fn line(a: &crate::hostmem::Account, kept: u64) -> String {
     let named: u64 = by.iter().sum();
     by[Class::Required as usize] += f.used.saturating_sub(named);
     let classes = CLASSES.iter().map(|&(class, name)| format!("{name} {}", mb(by[class as usize]))).collect::<Vec<_>>().join(", ");
+    let pool = crate::pager::pool_line();
     let heaps = crate::texheap::blocks().map_or(String::new(), |[blocks, pooled, all]| {
         format!(
             "; the streamed textures' heaps: {blocks} of {} MB, {} MB in heaps of one texture",
@@ -337,10 +342,10 @@ pub(crate) fn line(a: &crate::hostmem::Account, kept: u64) -> String {
         )
     });
     format!(
-        "; the card's budget: target {} of a budget of {}{}, the use {} it by {}; by class: {classes} (what no pool names \
+        "{pool}; the card's budget: target {} of a budget of {}{}, the use {} it by {}; by class: {classes} (what no pool names \
          is with the required){heaps}; since the last line: {} of {} looks over the target, {} kept textures dropped for \
          it ({} MB), {} textures placed in a heap made past it, {} given a heap of their own; of {} streamed textures \
-         placed {} on 4 KiB, {} MB less than at 64 KiB",
+         placed {} on 4 KiB, {} MB less than at 64 KiB{}",
         mb(f.target()),
         mb(f.budget),
         if f.budget < f.system { " (--card-budget)" } else { "" },
@@ -355,5 +360,6 @@ pub(crate) fn line(a: &crate::hostmem::Account, kept: u64) -> String {
         c[PLACED],
         c[PLACED_SMALL],
         mb(c[PLACED_SMALL_SAVED]),
+        crate::mips::emptied_line(),
     )
 }

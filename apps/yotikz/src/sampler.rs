@@ -38,7 +38,7 @@ pub fn start() {
         return;
     };
     tracing::info!(path = %path.display(), "sampler: the threads are sampled about a thousand times a second (YOTIKZ_SAMPLE)");
-    let started = std::thread::Builder::new().name("yotikz-sampler".into()).spawn(move || run(&path));
+    let started = std::thread::Builder::new().name("yotikz-sampler".into()).spawn(move || if crate::phasesampler::wanted() { crate::phasesampler::run(&path) } else { run(&path) });
     if let Err(e) = started {
         tracing::warn!(error = %e, "sampler: not started");
     }
@@ -49,6 +49,9 @@ struct Watched {
     handle: HANDLE,
     /// Its row in the report ([`Sampler::names`]).
     row: usize,
+    /// How often it was stopped, and how often that took long.
+    stops: u32,
+    slow: u32,
 }
 
 struct Sampler {
@@ -85,7 +88,15 @@ fn run(path: &Path) {
             listed = Instant::now();
         }
         found.clear();
-        for w in s.threads.values() {
+        for w in s.threads.values_mut() {
+            // A thread whose stop takes long stands in a kernel call it cannot be stopped in
+            // until the call ends. Waiting there ties the rounds to what ends the call: with the
+            // present among them there were two rounds a frame, at the same two moments of each,
+            // and threads busy most of the frame were found waiting (2026-12-23).
+            if w.slow > 2 && w.slow * 20 > w.stops {
+                continue;
+            }
+            let asked = Instant::now();
             // SAFETY: a handle of ours with the rights asked; the thread is resumed right after
             // its context is read, and nothing is allocated or locked meanwhile.
             unsafe {
@@ -100,6 +111,8 @@ fn run(path: &Path) {
                     found.push((w.row, context.Rip));
                 }
             }
+            w.stops += 1;
+            w.slow += u32::from(asked.elapsed() > Duration::from_micros(300));
         }
         for &(row, rip) in &found {
             *s.counts.entry((row, rip)).or_default() += 1;
@@ -153,7 +166,7 @@ impl Sampler {
                 }
                 let row = self.names.len();
                 self.names.push(format!("{} #{id}", description(handle)));
-                self.threads.insert(id, Watched { handle, row });
+                self.threads.insert(id, Watched { handle, row, stops: 0, slow: 0 });
             }
         }
     }
@@ -216,11 +229,37 @@ impl Sampler {
                 let _ = writeln!(text, "{:7.2}%  {n:9}  {name}", 100.0 * n as f64 / (*total).max(1) as f64);
             }
         }
+        // Every sample, for a tool to sum by module or by our own functions'
+        // names: thread, place, count.
+        let mut raw = String::new();
+        for (&(row, rip), &n) in &self.counts {
+            let _ = writeln!(raw, "{}\t{}\t{n}\t", self.names[row], self.symbols[&rip]);
+        }
+        let _ = std::fs::write(path.with_extension("raw"), raw);
         let part = path.with_extension("part");
         if let Err(e) = std::fs::write(&part, text).and_then(|()| std::fs::rename(&part, path)) {
             tracing::warn!(error = %e, path = %path.display(), "sampler: the report was not written");
         }
     }
+}
+
+/// Where the title's image begins, told where its phases are hooked (0: not
+/// yet).
+pub static TITLE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// The image mapped at `base` (0: none): its start, and the end of its code
+/// by its header (the code is its first section).
+pub fn code(base: usize) -> (u64, u64) {
+    if base == 0 {
+        return (0, 0);
+    }
+    // SAFETY: a mapped image's headers: the offset of the PE header at 0x3c,
+    // the code's place and size at 0x2c and 0x1c of that.
+    let size = unsafe {
+        let pe = ((base + 0x3c) as *const u32).read_unaligned() as usize;
+        ((base + pe + 0x2c) as *const u32).read_unaligned() + ((base + pe + 0x1c) as *const u32).read_unaligned()
+    };
+    (base as u64, base as u64 + u64::from(size))
 }
 
 /// The `n` largest of `by`, largest first.
@@ -265,7 +304,7 @@ fn description(handle: HANDLE) -> String {
 }
 
 /// The module and function of an instruction pointer, as far as dbghelp knows them.
-fn symbol(rip: u64) -> String {
+pub fn symbol(rip: u64) -> String {
     // SAFETY: plain queries; the buffers outlive the calls.
     unsafe {
         let mut module = std::ptr::null_mut();

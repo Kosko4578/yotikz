@@ -127,10 +127,8 @@ pub fn env(l: &Layout, o: &Options, amd: bool) -> Vec<(&'static str, OsString)> 
     if amd && o.amd_compatibility {
         env.push(("YOTIKZ_HOST_MAX_WAVE", "32".into()));
     }
-    // On an AMD card the runtime keeps each list's commands and how far the card came in them
-    // (device-removed data), so a card that stops answering names in the log what it stood in.
-    if amd {
-        env.push(("YOTIKZ_D3D12_DRED", "1".into()));
+    if o.async_compute {
+        env.push(("YOTIKZ_ASYNC_COMPUTE", "1".into()));
     }
     if o.shader_wait_needed {
         env.push(("YOTIKZ_SHADER_WAIT", "needed".into()));
@@ -211,7 +209,7 @@ pub fn start(l: &Layout, o: &Options, vram_mb: Option<u64>, amd: bool) -> Result
         );
     }
     if amd {
-        let made = if o.amd_compatibility { "as for NVIDIA's, in waves of 32 lanes" } else { "in AMD's waves of 64 lanes" };
+        let made = if o.amd_compatibility { "as for NVIDIA's, in waves of 32 lanes" } else { "in AMD's own waves of 32 to 64 lanes" };
         let _ = writeln!(log, "launcher       an AMD card: shaders made {made} (amd_compatibility)");
     }
     let err = log.try_clone().map_err(|e| format!("{} could not be opened: {e}", l.log().display()))?;
@@ -230,6 +228,13 @@ pub fn start(l: &Layout, o: &Options, vram_mb: Option<u64>, amd: bool) -> Result
     }
     if safe {
         play.env("YOTIKZ_SAFE_START", "1");
+        // On an AMD card the start after a reset has the runtime keep each list's commands and how
+        // far the card came in them (device-removed data), so that a second one names in the log
+        // what the card stood in. Not at every start, as up to v4.1.1: it costs a text and a marker
+        // for each of the game's 10,000 draws a frame, and the card a write for each command.
+        if amd {
+            play.env("YOTIKZ_D3D12_DRED", "1");
+        }
     }
     play.current_dir(&l.here)
         .args(args(o, &exe, vram_mb, frame_generation))
@@ -256,6 +261,12 @@ pub fn note_device_removed(l: &Layout) -> bool {
         let _ = std::fs::write(safe_start_mark(l), b"");
     }
     removed
+}
+
+/// Keeps the log of a run that ended badly as `logs\play-crash.log`: the next start writes
+/// `play.log` anew, and what the run ended in was lost with it.
+pub fn keep_crash_log(l: &Layout) {
+    let _ = std::fs::copy(l.log(), l.logs().join("play-crash.log"));
 }
 
 /// Whether this start is the safe one after a card reset ([`note_device_removed`]); the mark is
@@ -393,16 +404,30 @@ mod tests {
     }
 
     #[test]
-    fn an_amd_card_gets_waves_of_32() {
+    fn an_amd_card_gets_its_own_waves() {
         let l = layout();
         let wave = |o: &Options, amd: bool| {
             env(&l, o, amd).into_iter().find(|(k, _)| *k == "YOTIKZ_HOST_MAX_WAVE").map(|(_, v)| v.to_string_lossy().into_owned())
         };
         let o = Options::default();
-        assert_eq!(wave(&o, true).as_deref(), Some("32"));
-        assert_eq!(wave(&o, false), None, "another card's own");
-        let off = Options { amd_compatibility: false, ..o };
-        assert_eq!(wave(&off, true), None, "AMD's own waves when asked for");
+        assert_eq!(wave(&o, true), None, "AMD's own waves");
+        assert!(env(&l, &o, true).iter().all(|(k, _)| *k != "YOTIKZ_D3D12_DRED"), "no device-removed data at a plain start");
+        let on = Options { amd_compatibility: true, ..o };
+        assert_eq!(wave(&on, true).as_deref(), Some("32"), "when asked for");
+        assert_eq!(wave(&on, false), None, "another card's own");
+    }
+
+    #[test]
+    fn a_crash_log_outlives_the_next_start() {
+        let here = std::env::temp_dir().join(format!("launcher-play-crash-{}", std::process::id()));
+        let l = Layout { bin: here.join("bin"), layer: here.join("bin").join("yotikz.exe"), here: here.clone() };
+        keep_crash_log(&l); // no log: nothing kept, nothing broken
+        std::fs::create_dir_all(l.logs()).unwrap();
+        std::fs::write(l.log(), "how it ended").unwrap();
+        keep_crash_log(&l);
+        std::fs::write(l.log(), "the next run").unwrap();
+        assert_eq!(std::fs::read_to_string(l.logs().join("play-crash.log")).unwrap(), "how it ended");
+        let _ = std::fs::remove_dir_all(&here);
     }
 
     #[test]

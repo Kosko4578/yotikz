@@ -174,7 +174,7 @@ struct Heap {
     /// Slots never handed out start here.
     next: Apart<AtomicU32>,
     /// The heap's table of raw view shifts (`super::host::write_shift`).
-    shifts: Option<Arc<super::host::Shifts>>,
+    shifts: Option<Arc<super::host::Dwords>>,
     /// Slots given back.
     free: Apart<Mutex<Vec<u32>>>,
     /// Of each staging slot, the serial of the set of views of per-frame
@@ -207,7 +207,7 @@ pub(crate) fn use_region(
     step: u32,
     base: u32,
     slots: u32,
-    shifts: Option<Arc<super::host::Shifts>>,
+    shifts: Option<Arc<super::host::Dwords>>,
 ) {
     let made = REGION.set(Heap {
         _heap: heap.clone(),
@@ -728,8 +728,16 @@ impl Hasher for KeyHasher {
         self.0
     }
     fn write(&mut self, bytes: &[u8]) {
-        for &b in bytes {
-            self.write_u64(u64::from(b));
+        // Eight at a time: a table record (`crate::draw` `reused_entry`) comes
+        // here as its 32 bytes.
+        let (words, rest) = bytes.as_chunks::<8>();
+        for w in words {
+            self.write_u64(u64::from_le_bytes(*w));
+        }
+        if !rest.is_empty() {
+            let mut last = [0; 8];
+            last[..rest.len()].copy_from_slice(rest);
+            self.write_u64(u64::from_le_bytes(last));
         }
     }
     fn write_u64(&mut self, x: u64) {
@@ -1465,7 +1473,7 @@ fn take_kept(i: u32, generation: u32) -> Got {
         return Got::Staged(Taken { shows: Shows::Kept(kept), found: Found::Table, made: false });
     }
     // Made here, under the entry's lock (once, whoever asks meanwhile).
-    let mut held = e.kept.lock().unwrap_or_else(|e| e.into_inner());
+    let held = e.kept.lock().unwrap_or_else(|e| e.into_inner());
     let key = e.key.load(Acquire);
     if let Some(kept) = held.as_ref().filter(|k| kept_answers(k, key, generation, None)) {
         touch(&e.used, now);
@@ -1482,13 +1490,39 @@ fn take_kept(i: u32, generation: u32) -> Got {
         Ok(kept) => kept,
         Err(got) => return got,
     };
+    let new = match keep_made(e, held, &kept, &RANGED, i, generation, now) {
+        Ok(new) => new,
+        Err(got) => return got,
+    };
+    // Its resource released while it was made (`forgot` found its key
+    // not yet there): forgotten here.
+    if view_at(i, generation).is_none() && e.key.compare_exchange(new, 0, AcqRel, Relaxed).is_ok() {
+        moved_now();
+    }
+    Got::Staged(Taken::kept(&kept, Found::Table, true))
+}
+
+/// Entry `e`, number `i` of its table, keeps `kept`, just made for it under
+/// its lock (`held`), and is found by the changes that meet the view's
+/// memory (`table`, the entries by range of `e`'s table): the key it answers
+/// by now. Where a change that meets it was told while it was made, the
+/// binding thread's own answer instead, and nothing is kept.
+fn keep_made(
+    e: &Entry,
+    mut held: std::sync::MutexGuard<Option<Arc<Kept>>>,
+    kept: &Arc<Kept>,
+    table: &Mutex<Option<Ranged<u32, u32>>>,
+    i: u32,
+    generation: u32,
+    now: u64,
+) -> Result<u64, Got> {
     let mut flags = 0;
     if super::host::is_texture_view(&kept.view) {
         flags |= TEXTURE;
     }
     let new = u64::from(generation | flags) << 32 | u64::from(kept.staged.index);
     let old = {
-        let mut ranged = crate::contention::lock(&RANGED, crate::contention::RANGED);
+        let mut ranged = crate::contention::lock(table, crate::contention::RANGED);
         let ranged = ranged.get_or_insert_with(Ranged::default);
         // A change told while it was made (after the stamp) that meets it:
         // this bind uses it, no other finds it, and it ends now, counted as
@@ -1499,24 +1533,19 @@ fn take_kept(i: u32, generation: u32) -> Got {
             moved_now();
             count(N::MetWhileMade);
             retire(Ended::Kept(kept.clone()));
-            return Got::Staged(Taken::kept(&kept, Found::Table, true));
+            return Err(Got::Staged(Taken::kept(kept, Found::Table, true)));
         }
         match kept.range {
             Some((start, end)) => ranged.insert(i, generation, start, end),
             None => ranged.remove(i),
         };
-        put_kept(e, &mut held, &kept, new, now)
+        put_kept(e, &mut held, kept, new, now)
     };
     drop(held);
     if let Some(old) = old {
         retire(Ended::Kept(old));
     }
-    // Its resource released while it was made (`forgot` found its key
-    // not yet there): forgotten here.
-    if view_at(i, generation).is_none() && e.key.compare_exchange(new, 0, AcqRel, Relaxed).is_ok() {
-        moved_now();
-    }
-    Got::Staged(Taken::kept(&kept, Found::Table, true))
+    Ok(new)
 }
 
 /// The staged view of placed record `r`, which carries no slot of a view of
@@ -1538,7 +1567,7 @@ fn take_entry(r: &Record, make: bool) -> Got {
         return Got::Staged(Taken { shows: Shows::Kept(kept), found: Found::Table, made: false });
     }
     // Made here, under the entry's lock (once, whoever asks meanwhile).
-    let mut held = e.kept.lock().unwrap_or_else(|e| e.into_inner());
+    let held = e.kept.lock().unwrap_or_else(|e| e.into_inner());
     let key = e.key.load(Acquire);
     if let Some(kept) = held.as_ref().filter(|k| kept_answers(k, key, generation, Some(words))) {
         touch(&e.used, now);
@@ -1562,35 +1591,10 @@ fn take_entry(r: &Record, make: bool) -> Got {
         Ok(kept) => kept,
         Err(got) => return got,
     };
-    let mut flags = 0;
-    if super::host::is_texture_view(&kept.view) {
-        flags |= TEXTURE;
-    }
-    let new = u64::from(generation | flags) << 32 | u64::from(kept.staged.index);
-    let old = {
-        let mut ranged = crate::contention::lock(&RANGED_ENTRIES, crate::contention::RANGED);
-        let ranged = ranged.get_or_insert_with(Ranged::default);
-        // A change told while it was made (after the stamp) that meets it:
-        // this bind uses it, no other finds it, and it ends now, counted as
-        // moved ([`MOVED`]: the list that takes its word is taken again at
-        // its next bind). (A change told after this look finds it in
-        // `ranged` and clears the key.)
-        if kept.range.is_some_and(|range| SEQ.load(SeqCst) != kept.stamp && met_since(kept.stamp, range)) {
-            moved_now();
-            count(N::MetWhileMade);
-            retire(Ended::Kept(kept.clone()));
-            return Got::Staged(Taken::kept(&kept, Found::Table, true));
-        }
-        match kept.range {
-            Some((start, end)) => ranged.insert(i, generation, start, end),
-            None => ranged.remove(i),
-        };
-        put_kept(e, &mut held, &kept, new, now)
+    let new = match keep_made(e, held, &kept, &RANGED_ENTRIES, i, generation, now) {
+        Ok(new) => new,
+        Err(got) => return got,
     };
-    drop(held);
-    if let Some(old) = old {
-        retire(Ended::Kept(old));
-    }
     // The entry ended while its view was made ([`left`] found its key not
     // yet there): forgotten here.
     if e.generation.load(Acquire) != generation && e.key.compare_exchange(new, 0, AcqRel, Relaxed).is_ok() {
@@ -1729,7 +1733,8 @@ fn make_kept(view: View, key: u64) -> Result<Arc<Kept>, Got> {
     }
     // With the bytes its raw view begins early by, for the slot's entry in
     // the heap's table of shifts.
-    let resource = match super::host::make(&view, at) {
+    let mut whole = None;
+    let resource = match super::host::make_giving(&view, at, &mut whole) {
         Some((resource, shift)) => {
             super::host::write_shift(heap.shifts.as_deref(), heap.base + slot, shift);
             #[cfg(feature = "diagnostics")]
@@ -1768,20 +1773,13 @@ fn make_kept(view: View, key: u64) -> Result<Arc<Kept>, Got> {
         let class = with_mine(|m| memory_class(&m.heap, range));
         count(N::PlacedClass + class);
     }
-    // The bind path's finds (`drawstat::FINDS`): a buffer view's making
-    // finds its copy, and resolving it below again.
-    #[cfg(feature = "diagnostics")]
-    if buffer {
-        use super::host::drawstat;
-        drawstat::add(drawstat::FINDS + drawstat::FIND_KINDS - 1, 1);
-    }
     // The copy the view reads, as `readable` would resolve it now (after
     // `stamp`: a change it does not see comes after), if the memory it was
     // found by lies in `range`, whose changes make the view again (not so
     // for a view that begins past its buffer's end, found by its own
     // range).
     let resolved = match range {
-        Some((start, end)) if buffer => super::host::buffer_copy_by(&view)
+        Some((start, end)) if buffer => super::host::buffer_copy_given(&view, whole)
             .filter(|(_, (at, len))| *at >= start && at.saturating_add((*len).max(1)) <= end)
             .map(|((copy, at, len), _)| (copy.shared(), at, len)),
         _ => None,
@@ -1974,7 +1972,8 @@ impl Mine {
             crate::nullviews::clear();
             crate::nullviews::path(crate::nullviews::PATH_LIST);
         }
-        let Some((resource, shift)) = super::host::make(&view, cpu(heap, slot)) else {
+        let mut whole = None;
+        let Some((resource, shift)) = super::host::make_giving(&view, cpu(heap, slot), &mut whole) else {
             self.slots.push(slot);
             count(N::Refused + refused_kind(&view));
             return Err(Got::Refused(view));
@@ -1984,13 +1983,8 @@ impl Mine {
         if let Some(resource) = &resource {
             crate::host::shown_after_let_go(resource, heap.base + slot, "a staged view");
         }
-        #[cfg(feature = "diagnostics")]
-        {
-            use super::host::drawstat;
-            drawstat::add(drawstat::FINDS + drawstat::FIND_KINDS - 1, 1);
-        }
         // As for a kept view ([`make_kept`]).
-        let resolved = super::host::buffer_copy_by(&view)
+        let resolved = super::host::buffer_copy_given(&view, whole)
             .filter(|(_, (at, len))| *at >= range.0 && at.saturating_add((*len).max(1)) <= range.1)
             .map(|((copy, at, len), _)| (copy.shared(), at, len));
         let framed = Framed {

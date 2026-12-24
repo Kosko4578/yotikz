@@ -62,6 +62,20 @@ pub fn run(l: &Layout, pc: Option<&Pc>) -> Vec<Problem> {
         ));
     }
     if let Some(pc) = pc {
+        if pc.mesh == Some(false) {
+            found.push(problem(
+                true,
+                tf(
+                    "This graphics card ({0}) has no mesh shaders, which the game draws its world with: it cannot run here. It takes an NVIDIA GTX 16 or RTX 20 or newer, or an AMD RX 6000 or newer, with 8 GB.",
+                    &[&pc.card],
+                ),
+            ));
+        } else if pc.intel {
+            found.push(problem(
+                false,
+                tf("Intel graphics ({0}) are not supported: the game crashes on them for now.", &[&pc.card]),
+            ));
+        }
         // A card sold as 8 GB shows about 8,000 MB of its own. A PC's memory is what is installed
         // (`crate::system`), 16,384 MB for 16 GB; where only the part Windows uses is known, that
         // is 14,500 to 15,900 MB of 16 GB, so the line is at 14 GB: 12 GB and less are told.
@@ -199,7 +213,7 @@ mod tests {
     fn a_missing_file_blocks_and_comes_first() {
         let here = scratch("missing");
         let l = Layout::find(&here).unwrap();
-        let small = Pc { card: "card".to_owned(), vram_mb: 4096, ram_mb: 32 * 1024, nvidia: true, amd: false };
+        let small = Pc { card: "card".to_owned(), vram_mb: 4096, ram_mb: 32 * 1024, nvidia: true, ..Pc::default() };
         let found = run(&l, Some(&small));
         assert_eq!(found.iter().filter(|p| p.blocking).count(), NEEDED.len());
         assert!(found[0].blocking && !found.last().unwrap().blocking, "{found:?}");
@@ -216,7 +230,7 @@ mod tests {
             std::fs::write(path, b"").unwrap();
         }
         let l = Layout::find(&here).unwrap();
-        let good = Pc { card: "card".to_owned(), vram_mb: 8188, ram_mb: 15_800, nvidia: true, amd: false };
+        let good = Pc { card: "card".to_owned(), vram_mb: 8188, ram_mb: 15_800, nvidia: true, mesh: Some(true), ..Pc::default() };
         let found: Vec<Problem> = run(&l, Some(&good)).into_iter().filter(|p| !p.text.contains("free on this drive")).collect();
         assert_eq!(found, []);
         assert!(!here.join("logs").join(".write-check").exists());
@@ -250,13 +264,30 @@ mod tests {
         assert_eq!(from_last_log(&format!("{running}{thirty}")), []);
     }
 
+    /// A card without mesh shaders stops the game, one Windows says nothing of does not, and an
+    /// Intel card is only told.
+    #[test]
+    fn a_card_that_cannot_draw_the_world_is_told_before_the_game_starts() {
+        let here = scratch("mesh");
+        let l = Layout::find(&here).unwrap();
+        let found = |intel: bool, mesh: Option<bool>| {
+            let pc = Pc { card: "that card".to_owned(), vram_mb: 8170, ram_mb: 16 * 1024, intel, mesh, ..Pc::default() };
+            run(&l, Some(&pc)).into_iter().filter(|p| p.text.contains("that card")).map(|p| p.blocking).collect::<Vec<_>>()
+        };
+        assert_eq!(found(false, Some(false)), [true]);
+        assert!(found(false, None).is_empty() && found(false, Some(true)).is_empty());
+        assert_eq!(found(true, Some(true)), [false]);
+        assert_eq!(found(true, Some(false)), [true]);
+        let _ = std::fs::remove_dir_all(&here);
+    }
+
     /// A PC of 16 GB whose usable part is some 15 GB is not told it has too little; one of 12 GB is.
     #[test]
     fn sixteen_gigabytes_are_enough_whatever_windows_keeps() {
         let here = scratch("memory");
         let l = Layout::find(&here).unwrap();
         let told = |ram_mb: u64| {
-            let pc = Pc { card: "card".to_owned(), vram_mb: 8188, ram_mb, nvidia: true, amd: false };
+            let pc = Pc { card: "card".to_owned(), vram_mb: 8188, ram_mb, nvidia: true, ..Pc::default() };
             run(&l, Some(&pc)).iter().any(|p| p.text.contains("GB of RAM"))
         };
         assert!(!told(16 * 1024) && !told(15_250) && !told(14_600));

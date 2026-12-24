@@ -7,7 +7,7 @@
 
 use std::time::{Duration, Instant};
 
-use yotikz_game::settings::{Category, Page, When};
+use yotikz_game::settings::{Category, Page, When, help};
 use yotikz_gpu::overlay::{self, MenuItem, MenuView, Tone};
 
 use super::{Pick, QUEUED, State, file, save, state};
@@ -38,6 +38,10 @@ pub(super) struct Menu {
     /// While a value is being chosen: its index in the option's picks
     /// (0 the default).
     edit: Option<usize>,
+    /// The option whose "?" the mouse is on, and the one whose "?" was clicked (its bubble
+    /// stays), by their rows.
+    hover: Option<usize>,
+    pinned: Option<usize>,
     /// What was held at the last poll.
     held: u32,
     /// The direction repeating and when it repeats next.
@@ -112,7 +116,12 @@ pub fn input(held: u32, anything: bool) -> bool {
         _ => {}
     }
     if act != 0 {
-        act_on(s, act);
+        // Back closes a clicked bubble first; any other key goes on without it.
+        let bubble = s.menu.pinned.is_some();
+        (s.menu.hover, s.menu.pinned) = (None, None);
+        if !(bubble && act == BACK) {
+            act_on(s, act);
+        }
         if s.menu.open {
             show(s);
         }
@@ -136,7 +145,8 @@ pub enum Mouse {
     Wheel(i32),
 }
 
-/// The menu's answer to `event`: pointing changes nothing; a click on a tab shows its
+/// The menu's answer to `event`: pointing at an option's "?" shows its explanation in a bubble
+/// while the mouse is on it, and a click on the "?" keeps it until the next click; a click on a tab shows its
 /// category; a click on an option picks it and opens its values, which the wheel then goes
 /// through, nothing set until a click on it again (or Enter) sets the value; a click on
 /// another option while one is open leaves it as it was; a right click goes back; the wheel
@@ -150,27 +160,50 @@ pub fn mouse(event: Mouse) -> bool {
     let page = s.menu.page;
     let editing = s.menu.edit.is_some();
     let act = match event {
-        Mouse::Move(_) => return true,
-        Mouse::Click(norm) => match overlay::menu_hit(norm) {
-            Some(overlay::MenuHit::Tab(i)) if i < PAGES.len() => {
+        Mouse::Move(norm) => {
+            let on = match overlay::menu_hit(norm) {
+                Some(overlay::MenuHit::Help(i)) => Some(i),
+                _ => None,
+            };
+            if s.menu.hover != on {
+                s.menu.hover = on;
+                show(s);
+            }
+            return true;
+        }
+        Mouse::Click(norm) => match (overlay::menu_hit(norm), s.menu.pinned.take()) {
+            (Some(overlay::MenuHit::Help(i)), was) => {
+                s.menu.pinned = Some(i).filter(|_| was != Some(i));
+                0
+            }
+            // A click elsewhere on the menu, or off it, puts a kept bubble away.
+            (Some(overlay::MenuHit::Panel) | None, Some(_)) => 0,
+            (Some(overlay::MenuHit::Tab(i)), _) if i < PAGES.len() => {
                 s.menu.edit = None;
+                s.menu.hover = None;
                 s.menu.page = i;
                 0
             }
-            Some(overlay::MenuHit::Row(i)) if editing && s.menu.cursor[page] == i => CONFIRM,
-            Some(overlay::MenuHit::Row(i)) => {
+            (Some(overlay::MenuHit::Row(i)), _) if editing && s.menu.cursor[page] == i => CONFIRM,
+            (Some(overlay::MenuHit::Row(i)), _) => {
                 s.menu.edit = None;
                 s.menu.cursor[page] = i;
                 CONFIRM
             }
             _ => return true,
         },
+        Mouse::Back if s.menu.pinned.is_some() => {
+            s.menu.pinned = None;
+            0
+        }
         Mouse::Back => BACK,
         Mouse::Wheel(n) if n > 0 => if editing { LEFT } else { UP },
         Mouse::Wheel(n) if n < 0 => if editing { RIGHT } else { DOWN },
         Mouse::Wheel(_) => return true,
     };
     if act != 0 {
+        // (what the mouse is on may have moved under it)
+        (s.menu.hover, s.menu.pinned) = (None, None);
         act_on(s, act);
     }
     if s.menu.open {
@@ -184,6 +217,7 @@ fn close(s: &mut State) {
     s.menu.edit = None;
     s.menu.repeat = None;
     s.menu.note = None;
+    (s.menu.hover, s.menu.pinned) = (None, None);
     s.menu.swallow = true;
     overlay::hide();
 }
@@ -295,7 +329,13 @@ fn show(s: &State) {
                 (None, Some(e)) => opt.text(pick(e)).to_string(),
                 (None, None) => opt.text(opt.wanted).to_string(),
             };
-            MenuItem { label: opt.def.label.to_owned(), value, fixed: opt.env.is_some(), untested: opt.def.page == Page::Untested }
+            let untested = opt.def.page == Page::Untested;
+            let help = format!(
+                "{}{}",
+                help(opt.def.key).unwrap_or(opt.def.about),
+                if untested { "\nIts effect on this PC was not verified." } else { "" }
+            );
+            MenuItem { label: opt.def.label.to_owned(), value, fixed: opt.env.is_some(), untested, help }
         })
         .collect();
     let selected = list.get(at).map(|&o| &s.opts[o]);
@@ -337,6 +377,7 @@ fn show(s: &State) {
         category: page,
         rows,
         cursor: at,
+        help: s.menu.pinned.or(s.menu.hover),
         editing: s.menu.edit.is_some(),
         about,
         effect,

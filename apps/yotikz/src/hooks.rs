@@ -856,7 +856,9 @@ extern "system" fn phase_invoke(phase: usize) -> u64 {
     let _zone = yotikz_tracy::Zone::named(names.map_or("title records a phase", |n| n.1));
     let before = yotikz_hle::cardzones::title_records(names.map(|n| n.0));
     let phase_before = yotikz_hle::cardzones::title_phase(id);
+    crate::phasesampler::phase(id, true);
     let result = original(phase);
+    crate::phasesampler::phase(id, false);
     yotikz_hle::cardzones::title_phase(phase_before);
     yotikz_hle::cardzones::title_records(before);
     phase_delay(id);
@@ -903,6 +905,7 @@ pub fn render_phases(blake3_hex: &str, base: usize) {
         return;
     };
     PHASE_ID.store(phases.id, Ordering::Relaxed);
+    crate::sampler::TITLE.store(base, Ordering::Release);
     let _ = PHASE_NAMES.set(
         (0..256u32)
             .map(|id| -> (&'static str, &'static str) {
@@ -967,7 +970,12 @@ extern "system" fn ingame_ticking(state: usize) -> usize {
     // SAFETY: the function as it was; its caller passes the state alone.
     let original: extern "system" fn(usize) -> usize = unsafe { std::mem::transmute(INGAME_TICK.load(Ordering::Acquire)) };
     yotikz_hle::reflex::tick_begin();
-    let result = original(state);
+    crate::phasesampler::tick(true);
+    let result = {
+        let _zone = yotikz_tracy::zone!("title: the update thread's tick");
+        original(state)
+    };
+    crate::phasesampler::tick(false);
     yotikz_hle::reflex::tick_end();
     result
 }
@@ -1029,17 +1037,20 @@ pub fn reflex(blake3_hex: &str, base: usize) {
 /// holding it.
 static GLOBAL_TABLE_BINDS: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
 static GLOBAL_TABLE_WRITTEN: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
-static GLOBAL_TABLE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// A lock for each block (one for all of them, a thread at a block's first
+/// bind waited for those at other blocks': 1.6 % of the recording threads'
+/// time in a town, most of it where the frame's first phases begin together).
+static GLOBAL_TABLE_LOCKS: [std::sync::Mutex<()>; 512] = [const { std::sync::Mutex::new(()) }; 512];
 static GLOBAL_TABLE_COUNTS: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
 thread_local! {
-    /// This thread is inside a bind that holds the lock (a block's setter
-    /// may bind another block).
-    static GLOBAL_TABLE_INSIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The blocks whose lock this thread holds, by their place in
+    /// [`GLOBAL_TABLE_LOCKS`] (a block's setter may bind another block).
+    static GLOBAL_TABLE_INSIDE: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// In place of `desc_global_table_bind_gfx_q(context, block)` and
 /// `desc_global_table_bind_compute_q(context, block)`: the function, with
-/// one thread at a time in it while the block's byte says its table is not
+/// one thread at a time in it for a block while the block's byte says its table is not
 /// written this frame. The first thread rewrites the table and sets the
 /// byte; the others wait, find the byte set and bind the address alone, so
 /// no thread rewrites a table that another already records draws from
@@ -1053,6 +1064,11 @@ thread_local! {
 /// every rewrite; the layer reads them as each draw is recorded
 /// (`yotikz_gpu` `table_lists`), where a draw on one thread met another
 /// thread's rewrite and read that entry as null for one frame.
+///
+/// A block bound inside another's bind takes its own lock behind it. No two
+/// threads can wait for each other so: a block bound, however deep, inside
+/// its own bind would find its byte clear and go round for good, so the
+/// title's blocks bind each other in one direction.
 fn global_table_bound<const N: usize>(context: u64, block: u64) -> u64 {
     // SAFETY: the function as it was, two integer arguments.
     let original: extern "system" fn(u64, u64) -> u64 =
@@ -1061,10 +1077,11 @@ fn global_table_bound<const N: usize>(context: u64, block: u64) -> u64 {
     let written = index < GLOBAL_TABLE_WRITTEN[1].load(Ordering::Relaxed)
         // SAFETY: the title's array of a byte per block, in its image.
         && unsafe { ((GLOBAL_TABLE_WRITTEN[0].load(Ordering::Relaxed) + index) as *const u8).read_volatile() } & 1 != 0;
-    if written || GLOBAL_TABLE_INSIDE.get() {
+    let place = index % GLOBAL_TABLE_LOCKS.len();
+    if written || GLOBAL_TABLE_INSIDE.with_borrow(|inside| inside.contains(&place)) {
         return original(context, block);
     }
-    let held = match GLOBAL_TABLE_LOCK.try_lock() {
+    let held = match GLOBAL_TABLE_LOCKS[place].try_lock() {
         Ok(held) => held,
         Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
         Err(std::sync::TryLockError::WouldBlock) => {
@@ -1076,13 +1093,13 @@ fn global_table_bound<const N: usize>(context: u64, block: u64) -> u64 {
                     GLOBAL_TABLE_COUNTS[0].load(Ordering::Relaxed) + 1
                 );
             }
-            GLOBAL_TABLE_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+            GLOBAL_TABLE_LOCKS[place].lock().unwrap_or_else(|e| e.into_inner())
         }
     };
     GLOBAL_TABLE_COUNTS[0].fetch_add(1, Ordering::Relaxed);
-    GLOBAL_TABLE_INSIDE.set(true);
+    GLOBAL_TABLE_INSIDE.with_borrow_mut(|inside| inside.push(place));
     let result = original(context, block);
-    GLOBAL_TABLE_INSIDE.set(false);
+    GLOBAL_TABLE_INSIDE.with_borrow_mut(|inside| inside.pop());
     drop(held);
     result
 }
@@ -1966,6 +1983,44 @@ pub fn rain_height_range(blake3_hex: &str, base: usize) {
                 site.rva
             ),
         }
+    }
+}
+
+static INTERFACE_FILE: AtomicUsize = AtomicUsize::new(0);
+
+/// In place of the interface library's name for a file: the title's own,
+/// then the button icons' file is given ours (`yotikz_hle::button_icons`).
+extern "system" fn interface_file_named(this: usize, out: *const usize, asked: usize) {
+    // SAFETY: what the detour stored before this could be reached: the title's function, with
+    // its own arguments.
+    unsafe {
+        let own: extern "system" fn(usize, *const usize, usize) = std::mem::transmute(INTERFACE_FILE.load(Ordering::Acquire));
+        own(this, out, asked);
+    }
+    // SAFETY: the string the function has just written: a pointer with two bits of its own, its
+    // text, ended by a zero, 12 bytes on.
+    unsafe {
+        let text = (out.read() & !3) + 12;
+        if let Ok(name) = std::ffi::CStr::from_ptr(text as *const std::ffi::c_char).to_str() {
+            yotikz_hle::button_icons::file_given(name);
+        }
+    }
+}
+
+/// Detours the interface library's name for a file in the image at `base`,
+/// if it is a build we have it for. Call before the title runs.
+pub fn interface_file(blake3_hex: &str, base: usize) {
+    let Some(f) = yotikz_game::hooks::hooks(blake3_hex).and_then(|h| h.interface_file.as_ref()) else {
+        tracing::warn!("hook: none for this build (interface files): the button icons are the title's own");
+        return;
+    };
+    // SAFETY: the table is for this exact image (its hash), mapped at `base`, and no title code
+    // runs yet.
+    match unsafe {
+        yotikz_loader::detour(base + f.rva, f.entry, f.rip_relative, interface_file_named as *const () as usize, &INTERFACE_FILE)
+    } {
+        Ok(()) => tracing::debug!("hook: the interface library's file names at title+{:#x}", f.rva),
+        Err(e) => tracing::warn!("hook: the interface library's file names at title+{:#x} not placed: {e}; the button icons are the title's own", f.rva),
     }
 }
 

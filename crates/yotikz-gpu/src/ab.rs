@@ -69,7 +69,9 @@ pub(crate) fn code(hash: &str, stage: &str) -> Option<&'static [u8]> {
     files().get(&(hash.to_owned(), stage.to_owned())).map(Vec::as_slice)
 }
 
-/// Whether this frame runs the folder's code.
+/// Whether this frame runs the folder's code: every other one, or the turns of
+/// `shaderab` (`YOTIKZ_TURNS`).
 pub(crate) fn second() -> bool {
-    crate::frame::current() % 2 == 1
+    use crate::turns::{Way, on, takes};
+    if takes(Way::ShaderAb) { on(Way::ShaderAb) } else { crate::frame::current() % 2 == 1 }
 }

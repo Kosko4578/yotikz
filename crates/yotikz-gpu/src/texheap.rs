@@ -58,6 +58,7 @@ unsafe extern "C" {
         saved: *mut u64,
     ) -> HRESULT;
     fn yotikz_d3d12ma_bytes(heaps: *mut c_void, all: *mut u64, taken: *mut u64);
+    fn yotikz_d3d12ma_heap_of(texture: *mut c_void, bytes: *mut u64) -> *mut c_void;
     fn yotikz_d3d12ma_blocks(heaps: *mut c_void, count: *mut u64, bytes: *mut u64);
 }
 
@@ -160,6 +161,15 @@ pub(crate) fn texture(
     crate::made::at("texture placed in a heap", bytes);
     // SAFETY: a reference the call gave us.
     Some(unsafe { ID3D12Resource::from_raw(texture) })
+}
+
+/// The heap `texture` has its piece in, as a name for it, and the piece's
+/// bytes; `None` for a texture not placed by [`texture`].
+pub(crate) fn heap_of(texture: &ID3D12Resource) -> Option<(usize, u64)> {
+    let mut bytes = 0;
+    // SAFETY: a live texture; the out pointer is ours.
+    let heap = unsafe { yotikz_d3d12ma_heap_of(texture.as_raw(), &mut bytes) };
+    (!heap.is_null()).then_some((heap as usize, bytes))
 }
 
 /// The bytes of the heaps on the card and, of them, those in pieces taken

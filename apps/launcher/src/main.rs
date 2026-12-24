@@ -355,6 +355,19 @@ impl App {
         {
             self.tell(Note::Warn, e);
         }
+        // An AMD card's: once, the game's own quality and AMD's own waves (the options file of
+        // every version before had the waves of 32, written there by the launcher).
+        if self.game == GameState::Found && self.pc.as_ref().is_some_and(|p| p.amd) {
+            match system::lift_amd(&self.layout.data(), Path::new(&self.options.game_dir)) {
+                Ok(true) => {
+                    self.options.amd_compatibility = false;
+                    self.options.frame_generation = false;
+                    self.save();
+                }
+                Ok(false) => {}
+                Err(e) => self.tell(Note::Warn, e),
+            }
+        }
     }
 }
 
@@ -371,6 +384,8 @@ fn start() -> Result<(), String> {
         .ok()
         .and_then(|p| p.parent().map(Path::to_path_buf))
         .ok_or("The app's own folder could not be found.")?;
+    // An update a power cut stopped is undone before anything of it is used.
+    update::restore(&here);
     let layout =
         Layout::find(&here).ok_or_else(|| format!("yotikz.exe is missing: it goes in bin\\ beside the app ({}).", here.display()))?;
     let options_text = std::fs::read_to_string(layout.options()).unwrap_or_default();
@@ -427,6 +442,17 @@ fn start() -> Result<(), String> {
     *APP.lock().unwrap_or_else(|e| e.into_inner()) = Some(state);
     // Whether a newer Yotikz is out, for the Update tab.
     look_for_update();
+    // What the update that made this version left: the version before, once its launcher has closed.
+    std::thread::spawn(|| {
+        let here = app(|a| a.layout.here.clone());
+        if update::tidy(&here) {
+            app(|a| {
+                a.absent_now();
+                a.check_now();
+            });
+            repaint();
+        }
+    });
     // The PC, then NVIDIA's driver setting, then (the first time) the questions.
     std::thread::spawn(|| {
         let pc = system::pc();
@@ -452,11 +478,18 @@ fn start() -> Result<(), String> {
             (a.first_start, a.layout.here.clone())
         });
         repaint();
-        if first {
-            // A new version unpacked into a folder of its own: an earlier one to bring everything from.
-            let earlier = transfer::find(&here);
-            app(|a| a.earlier_found = Some(earlier));
-            post(FIRST_QUESTIONS, 0, 0);
+        // A new version unpacked into a folder of its own: an earlier one to bring everything from.
+        // Asked again at each start until there is a save here: a player who closed the question
+        // had no saves in the new version, and nothing said where they were.
+        if first || !transfer::holds_saves(&here.join("data")) {
+            let mut earlier = transfer::find(&here);
+            if !first {
+                earlier.retain(|e| transfer::holds_saves(&e.dir.join("data")));
+            }
+            if first || !earlier.is_empty() {
+                app(|a| a.earlier_found = Some(earlier));
+                post(FIRST_QUESTIONS, 0, 0);
+            }
         }
     });
     // The background picture, if one was chosen.
@@ -544,9 +577,8 @@ fn look_for_update() {
     });
 }
 
-/// The Update tab's button: with a newer version found, downloads it beside this install,
-/// starts it (it offers to bring everything from here) and closes this launcher; else looks
-/// again.
+/// The Update tab's button: with a newer version found, downloads it, puts it in place of this
+/// one, starts it and closes this launcher; else looks again.
 fn update_clicked() {
     let newer = app(|a| a.update_latest.clone().filter(|l| update::newer(&l.version, intro::RELEASE)));
     let Some(latest) = newer else {
@@ -733,15 +765,22 @@ fn offer_transfer(hwnd: HWND, earlier: &[transfer::Earlier], saves_too: bool) ->
         )
     } else {
         tf(
-            "Update from your earlier Yotikz?\n\n{0}\nlast used {1}.\n\nEverything it kept comes into this new version: its options, saves and game settings, key bindings, background, DLSS and FSR (copied), and its caches (moved, so the shaders are not prepared again).",
+            "Update from your earlier Yotikz?\n\n{0}\nlast used {1}.\n\nEverything it kept comes into this new version: its options, saves and game settings, key bindings, mods, background, DLSS and FSR, and its caches (so the shaders are not prepared again).\n\nThe earlier version is then deleted, to free its space.",
             &[&e.dir.display(), &saves::age(e.used)],
         )
     };
     let answer = if saves_too { ask_three(hwnd, &ask) } else { message(hwnd, &ask, MB_ICONQUESTION) };
     match answer {
         IDYES => {
-            let (kind, note) = do_transfer(&e.dir);
-            app(|a| a.tell(kind, note));
+            match do_transfer(&e.dir) {
+                Ok(note) => {
+                    app(|a| a.tell(Note::Done, note));
+                    if !saves_too {
+                        delete_earlier(hwnd, earlier);
+                    }
+                }
+                Err(why) => app(|a| a.tell(Note::Warn, why)),
+            }
             Some(true)
         }
         IDNO => Some(false),
@@ -750,13 +789,51 @@ fn offer_transfer(hwnd: HWND, earlier: &[transfer::Earlier], saves_too: bool) ->
     }
 }
 
+/// After everything came from the first of `earlier` (which the question said is then deleted):
+/// deletes it, and the others too if the player agrees, on a thread of its own
+/// ([`transfer::retire`]: no save goes before it is here).
+fn delete_earlier(hwnd: HWND, earlier: &[transfer::Earlier]) {
+    let here = app(|a| a.layout.here.clone());
+    let may = |e: &&transfer::Earlier| transfer::may_retire(&e.dir, &here);
+    let mut gone: Vec<PathBuf> = earlier.iter().take(1).filter(may).map(|e| e.dir.clone()).collect();
+    let others: Vec<PathBuf> = earlier.iter().skip(1).filter(may).map(|e| e.dir.clone()).collect();
+    if !others.is_empty() {
+        let list: Vec<String> = others.iter().map(|d| d.display().to_string()).collect();
+        let ask = tf(
+            "Other earlier versions of Yotikz are on this PC:\n\n{0}\n\nDelete them too, to free their space? Their saves are first copied into the old-saves folder of this version.",
+            &[&list.join("\n")],
+        );
+        if message(hwnd, &ask, MB_ICONQUESTION) == IDYES {
+            gone.extend(others);
+        }
+    }
+    if gone.is_empty() {
+        return;
+    }
+    std::thread::spawn(move || {
+        let (mut freed, mut failed) = (0, None);
+        for dir in &gone {
+            match transfer::retire(dir, &here) {
+                Ok(bytes) => freed += bytes,
+                Err(why) => failed = Some(tf("{0} could not be deleted: {1}", &[&dir.display(), &why])),
+            }
+        }
+        app(|a| match failed {
+            Some(why) => a.tell(Note::Warn, why),
+            None => a.tell(Note::Done, tf("The earlier version was deleted: {0} MB freed. Your saves are here.", &[&(freed >> 20)])),
+        });
+        repaint();
+    });
+}
+
 /// Brings everything from the install at `from` ([`transfer`]) and takes it up: the options read
-/// again, the libraries and the check seen again, the background shown. The note to show.
-fn do_transfer(from: &Path) -> (Note, String) {
+/// again, the libraries and the check seen again, the background shown. The note to show, or why
+/// nothing came.
+fn do_transfer(from: &Path) -> Result<String, String> {
     let here = app(|a| a.layout.here.clone());
     let done = match transfer::transfer(from, &here, &saves::stamp()) {
         Ok(done) => done,
-        Err(e) => return (Note::Warn, tf("Nothing could be brought from {0}: {1}", &[&from.display(), &e])),
+        Err(e) => return Err(tf("Nothing could be brought from {0}: {1}", &[&from.display(), &e])),
     };
     app(|a| {
         if done.options
@@ -806,7 +883,7 @@ fn do_transfer(from: &Path) -> (Note, String) {
     }
     let skipped =
         if done.skipped.is_empty() { String::new() } else { format!(" {}", tf("Not brought: {0}.", &[&done.skipped.join("; ")])) };
-    (Note::Done, tf("Brought from {0}: {1}.", &[&from.display(), &brought.join(", ")]) + &skipped)
+    Ok(tf("Brought from {0}: {1}.", &[&from.display(), &brought.join(", ")]) + &skipped)
 }
 
 /// `path` from the title's data folder on (`<title>\saves-before-import-...`).
@@ -960,6 +1037,9 @@ fn play(hwnd: HWND) {
                     let quick = failed && began.elapsed() < FAILED_START;
                     // The card reset during the run: the next start is without frame generation.
                     let reset = app(|a| play::note_device_removed(&a.layout));
+                    if failed || reset {
+                        app(|a| play::keep_crash_log(&a.layout));
+                    }
                     app(|a| {
                         a.running = false;
                         a.check_now();
@@ -1249,11 +1329,14 @@ fn report_body(a: &App) -> String {
     let pc = a.pc.as_ref();
     let mut body = format!(
         "**What happened**\n\n(What you did, what you saw, and when.)\n\n**This PC**\n\n\
-         - Yotikz {}\n- Graphics card: {}\n- Video memory: {} MB\n- Memory: {} MB\n- Driver setting: {:?}\n\n\
+         - Yotikz {}\n- Graphics card: {}\n- Card's driver: {}\n- Mesh shaders: {}\n- Video memory: {} MB\n- Memory: {} MB\n\
+         - Driver setting: {:?}\n\n\
          **Settings**\n\n- Console: {}\n- Output size: {}\n- Frame-rate cap: {}\n- Texture budget: {}\n\
          - Frame generation at start: {}\n- Display: {}\n- Missing libraries: {}\n\n",
         intro::RELEASE,
         pc.map_or("?", |p| p.card.as_str()),
+        pc.map(|p| p.driver.as_str()).filter(|d| !d.is_empty()).unwrap_or("?"),
+        pc.and_then(|p| p.mesh).map_or("?", |m| if m { "yes" } else { "no" }),
         pc.map_or(0, |p| p.vram_mb),
         pc.map_or(0, |p| p.ram_mb),
         a.driver,
@@ -1415,6 +1498,9 @@ fn set_background(chosen: PathBuf) {
 fn first_questions(hwnd: HWND) {
     let earlier = app(|a| a.earlier_found.take().unwrap_or_default());
     let updated = offer_transfer(hwnd, &earlier, false) == Some(true);
+    if !app(|a| a.first_start) {
+        return;
+    }
     start_intro(hwnd, if updated { intro::Kind::News } else { intro::Kind::Welcome }, true);
 }
 

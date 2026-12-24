@@ -1,17 +1,50 @@
 <p align="center"><img src="https://raw.githubusercontent.com/Kosko4578/yotikz/main/.github/logo.png" alt="Yotikz" width="110"></p>
 
-**v4.1.1: frame rate fixed on 8 GB cards.**
+**v4.2: a cleaner picture, steadier frames, and updates that keep your saves where they are.**
 
 **Download** `yotikz-<version>-windows-x64.zip`, unpack it anywhere, start `Yotikz.exe` and
 press PLAY. You need your own copy of the game. The first start prepares the game's shaders
 (15 to 30 minutes, the progress at the top of the screen); later starts take under a minute.
 
-**Updating from v2.14 or later:** open the launcher's **Update** tab and click **Update to 4.1.1**;
-no shader changed, so nothing is prepared again. **From v2.13 or older:** unpack the new version
-into a new folder and start it: it finds your earlier Yotikz and offers to bring everything over
-(the shaders are translated again once, about ten minutes).
+**Updating:** open the launcher's **Update** tab and click **Update to 4.2**. The old launcher puts
+it into a new folder beside the old one: answer **Yes** when it offers to bring everything over. The
+earlier version is then deleted, once your saves have been read again in the new one. **Make your
+desktop shortcut again, this once:** from v4.2 on, updates stay in the same folder.
 
-## Fixed in v4.1.1: the frame rate on 8 GB cards
+## New in v4.2
+
+- **Cleaner sun shadows:** the game drew the sun's soft shadows for half of the pixels, in a
+  checkerboard, and Yotikz now has it draw them all: less grain on their edges, for no
+  measurable frame rate. The settings Yotikz writes for 8 GB cards had them at low; they are at the
+  game's own, medium, again.
+- **Sharper roads, floors and walls:** 16x texture filtering by default (the game's own is 4x to
+  8x). F10, Texture filtering.
+- **Steadier, and slightly faster:** the threads that record the game's draws run at the priority of
+  its workers: 28.8 frames a second instead of 27.7, on and off in turns within one play session
+  (RTX 4060, 1080p). Where the processor limits, frames are shown at more even intervals (F10,
+  Smooth frame pacing).
+- **Safer updates:** from this version on, an update goes into the same folder: saves, options,
+  shaders and mods do not move, your shortcut stays good, and an update that fails is undone.
+- **PlayStation button icons** in the game's prompts, for a PlayStation controller.
+- **Every F10 option explained:** point at the **?** next to it.
+- **AMD cards:** the game's own quality settings, AMD's own form of the shaders and less overhead.
+  Some RX 6000 cards still crash at the start; we are working on it.
+- **The launcher says if a graphics card cannot run the game,** and keeps the log of a run that
+  crashed (`logs\play-crash.log`) when the game is started again.
+
+Nothing is prepared again after updating from v2.14 or later, on an NVIDIA card. On an AMD card
+the shaders are translated again once.
+
+## Measured
+
+A play session of 12 minutes 30 (23,611 frames, no crash) on an RTX 4060 8 GB, Ryzen 5 7600X, 16 GB
+of RAM, 1080p, DLSS balanced, Series S mode, ultra textures, high reflections and mirrors, no frame
+generation: **31.4 frames a second on
+average**, about 30 in a busy town, 1% low about 19, 7.0 GB of video memory at most.
+
+# From v4.1.1
+
+## The frame rate on 8 GB cards
 
 - **The card's memory no longer overflows.** Since v4.0 the game could stay a whole gigabyte past
   what Windows gives it on the card (6.9 GB in use of 5.9 GB, on an RTX 5060), which cost up to

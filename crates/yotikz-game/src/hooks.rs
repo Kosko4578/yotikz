@@ -1193,6 +1193,12 @@ pub struct Hooks {
     pub video_planes: Option<VideoPlanes>,
     pub heap_events: Option<HeapEvents>,
     pub rain_height_range: Option<RainHeightRange>,
+    /// The interface library's name for a file it is asked for:
+    /// `(this, out: *mut string, asked)`. Every interface file goes through
+    /// it before it is read; one the title has in memory comes out as
+    /// `memory:$<address>,<size>,...`. A string is a pointer, two low bits
+    /// its own, to its text 12 bytes on.
+    pub interface_file: Option<Function>,
     pub speech: Option<Speech>,
     /// Offsets in the image of `mov r8d, 10h` (`41 B8 10 00 00 00`), the
     /// alignment each function that uploads a constant buffer passes to
@@ -1865,6 +1871,8 @@ const HOOKS: &[Hooks] = &[Hooks {
         draw_record_at: 0x60,
         draw_record: 92,
     }),
+    // push r15, r14, rsi.
+    interface_file: Some(Function { rva: 0x1A3_0040, entry: &[0x41, 0x57, 0x41, 0x56, 0x56], rip_relative: &[] }),
     rain_height_range: Some(RainHeightRange {
         // push rsi, rdi; sub rsp, 38h.
         prepare: Function { rva: 0x200_E050, entry: &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x38], rip_relative: &[] },

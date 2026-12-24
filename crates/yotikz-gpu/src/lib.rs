@@ -17,6 +17,10 @@
 
 mod submitzones;
 mod ab;
+mod boost;
+mod switches;
+mod tally;
+mod turns;
 pub mod framewaits;
 #[cfg(feature = "aftermath")]
 mod aftermath;
@@ -33,7 +37,9 @@ mod sparse;
 pub mod cardmem;
 mod hostmem;
 mod poolheap;
+mod feedlater;
 pub mod heapfeed;
+mod heappass;
 /// What ends the host's render passes, counted.
 #[cfg(feature = "diagnostics")]
 mod passes;
@@ -73,6 +79,7 @@ pub mod fence;
 pub mod frame;
 mod finals;
 pub mod cardzones;
+mod bus;
 mod contention;
 mod fillclose;
 mod formatviews;
@@ -84,11 +91,14 @@ pub mod list;
 mod loopreport;
 pub mod object;
 pub mod overlay;
+pub mod pace;
 pub mod pipeline;
 mod primitive;
 pub mod query;
 pub mod queue;
 mod queues;
+mod submitter;
+mod tape;
 pub mod reflex;
 pub mod streamline;
 pub mod regions;
@@ -96,7 +106,7 @@ pub mod resource;
 pub mod root;
 pub mod rootsize;
 mod rt;
-mod sampler;
+pub mod sampler;
 pub mod shader_cache;
 pub mod shader_replace;
 pub mod sharpen;
@@ -130,8 +140,9 @@ pub mod wcdemand;
 mod writers;
 
 pub use host::{alt_enter, on_every_report, on_failure, on_frame_thread, on_report, on_window_input, window_input};
-pub use hostmem::title_wc_heap;
+pub use hostmem::{room_for_reset, title_wc_heap};
 pub use titleviews::title_memory_view;
+pub use turns::options_given_by;
 /// For the runtime's changes of mapping (`yotikz-hle` xmem): `f`, a call
 /// that maps (`unmap` false) or takes away (true) a view of title memory,
 /// timed with our own memory-map calls in diagnostics builds.

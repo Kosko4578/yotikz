@@ -433,6 +433,10 @@ pub(crate) struct Hosted {
     /// The texture and its bytes on the card, once made; `None` inside:
     /// the host had no memory for it.
     made: OnceLock<Option<(ID3D12Resource, u64)>>,
+    /// The heap its piece is in, the piece's bytes and whether it is one on
+    /// 4 KiB, once made (`crate::texheap::heap_of`, asked once: it is not
+    /// free).
+    heap: OnceLock<(usize, u64, bool)>,
     /// The kind of event that made it (not [`AGAIN`]), or [`MIP_HANDLE`].
     kind: usize,
     /// It has had a drain: it is in the shader-read state.
@@ -513,6 +517,7 @@ impl Hosted {
             desc,
             title: shape.desc,
             made: OnceLock::new(),
+            heap: OnceLock::new(),
             kind,
             ready: AtomicBool::new(false),
             sent: AtomicU64::new(0),
@@ -605,6 +610,9 @@ impl Hosted {
                 sized[1].fetch_add(bytes, Relaxed);
                 MADE[self.kind].fetch_add(1, Relaxed);
                 MADE_BY[by as usize].fetch_add(1, Relaxed);
+                if let Some((heap, piece)) = crate::texheap::heap_of(&texture) {
+                    let _ = self.heap.set((heap, piece, made.Alignment == 4096));
+                }
                 Some((texture, bytes))
             })
             .as_ref()
@@ -619,6 +627,12 @@ impl Hosted {
     /// Its bytes on the card, if it was made.
     pub(crate) fn bytes(&self) -> Option<u64> {
         self.made.get()?.as_ref().map(|(_, bytes)| *bytes)
+    }
+
+    /// The heap its piece is in (a name for it), the piece's bytes and
+    /// whether it is one on 4 KiB, if it was made in one.
+    pub(crate) fn heap(&self) -> Option<(usize, u64, bool)> {
+        self.heap.get().copied()
     }
 
     /// The host had no memory for it (it never will).
@@ -1050,7 +1064,10 @@ impl Queue {
     fn cut(&mut self, len: u64, made: Option<Made>) -> Result<(Cut, Option<Made>), Want> {
         if len > OWN_UPLOAD {
             return match made {
-                Some(Made::Own(buffer, data)) => Ok(((buffer, 0, data), None)),
+                Some(Made::Own(buffer, data)) => {
+                    crate::bus::sent(crate::bus::By::Textures, len);
+                    Ok(((buffer, 0, data), None))
+                }
                 _ => Err(Want::Own(len)),
             };
         }
@@ -1064,6 +1081,7 @@ impl Queue {
             made
         };
         let a = self.arena.as_mut().ok_or(Want::Arena)?;
+        crate::bus::sent(crate::bus::By::Textures, len);
         let at = a.used;
         a.used += len;
         // SAFETY: inside the arena's mapping (`ARENA` bytes).

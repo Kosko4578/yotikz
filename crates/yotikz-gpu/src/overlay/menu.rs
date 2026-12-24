@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT};
+use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED, D2D1_PIXEL_FORMAT};
 use windows::Win32::Graphics::Direct2D::{
     D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_FACTORY_TYPE_MULTI_THREADED,
     D2D1_RENDER_TARGET_PROPERTIES, D2D1_ROUNDED_RECT, D2D1CreateFactory, ID2D1Factory, ID2D1RenderTarget,
@@ -24,18 +24,22 @@ use windows::Win32::Graphics::Imaging::{
     CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICImagingFactory, WICBitmapCacheOnLoad, WICBitmapLockRead,
     WICRect,
 };
-use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoIncrementMTAUsage, CoInitializeEx};
 use windows::core::{HSTRING, w};
+
+use windows_numerics::Vector2;
 
 use super::{MenuHit, MenuView, Picture, Tone};
 
 /// Where the last drawing put what a click picks, in its own pixels: the tabs, the rows shown
-/// (by index), and the picture's size.
+/// (by index), their "?", the bubble if one shows, and the picture's size.
 #[derive(Default, Clone)]
 pub(super) struct Layout {
     pub size: [f32; 2],
     pub tabs: Vec<[f32; 4]>,
     pub rows: Vec<(usize, [f32; 4])>,
+    pub help: Vec<(usize, [f32; 4])>,
+    pub bubble: Option<[f32; 4]>,
 }
 
 pub(super) static LAYOUT: Mutex<Option<Layout>> = Mutex::new(None);
@@ -45,6 +49,13 @@ pub(super) fn hit(at: [f32; 2]) -> Option<MenuHit> {
     let layout = LAYOUT.lock().unwrap_or_else(|e| e.into_inner());
     let l = layout.as_ref()?;
     let inside = |r: &[f32; 4]| at[0] >= r[0] && at[0] < r[2] && at[1] >= r[1] && at[1] < r[3];
+    // The bubble covers what is under it.
+    if l.bubble.as_ref().is_some_and(inside) {
+        return Some(MenuHit::Panel);
+    }
+    if let Some(&(i, _)) = l.help.iter().find(|(_, r)| inside(r)) {
+        return Some(MenuHit::Help(i));
+    }
     if let Some(i) = l.tabs.iter().position(inside) {
         return Some(MenuHit::Tab(i));
     }
@@ -65,6 +76,14 @@ const ACCENT: u32 = 0x0A84FF;
 const ON_ACCENT: u32 = 0xFFFFFF;
 const WARN: u32 = 0xFF9F0A;
 const SUCCESS: u32 = 0x30D158;
+
+/// The logo's shapes, on a square of 1024 (`.github/logo.png`): the shade, the blue arm, the
+/// green one, each with its colour.
+const LOGO: [(&[(f32, f32)], u32); 3] = [
+    (&[(401.0, 340.0), (454.0, 340.0), (490.0, 391.0), (462.0, 430.0)], 0x1D212A),
+    (&[(212.0, 256.0), (394.0, 256.0), (454.0, 340.0), (354.0, 340.0), (485.0, 526.0), (428.0, 606.0), (428.0, 560.0)], 0x0077D3),
+    (&[(630.0, 256.0), (811.0, 256.0), (596.0, 560.0), (596.0, 768.0), (428.0, 768.0), (428.0, 670.0), (530.0, 526.0), (485.0, 461.0)], 0x00E459),
+];
 
 /// How much of the frame the panels' ground covers.
 const GROUND: f32 = 0.7;
@@ -141,6 +160,8 @@ fn kit() -> Option<Kit> {
     // is fine for WIC.
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        // COM stays up when this thread ends: the kit is kept, and drawn with from others.
+        let _ = CoIncrementMTAUsage();
         let d2d: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_MULTI_THREADED, None).ok()?;
         let write: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).ok()?;
         let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
@@ -191,6 +212,28 @@ impl Pen<'_> {
                 self.t.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect(r), radiusX: radius, radiusY: radius }, &b);
             }
         }
+    }
+
+    /// The logo's shapes, `size` high, their top left corner at `(x, y)`; how wide they are.
+    fn logo(&self, x: f32, y: f32, size: f32) -> f32 {
+        // (they lie from 212 to 811 across and from 256 to 768 down)
+        let k = size / 512.0;
+        for (shape, rgb) in LOGO {
+            let at: Vec<Vector2> = shape.iter().map(|p| Vector2 { X: x + (p.0 - 212.0) * k, Y: y + (p.1 - 256.0) * k }).collect();
+            // SAFETY: a frame is being drawn; a geometry of ours, closed before it is drawn.
+            unsafe {
+                let Ok(b) = self.t.CreateSolidColorBrush(&colour(rgb, 1.0), None) else { continue };
+                let Ok(path) = self.kit.d2d.CreatePathGeometry() else { continue };
+                let Ok(sink) = path.Open() else { continue };
+                sink.BeginFigure(at[0], D2D1_FIGURE_BEGIN_FILLED);
+                sink.AddLines(&at[1..]);
+                sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+                if sink.Close().is_ok() {
+                    self.t.FillGeometry(&path, &b, None);
+                }
+            }
+        }
+        (811.0 - 212.0) * k
     }
 
     fn format(&mut self, size: f32, weight: u32, align: Align, wrap: bool) -> Option<IDWriteTextFormat> {
@@ -248,11 +291,52 @@ impl Pen<'_> {
             m.widthIncludingTrailingWhitespace
         }
     }
+
+    /// The height `what` takes on lines `width` wide.
+    fn height(&mut self, what: &str, size: f32, weight: u32, width: f32) -> f32 {
+        let Some(format) = self.format(size, weight, Align::Left, true) else { return 0.0 };
+        // SAFETY: a plain layout of our text and its metrics.
+        unsafe {
+            let Ok(layout) = self.kit.write.CreateTextLayout(&HSTRING::from(what), &format, width, 10_000.0) else { return 0.0 };
+            let mut m = DWRITE_TEXT_METRICS::default();
+            if layout.GetMetrics(&mut m).is_err() { 0.0 } else { m.height }
+        }
+    }
+
+    /// The bubble of `item` by its "?" at `mark`, on a picture `w` x `h` at scale `s`: under it,
+    /// or over it where there is no room below. Its place.
+    fn bubble(&mut self, item: &super::MenuItem, mark: [f32; 4], w: f32, h: f32, s: f32) -> [f32; 4] {
+        let p = |v: f32| v * s;
+        let (pad, gap, edge) = (p(16.0), p(9.0), p(12.0));
+        let bw = p(440.0).min(w - 2.0 * edge);
+        let text_h = self.height(&item.help, p(14.0), 400, bw - 2.0 * pad).ceil();
+        let bh = p(12.0) + p(24.0) + text_h + p(14.0);
+        let middle = (mark[0] + mark[2]) / 2.0;
+        let x = (middle - p(40.0)).min(w - edge - bw).max(edge);
+        let below = mark[3] + gap + bh <= h - edge;
+        let y = if below { mark[3] + gap } else { (mark[1] - gap - bh).max(edge) };
+        self.fill([x - 1.0, y - 1.0, x + bw + 1.0, y + bh + 1.0], DIM, 1.0, p(13.0));
+        self.fill([x, y, x + bw, y + bh], CARD, 1.0, p(12.0));
+        // Its point, towards the "?".
+        let rows = gap.floor() as u32;
+        for i in 0..rows {
+            let half = i as f32 + 1.0;
+            let at = if below { y - rows as f32 + i as f32 } else { y + bh + rows as f32 - 1.0 - i as f32 };
+            self.fill([middle - half - 1.0, at, middle + half + 1.0, at + 1.0], DIM, 1.0, 0.0);
+            self.fill([middle - half, at, middle + half, at + 1.0], CARD, 1.0, 0.0);
+        }
+        // (the border under the point)
+        let seam = if below { [y - 1.0, y + 1.0] } else { [y + bh - 1.0, y + bh + 1.0] };
+        self.fill([middle - rows as f32, seam[0], middle + rows as f32, seam[1]], CARD, 1.0, 0.0);
+        self.text(&item.label, [x + pad, y + p(10.0), x + bw - pad, y + p(32.0)], p(15.0), 700, TEXT, Align::Left, false);
+        self.text(&item.help, [x + pad, y + p(36.0), x + bw - pad, y + bh], p(14.0), 400, SOFT, Align::Left, true);
+        [x, y, x + bw, y + bh]
+    }
 }
 
 /// A panel of the corner or the top (`super::Panel`: the performance panel, the pipelines'
 /// progress) drawn in the menu's look at scale `s`: a little see-through, round corners, the
-/// app's font and colours. A row's last span ending at the panel's edge is set flush right, a
+/// app's font and colours, the logo before a name row's text. A row's last span ending at the panel's edge is set flush right, a
 /// head row's first span large, bars and meters drawn across the row.
 pub(super) fn panel_picture(panel: &super::Panel, s: f32) -> Option<Picture> {
     use super::Band;
@@ -268,7 +352,7 @@ pub(super) fn panel_picture(panel: &super::Panel, s: f32) -> Option<Picture> {
         Band::Rule => p(9.0),
         Band::Bars(_) => p(30.0),
         Band::Meter { .. } => p(12.0),
-        Band::Plain | Band::Selected => p(22.0),
+        Band::Plain | Band::Name | Band::Selected => p(22.0),
     };
     let pad = p(14.0);
     let column = p(8.2);
@@ -331,14 +415,16 @@ pub(super) fn panel_picture(panel: &super::Panel, s: f32) -> Option<Picture> {
                     Band::Rule => pen.fill([pad, y + rh / 2.0, w - pad, y + rh / 2.0 + 1.0], LINE, 1.0, 0.0),
                     _ => {
                         let head = row.band == Band::Head;
+                        // The logo, small, before the name.
+                        let left = if row.band == Band::Name { pad + pen.logo(pad, y + (rh - p(13.0)) / 2.0, p(13.0)) + p(6.0) } else { pad };
                         for (i, span) in row.spans.iter().enumerate() {
                             let flush_right = i > 0 && usize::from(span.column) + span.text.chars().count() >= usize::from(panel.columns);
                             let (size, weight) = if head && i == 0 { (p(28.0), 700) } else if head { (p(13.0), 600) } else { (p(13.5), if span.tone == Tone::Dim { 500 } else { 650 }) };
                             let x = if head && i > 0 && !flush_right {
                                 // After the large rate: placed past it, as its columns say.
-                                pad + pen.width(&row.spans[0].text, p(28.0), 700) + p(6.0) + (f32::from(span.column) - f32::from(row.spans[0].text.chars().count() as u16) * 2.0 - 1.0).max(0.0) * column
+                                left + pen.width(&row.spans[0].text, p(28.0), 700) + p(6.0) + (f32::from(span.column) - f32::from(row.spans[0].text.chars().count() as u16) * 2.0 - 1.0).max(0.0) * column
                             } else {
-                                pad + f32::from(span.column) * column
+                                left + f32::from(span.column) * column
                             };
                             let r = [if flush_right { pad } else { x }, y, w - pad, y + rh];
                             let align = if flush_right { Align::Right } else { Align::Left };
@@ -504,6 +590,7 @@ fn draw(pen: &mut Pen, view: &MenuView, w: f32, h: f32, s: f32) -> bool {
         pen.fill([left, lit + p(12.0), left + p(4.0), lit + row_h - p(12.0)], ACCENT, 1.0, p(2.0));
     }
     let first = (scroll / row_h).floor().max(0.0) as usize;
+    let mut bubble = None;
     for (i, item) in view.rows.iter().enumerate().skip(first).take(shown + 2) {
         let y = list_top + i as f32 * row_h - scroll;
         if y >= list_top - 1.0 && y + row_h <= list_bottom + 1.0 {
@@ -513,9 +600,21 @@ fn draw(pen: &mut Pen, view: &MenuView, w: f32, h: f32, s: f32) -> bool {
         let label_right = w * 0.58;
         let label_weight = if selected { 650 } else { 500 };
         pen.text(&item.label, [pad + p(10.0), y, label_right, y + row_h], p(15.0), label_weight, if selected { TEXT } else { SOFT }, Align::Left, false);
+        // The "?" after the name, its bubble's while pointed at or clicked.
+        let lw = pen.width(&item.label, p(15.0), label_weight).min(label_right - pad - p(10.0));
+        let (qx, qy, qd) = (pad + p(10.0) + lw + p(9.0), y + row_h / 2.0 - p(9.0), p(18.0));
+        let mark = [qx, qy, qx + qd, qy + qd];
+        let asked = view.help == Some(i);
+        pen.fill(mark, if asked { ACCENT } else { DIM }, if asked { 1.0 } else { 0.35 }, qd / 2.0);
+        pen.text("?", mark, p(12.0), 700, if asked { ON_ACCENT } else { TEXT }, Align::Center, false);
+        if y >= list_top - 1.0 && y + row_h <= list_bottom + 1.0 {
+            layout.help.push((i, [mark[0] - p(5.0), mark[1] - p(5.0), mark[2] + p(5.0), mark[3] + p(5.0)]));
+            if asked {
+                bubble = Some((item, mark));
+            }
+        }
         if item.untested {
-            let lw = pen.width(&item.label, p(15.0), label_weight).min(label_right - pad - p(10.0));
-            let bx = pad + p(10.0) + lw + p(10.0);
+            let bx = qx + qd + p(9.0);
             let badge = "not verified";
             let bw = pen.width(badge, p(11.0), 600) + p(14.0);
             if bx + bw < w * 0.6 {
@@ -566,6 +665,94 @@ fn draw(pen: &mut Pen, view: &MenuView, w: f32, h: f32, s: f32) -> bool {
     pen.text(view.hints, [pad, h - p(48.0), w - pad, h - p(18.0)], p(13.0), 500, DIM, Align::Left, false);
     let place = format!("{} / {}", if view.rows.is_empty() { 0 } else { cursor + 1 }, view.rows.len());
     pen.text(&place, [pad, h - p(48.0), w - pad, h - p(18.0)], p(13.0), 600, DIM, Align::Right, false);
+    // Over all the rest.
+    if let Some((item, mark)) = bubble {
+        layout.bubble = Some(pen.bubble(item, mark, w, h, s));
+    }
     *LAYOUT.lock().unwrap_or_else(|e| e.into_inner()) = Some(layout);
     pen.kit.tab.iter().any(|g| g.moving(now)) || pen.kit.row.moving(now) || pen.kit.scroll.moving(now)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::MenuItem;
+    use super::*;
+
+    /// The performance panel's head, the logo before the name over it.
+    #[test]
+    fn the_logo_is_by_the_name() {
+        use super::super::{Band, Panel, Row, Span};
+        let span = |column: u16, text: &str, tone| Span { column, text: text.to_owned(), tone };
+        let head = |spans| Panel {
+            columns: 30,
+            rows: vec![
+                Row { band: Band::Name, spans: vec![span(0, "Yotikz 4.2", Tone::Rgb([10, 132, 255]))] },
+                Row { band: Band::Head, spans },
+                Row { band: Band::Plain, spans: vec![span(0, "Upscaler", Tone::Dim), span(26, "DLSS", Tone::Value)] },
+            ],
+        };
+        let wide = vec![span(0, "120", Tone::Heading), span(7, "(240)", Tone::Rgb([10, 132, 255])), span(13, "fps", Tone::Dim), span(23, "33.3 ms", Tone::Value)];
+        let plain = vec![span(0, "31", Tone::Heading), span(5, "fps", Tone::Dim), span(23, "31.9 ms", Tone::Value)];
+        for (name, spans) in [("plain", plain), ("wide", wide)] {
+            let picture = panel_picture(&head(spans), 1.0).expect("a picture");
+            let green = picture.pixels.iter().filter(|p| **p == [0x00, 0xE4, 0x59]).count();
+            assert!(green > 15, "{green} pixels of the logo's green");
+            if let Some(dir) = std::env::var_os("YOTIKZ_MENU_PICTURE") {
+                let mut out = format!("P6\n{} {}\n255\n", picture.width, picture.height).into_bytes();
+                out.extend(picture.pixels.iter().flatten());
+                std::fs::write(std::path::Path::new(&dir).join(format!("fps-{name}.ppm")), out).expect("written");
+            }
+        }
+    }
+
+    /// A bubble by the first option's "?" and one by the last shown stay on the picture, and
+    /// what lies under one is not hit. `YOTIKZ_MENU_PICTURE=<folder>` writes the pictures there.
+    #[test]
+    fn an_options_bubble_shows_by_its_mark() {
+        let long = "Adds made-up pictures between the game's real ones, so motion looks smoother. It does not make the controls answer faster, and making them takes some of the card's time: the real frame rate goes down a little. Needs DLSS or FSR as the upscaler.";
+        let item = |i: usize| MenuItem {
+            label: ["Upscaler", "Frame generation", "Sun shadow quality", "Volumetric lighting quality"][i % 4].to_owned(),
+            value: "high".to_owned(),
+            fixed: false,
+            untested: i % 4 > 1,
+            help: long.to_owned(),
+        };
+        let mut view = MenuView {
+            categories: vec!["Display", "Upscaling", "Shadows", "Lighting"],
+            category: 0,
+            rows: (0..12).map(item).collect(),
+            cursor: 0,
+            editing: false,
+            about: "What it does.".to_owned(),
+            effect: "Takes effect at once.".to_owned(),
+            effect_tone: Tone::Now,
+            note: String::new(),
+            hints: "\u{2191}/\u{2193} move",
+            help: None,
+        };
+        let centre = |r: [f32; 4]| [(r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0];
+        let drawn = |view: &MenuView| {
+            let (picture, _) = picture(view, 1920, 1080).expect("a picture");
+            if let Some(dir) = std::env::var_os("YOTIKZ_MENU_PICTURE") {
+                let mut out = format!("P6\n{} {}\n255\n", picture.width, picture.height).into_bytes();
+                out.extend(picture.pixels.iter().flatten());
+                std::fs::write(std::path::Path::new(&dir).join(format!("menu-{:?}.ppm", view.help)), out).expect("written");
+            }
+            LAYOUT.lock().unwrap().clone().expect("laid out")
+        };
+        let plain = drawn(&view);
+        assert!(plain.bubble.is_none());
+        assert_eq!(plain.help.len(), plain.rows.len(), "each option shown has its mark");
+        for &(i, mark) in [plain.help.first(), plain.help.last()].into_iter().flatten() {
+            view.help = None;
+            drawn(&view);
+            assert_eq!(hit(centre(mark)), Some(MenuHit::Help(i)));
+            view.help = Some(i);
+            let l = drawn(&view);
+            let b = l.bubble.expect("its bubble");
+            assert!(b[0] >= 0.0 && b[1] >= 0.0 && b[2] <= l.size[0] && b[3] <= l.size[1], "{b:?} on the picture");
+            assert_eq!(hit(centre(b)), Some(MenuHit::Panel), "covers what is under it");
+            assert_eq!(hit(centre(mark)), Some(MenuHit::Help(i)), "its mark stays free");
+        }
+    }
 }

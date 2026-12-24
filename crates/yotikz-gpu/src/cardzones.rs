@@ -91,11 +91,10 @@ use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use windows::Win32::Graphics::Direct3D12::{
     D3D12_HEAP_FLAG_NONE, D3D12_HEAP_PROPERTIES, D3D12_HEAP_TYPE_READBACK, D3D12_QUERY_HEAP_DESC,
-    D3D12_QUERY_HEAP_TYPE_TIMESTAMP, D3D12_QUERY_TYPE_TIMESTAMP, D3D12_RESOURCE_DESC, D3D12_RESOURCE_DIMENSION_BUFFER,
-    D3D12_RESOURCE_STATE_COPY_DEST, D3D12_TEXTURE_LAYOUT_ROW_MAJOR, ID3D12GraphicsCommandList, ID3D12QueryHeap,
+    D3D12_QUERY_HEAP_TYPE_TIMESTAMP, D3D12_QUERY_TYPE_TIMESTAMP, D3D12_RESOURCE_FLAG_NONE,
+    D3D12_RESOURCE_STATE_COPY_DEST, ID3D12GraphicsCommandList, ID3D12QueryHeap,
     ID3D12Resource,
 };
-use windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC;
 use windows::core::Interface;
 
 /// The mark at the start of a list ([`own`]): what the title records before
@@ -107,6 +106,13 @@ pub(crate) const START: &str = "list start, before a draw or dispatch";
 pub(crate) fn times() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var("YOTIKZ_CARD_TIMES").is_ok_and(|value| !value.is_empty() && value != "0"))
+}
+
+/// Whether every kind of work is printed and not the heaviest forty
+/// (`YOTIKZ_CARD_TIMES=all`).
+fn whole() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("YOTIKZ_CARD_TIMES").is_ok_and(|value| value.trim() == "all"))
 }
 
 /// Whether lists take timestamps at all in this run.
@@ -167,6 +173,7 @@ thread_local! {
 /// the title's call of a phase, `apps/yotikz` `hooks`): lists reset in
 /// some phases record in pieces (`crate::list`).
 pub fn title_phase(id: u32) -> u32 {
+    crate::boost::phase(id);
     PHASE.replace(id)
 }
 
@@ -246,16 +253,7 @@ fn stamps(count: u32) -> Option<Stamps> {
     let mut heap: Option<ID3D12QueryHeap> = None;
     let mut back: Option<ID3D12Resource> = None;
     let readback = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_READBACK, ..Default::default() };
-    let desc = D3D12_RESOURCE_DESC {
-        Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
-        Width: u64::from(count) * 8 * 2,
-        Height: 1,
-        DepthOrArraySize: 1,
-        MipLevels: 1,
-        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
-        Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
-        ..Default::default()
-    };
+    let desc = crate::host::buffer_desc(u64::from(count) * 8 * 2, D3D12_RESOURCE_FLAG_NONE);
     let mut at = std::ptr::null_mut();
     // SAFETY: plain object creation; a read-back buffer may stay mapped.
     unsafe {
@@ -702,8 +700,24 @@ struct Sum {
 /// [`Sum`]s by mark name, per host queue.
 static SUMS: [Mutex<Option<std::collections::HashMap<String, Sum>>>; 2] = [const { Mutex::new(None) }; 2];
 
+/// The stretches of both queues again, by the title's phase that recorded
+/// them and by what the mark's name starts with ([`family`]).
+static BY_PHASE: Mutex<Option<std::collections::HashMap<(Option<&'static str>, &'static str), Sum>>> = Mutex::new(None);
+
+/// What kind of work a mark's name says.
+fn family(name: &str) -> &'static str {
+    ["draws", "compute", "layer", "title barriers"].into_iter().find(|f| name.starts_with(f)).unwrap_or("other")
+}
+
 /// Adds a landed list's stretches to the sums of `queue`.
 fn sum(queue: usize, marks: &[Mark], t: &[u64]) {
+    {
+        let mut by = BY_PHASE.lock().unwrap_or_else(|e| e.into_inner());
+        let by = by.get_or_insert_with(Default::default);
+        for (k, mark) in marks.iter().enumerate() {
+            by.entry((mark.scope, family(&mark.name))).or_default().add(t[k + 1].saturating_sub(t[k]));
+        }
+    }
     let mut sums = SUMS[queue].lock().unwrap_or_else(|e| e.into_inner());
     let sums = sums.get_or_insert_with(Default::default);
     for (k, mark) in marks.iter().enumerate() {
@@ -922,8 +936,8 @@ pub(crate) fn report() {
         }
     }
     all.sort_by(|a, b| b.0.total_cmp(&a.0));
-    // (with A/B variants, more: both of a pipeline, each run every other frame)
-    let shown = if crate::ab::on() { 400 } else { 40 };
+    // (with A/B variants or turns, more: both of a pipeline, each run part of the time)
+    let shown = if whole() { usize::MAX } else if crate::ab::on() || crate::turns::any() { 400 } else { 40 };
     let heaviest: Vec<String> =
         all.iter().take(shown).map(|(ms, n, longest, name)| format!("{name} {ms:.3} ({n:.1}, {longest:.3})")).collect();
     let mut last_stage: Vec<(String, f64)> = last_stage.into_iter().collect();
@@ -943,6 +957,7 @@ pub(crate) fn report() {
         last_stage.len(),
         draws.join("; ")
     );
+    by_phase(frames);
     crate::framewaits::report(frames);
     crate::tablefill::report(frames);
     crate::heaproom::report(frames);
@@ -954,6 +969,33 @@ pub(crate) fn report() {
             stood.join("; ")
         );
     }
+}
+
+/// The card's time by the title's phases, heaviest first, each with its
+/// parts ([`family`]): both queues together, by the graphics queue's clock.
+fn by_phase(frames: f64) {
+    let Some(sums) = BY_PHASE.lock().unwrap_or_else(|e| e.into_inner()).take() else {
+        return;
+    };
+    let Some((_, hz)) = crate::host::host().and_then(|h| h.queue_clock(crate::queues::GRAPHICS)).filter(|&(_, hz)| hz != 0) else {
+        return;
+    };
+    let mut phases: std::collections::HashMap<Option<&'static str>, Vec<(&'static str, f64, f64)>> = Default::default();
+    for ((phase, family), s) in sums {
+        phases.entry(phase).or_default().push((family, s.ticks as f64 * 1e3 / hz as f64 / frames, s.stretches as f64 / frames));
+    }
+    let mut phases: Vec<(f64, String)> = phases
+        .into_iter()
+        .map(|(phase, mut parts)| {
+            parts.sort_by(|a, b| b.1.total_cmp(&a.1));
+            let all: f64 = parts.iter().map(|p| p.1).sum();
+            let parts: Vec<String> = parts.iter().map(|(family, ms, n)| format!("{family} {ms:.3} in {n:.1}")).collect();
+            (all, format!("{} {all:.3} ({})", phase.unwrap_or("no phase named"), parts.join(", ")))
+        })
+        .collect();
+    phases.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let phases: Vec<String> = phases.into_iter().map(|p| p.1).collect();
+    tracing::info!("the card's time by the title's phase (YOTIKZ_CARD_TIMES), ms a frame: {}", phases.join("; "));
 }
 
 /// What the name of a graphics pipeline's work starts with ([`pipeline`];

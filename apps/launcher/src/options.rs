@@ -59,8 +59,11 @@ pub struct Options {
     /// game's ray-traced effects are not drawn, for a card whose ray tracing stops answering.
     pub ray_tracing: bool,
     /// Whether an AMD card's shaders are made as for NVIDIA's, in waves of 32 lanes
-    /// (`YOTIKZ_HOST_MAX_WAVE`), not in AMD's waves of 64, under which AMD's compiler crashed.
+    /// (`YOTIKZ_HOST_MAX_WAVE`), not in AMD's own waves of up to 64.
     pub amd_compatibility: bool,
+    /// Whether the game's asynchronous compute runs on a queue of its own beside the graphics work
+    /// (`YOTIKZ_ASYNC_COMPUTE`), with the five recording threads it has for that.
+    pub async_compute: bool,
     /// Whether the game waits at its start only for the shader pipelines it draws with at first
     /// (`YOTIKZ_SHADER_WAIT=needed`), the rest made while it plays; by default it waits for every
     /// one it creates, so that nothing is made in play.
@@ -82,7 +85,8 @@ impl Default for Options {
             fast_math: 0,
             fullscreen: true,
             ray_tracing: true,
-            amd_compatibility: true,
+            amd_compatibility: false,
+            async_compute: false,
             shader_wait_needed: false,
         }
     }
@@ -156,11 +160,14 @@ fullscreen = on
 ; not drawn.
 ray_tracing = on
 
-; On an AMD graphics card: on makes the game's shaders as for an NVIDIA card (in waves of 32
-; lanes, which AMD's cards run too), the form every NVIDIA card plays with; off makes them in
-; AMD's waves of 64, under which AMD's driver crashed at the first start. A change translates
-; the shaders again once, at the next start. Other cards: no effect.
-amd_compatibility = on
+; On an AMD graphics card: off makes the game's shaders in AMD's own waves (32 to 64 lanes); on
+; makes them as for an NVIDIA card (32 lanes at most), to try where AMD's driver crashes. A change
+; translates the shaders again once, at the next start. Other cards: no effect.
+amd_compatibility = off
+
+; The game's asynchronous compute on a queue of its own beside the graphics work, with one
+; recording thread less: on or off. Slower on an RTX 4060; not measured on AMD's cards.
+async_compute = off
 
 ; What the game waits for at its start while it prepares its shaders: all (every one it creates,
 ; some 100,000: long on a first start, then never a pause for a shader in play) or needed (the
@@ -274,6 +281,13 @@ impl Options {
                         _ => return Err(format!("amd_compatibility is on or off, not {value}")),
                     }
                 }
+                "async_compute" => {
+                    o.async_compute = match value.as_str() {
+                        "on" => true,
+                        "off" => false,
+                        _ => return Err(format!("async_compute is on or off, not {value}")),
+                    }
+                }
                 "shader_wait" => {
                     o.shader_wait_needed = match value.as_str() {
                         "all" => false,
@@ -303,6 +317,7 @@ impl Options {
             ("fullscreen", if self.fullscreen { "on" } else { "off" }.to_owned()),
             ("ray_tracing", if self.ray_tracing { "on" } else { "off" }.to_owned()),
             ("amd_compatibility", if self.amd_compatibility { "on" } else { "off" }.to_owned()),
+            ("async_compute", if self.async_compute { "on" } else { "off" }.to_owned()),
             ("shader_wait", if self.shader_wait_needed { "needed" } else { "all" }.to_owned()),
         ]
     }
@@ -434,7 +449,8 @@ mod tests {
             fast_math: 2,
             fullscreen: false,
             ray_tracing: false,
-            amd_compatibility: false,
+            amd_compatibility: true,
+            async_compute: true,
             shader_wait_needed: true,
         };
         let text = o.write_into("");

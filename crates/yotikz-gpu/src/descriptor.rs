@@ -565,12 +565,15 @@ static SHAPE_INDEX: [std::sync::atomic::AtomicU32; SHAPES * 2] =
 /// A shape's hash: its low bits place it in a thread's [`SHAPE_NUMBERS`],
 /// its high bits in [`SHAPE_INDEX`].
 fn shape_hash(shape: &Shape) -> u64 {
-    let mut h = u64::from(shape.0);
-    for &word in shape.1.iter().chain(&shape.2) {
-        h = (h ^ u64::from(word)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-        h ^= h >> 29;
+    use std::hash::Hasher;
+    let mut h = stage::KeyHasher::default();
+    let (desc, view) = (shape.1.as_chunks::<2>().0, shape.2.as_chunks::<2>().0);
+    // (Two words at a time, the flag with the first two.)
+    h.write_u64(u64::from(shape.0) << 63 ^ (u64::from(desc[0][1]) << 32 | u64::from(desc[0][0])));
+    for &[a, b] in desc[1..].iter().chain(view) {
+        h.write_u64(u64::from(b) << 32 | u64::from(a));
     }
-    h
+    h.finish()
 }
 
 /// The number of `shape`, whose hash is `h`, from [`SHAPE_INDEX`]; the
@@ -1255,34 +1258,61 @@ pub(crate) fn entry_at(handle: u64) -> Option<u32> {
 /// Records read that named a view whose resource was let go since.
 pub(crate) static STALE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// The references a list holds on what the tables it bound name ([`pin`]).
+#[derive(Default)]
+pub(crate) struct Pins {
+    held: Vec<usize>,
+    /// The views pinned last, by entry and generation, each at its entry
+    /// modulo [`SEEN`] (generation 0: none, which no view has).
+    seen: Vec<(u32, u32)>,
+}
+
+const SEEN: usize = 2048;
+
 /// The resources the view records of the `count` slots from `handle`
 /// name, each with a reference taken (`crate::object::add_ref`): a list
 /// recorded in pieces reads the records later than the title bound them,
 /// and the title may let go of a resource it bound meanwhile (its views
 /// would go stale, [`forget`]). Given back with [`unpin`].
-pub(crate) fn pin(handle: u64, count: u64, into: &mut Vec<usize>) {
-    let views = crate::contention::read(&VIEWS, crate::contention::VIEWS);
+///
+/// A view already pinned in `into` is passed over: a list binds the same
+/// textures for draw after draw, and a reference is a write to memory every
+/// recording thread writes.
+pub(crate) fn pin(handle: u64, count: u64, into: &mut Pins) {
+    let every = crate::turns::on(crate::turns::Way::OldCosts);
+    let mut views = None;
+    into.seen.resize(SEEN, (0, 0));
     for k in 0..count {
         let [tag, i, generation] = read_record::<3>(handle + k * 32);
         if tag != VIEW_TAG || generation >> KIND_SHIFT != 0 {
             continue;
         }
+        // (The view of an entry at a generation names the same resources for
+        // good, and those pinned stay: nothing to look up again.)
+        let seen = &mut into.seen[i as usize % SEEN];
+        if *seen == (i, generation) && !every {
+            continue;
+        }
+        let views = views.get_or_insert_with(|| crate::contention::read(&VIEWS, crate::contention::VIEWS));
         let Some((view, current)) = views.list.get(i as usize) else { continue };
         if *current != generation {
             continue;
         }
+        *seen = (i, generation);
         for r in view.resources() {
             if r != 0 {
                 crate::object::add_ref(r as crate::object::This);
-                into.push(r);
+                into.held.push(r);
             }
         }
     }
 }
 
 /// The references [`pin`] took, given back.
-pub(crate) fn unpin(pinned: &mut Vec<usize>) {
-    for r in pinned.drain(..) {
+pub(crate) fn unpin(pinned: &mut Pins) {
+    // (Before the references go: a view seen is one whose resources are held.)
+    pinned.seen.clear();
+    for r in pinned.held.drain(..) {
         crate::resource::release_held(r as crate::object::This);
     }
 }

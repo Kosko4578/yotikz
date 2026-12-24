@@ -64,6 +64,8 @@ pub enum Band {
     /// scale). The row is three pixels higher than the bar. Its spans are
     /// not drawn.
     Meter { parts: Vec<(u16, [u8; 3])>, mark: Option<u16>, thick: u8 },
+    /// A plain row with the logo before its text, where the panel is drawn in the app's look.
+    Name,
 }
 
 /// Text at a column of the panel's grid.
@@ -98,6 +100,8 @@ pub struct MenuView {
     /// Its options, and the one under the cursor; whether its value is being chosen.
     pub rows: Vec<MenuItem>,
     pub cursor: usize,
+    /// The option whose explanation shows in a bubble by its "?", if one does.
+    pub help: Option<usize>,
     pub editing: bool,
     /// What the option under the cursor does, when a change of it takes effect (and in what
     /// tone), and a note (a change refused, the value this run has).
@@ -117,6 +121,8 @@ pub struct MenuItem {
     pub value: String,
     pub fixed: bool,
     pub untested: bool,
+    /// What its "?" says.
+    pub help: String,
 }
 
 /// What the mouse points at in the menu ([`menu_hit`]).
@@ -124,6 +130,8 @@ pub struct MenuItem {
 pub enum MenuHit {
     Tab(usize),
     Row(usize),
+    /// An option's "?".
+    Help(usize),
     /// Elsewhere on the menu.
     Panel,
 }
@@ -333,7 +341,7 @@ fn row_height(band: &Band, look: &Look) -> u32 {
         Band::Rule => RULE_H,
         Band::Bars(_) | Band::Head => 2 * look.row,
         Band::Meter { thick, .. } => u32::from(*thick) + 3,
-        Band::Plain | Band::Selected => look.row,
+        Band::Plain | Band::Name | Band::Selected => look.row,
     }
 }
 
@@ -484,7 +492,7 @@ fn raster(panel: &Panel, look: Look) -> Picture {
                 y += rh;
                 continue;
             }
-            Band::Plain | Band::Head => {}
+            Band::Plain | Band::Name | Band::Head => {}
         }
         // Glyphs sit in the middle of their row. In a head row the first
         // span's are twice the size and the others stand on its baseline (a

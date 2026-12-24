@@ -497,10 +497,27 @@ pub(crate) fn destination(at: usize, len: usize) {
 /// count ([`opened`]).
 static OPENED: AtomicU64 = AtomicU64::new(0);
 
+/// The objects a write lock is open on, by the locks' openings and closes
+/// ([`open_now`]).
+static OPEN: std::sync::Mutex<Vec<Arc<Object>>> = std::sync::Mutex::new(Vec::new());
+
+/// The objects a write lock is open on now: for one who would ask thousands
+/// of objects ([`Object::lock_open`]) to find these few.
+pub(crate) fn open_now() -> Vec<Arc<Object>> {
+    let mut open = OPEN.lock().unwrap_or_else(|e| e.into_inner());
+    // (A close on another thread may have come between an opening's count and
+    // its entry here; one that left the class with a lock open, or was
+    // released with it, is not told of the close.)
+    open.retain(|object| object.lock_open() && object.in_class() && Arc::strong_count(object) > 1);
+    open.clone()
+}
+
 /// A write lock (any mode but read) was opened on `object` (`tex_lock`
 /// returned true).
-pub(crate) fn lock_opened(object: &Object) {
-    object.open.fetch_add(1, Relaxed);
+pub(crate) fn lock_opened(object: &Arc<Object>) {
+    if object.open.fetch_add(1, Relaxed) == 0 {
+        OPEN.lock().unwrap_or_else(|e| e.into_inner()).push(object.clone());
+    }
     OPENED.fetch_add(1, std::sync::atomic::Ordering::Release);
     object.events.fetch_add(1, Relaxed);
     add(LOCKS, 1);
@@ -519,8 +536,15 @@ pub(crate) fn opened() -> u64 {
 
 /// A write lock on `object` closes (`tex_unlock` at entry): whether one
 /// was seen open.
-pub(crate) fn lock_closing(object: &Object) -> bool {
-    let seen = object.open.fetch_update(Relaxed, Relaxed, |n| n.checked_sub(1)).is_ok();
+pub(crate) fn lock_closing(object: &Arc<Object>) -> bool {
+    let before = object.open.fetch_update(Relaxed, Relaxed, |n| n.checked_sub(1));
+    if before == Ok(1) {
+        let mut open = OPEN.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(at) = open.iter().position(|o| Arc::ptr_eq(o, object)) {
+            open.swap_remove(at);
+        }
+    }
+    let seen = before.is_ok();
     object.events.fetch_add(1, Relaxed);
     if !seen {
         add(CLOSES_UNSEEN, 1);

@@ -76,6 +76,9 @@ impl Opt {
             When::Reset if matches!(self.def.target, Target::Upscaler | Target::UpscalerScale) && !yotikz_gpu::dlss::live() => {
                 When::Start("neither DLSS nor FSR is there, or no hook of the title's frame reset")
             }
+            When::Reset if !yotikz_gpu::room_for_reset() => {
+                When::Start("the graphics card's memory is too full to change it now")
+            }
             w => w,
         }
     }
@@ -122,6 +125,43 @@ static STATE: Mutex<Option<State>> = Mutex::new(None);
 /// A change waits for the manager's update: the one thing the update's
 /// hook reads while none does.
 static QUEUED: AtomicBool = AtomicBool::new(false);
+
+/// The options of a turn (`yotikz_gpu` `turns`, a development tool) in force:
+/// each by its place in the options, with its number.
+static TURNED: Mutex<Vec<(usize, f64)>> = Mutex::new(Vec::new());
+/// Those to give the title at the manager's next update.
+static TO_TURN: Mutex<Vec<(usize, f64)>> = Mutex::new(Vec::new());
+
+/// Gives the title `options` (`option=number`) for a turn, in place of the
+/// turn's before, whose options go back to what this run gives. The file and
+/// the menu do not change.
+fn turn(options: &[String]) {
+    let guard = state();
+    let Some(s) = guard.as_ref() else { return };
+    let mut next = Vec::new();
+    for word in options {
+        let found = word.split_once('=').and_then(|(key, v)| {
+            let i = s.opts.iter().position(|o| o.def.key == key.trim() && o.def.target.in_block() && matches!(o.def.when, When::Now))?;
+            Some((i, v.trim().parse::<f64>().ok()?))
+        });
+        match found {
+            Some(t) => next.push(t),
+            None => tracing::warn!(word, "turns: not an option of the title's that takes effect at once, with a number; left out"),
+        }
+    }
+    let mut turned = TURNED.lock().unwrap_or_else(|e| e.into_inner());
+    let mut give: Vec<(usize, f64)> = turned
+        .iter()
+        .filter(|(i, _)| !next.iter().any(|(j, _)| i == j))
+        .filter_map(|&(i, _)| Some((i, s.opts[i].written().or(s.opts[i].title)?)))
+        .collect();
+    give.extend(next.iter().copied());
+    *turned = next;
+    if !give.is_empty() {
+        TO_TURN.lock().unwrap_or_else(|e| e.into_inner()).extend(give);
+        QUEUED.store(true, Ordering::Release);
+    }
+}
 
 fn state() -> std::sync::MutexGuard<'static, Option<State>> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
@@ -178,7 +218,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             t => t.parse::<f64>().ok().filter(|v| (0.0..=1.0).contains(v)),
         },
         // One of the option's own values, by its text.
-        Target::Reflex => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
+        Target::Reflex | Target::Pacing | Target::ButtonIcons => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
         // The same, or the variable's numbers: 0 none, 1 or 2 one picture
         // to each frame, 3 two, 4 three, 6 five.
         Target::FrameGeneration => match text.trim() {
@@ -188,6 +228,11 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             "4" => Some(3.0),
             "6" => Some(5.0),
             t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
+        },
+        // A number of samples (0: the title's own), or one of the option's own values.
+        Target::Anisotropy => match text.trim() {
+            "0" => Some(0.0),
+            t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t) || c.text.strip_suffix('x') == Some(t)).map(|c| c.value),
         },
         // One of the title's sizes, by its text (`2560x1440`).
         Target::OutputSize { .. } => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
@@ -226,6 +271,9 @@ fn ours(target: Target, value: Option<f64>) {
         Target::Sharpening => yotikz_gpu::sharpen::ask(value.unwrap_or(0.0)),
         Target::FrameGenerator => yotikz_gpu::dlssfg::ask_generator(value.map(|v| v as u32)),
         Target::TextureDetail => yotikz_gpu::cardmem::ask_texture_drop(value.unwrap_or(0.0) as u32),
+        Target::Anisotropy => yotikz_gpu::sampler::ask_anisotropy(value.unwrap_or(16.0) as u32),
+        Target::Pacing => yotikz_gpu::pace::ask(value != Some(0.0)),
+        Target::ButtonIcons => crate::button_icons::ask(value.unwrap_or(0.0) as u32),
         Target::Field { .. } | Target::OutputSize { .. } => {}
     }
 }
@@ -240,6 +288,9 @@ fn ours_status(target: Target) -> String {
         Target::Sharpening => yotikz_gpu::sharpen::status(),
         Target::FrameGenerator => yotikz_gpu::dlssfg::status(),
         Target::TextureDetail => yotikz_gpu::cardmem::texture_drop_status(),
+        Target::Anisotropy => yotikz_gpu::sampler::anisotropy_status(),
+        Target::Pacing => yotikz_gpu::pace::status(),
+        Target::ButtonIcons => String::new(),
         Target::Field { .. } | Target::OutputSize { .. } => String::new(),
     }
 }
@@ -407,6 +458,7 @@ pub fn hooked(manager: &'static SettingsManager, live: bool) {
     if let Some(s) = state().as_mut() {
         s.manager = Some(manager);
         s.live = live;
+        yotikz_gpu::options_given_by(turn);
     }
     #[cfg(feature = "diagnostics")]
     if live {
@@ -552,7 +604,10 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::Sharpening
             | Target::FrameGeneration
             | Target::FrameGenerator
-            | Target::TextureDetail => None,
+            | Target::TextureDetail
+            | Target::Anisotropy
+            | Target::Pacing
+            | Target::ButtonIcons => None,
         }
     }
 }
@@ -578,7 +633,10 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::Sharpening
             | Target::FrameGeneration
             | Target::FrameGenerator
-            | Target::TextureDetail => {}
+            | Target::TextureDetail
+            | Target::Anisotropy
+            | Target::Pacing
+            | Target::ButtonIcons => {}
         }
     }
 }
@@ -791,6 +849,13 @@ pub unsafe fn asking(manager: usize) {
         std::ptr::copy_nonoverlapping((manager + m.current_at) as *const u8, block, BLOCK_SIZE)
     };
     let mut given = Vec::new();
+    let turns = std::mem::take(&mut *TO_TURN.lock().unwrap_or_else(|e| e.into_inner()));
+    let menu = turns.is_empty();
+    for (i, v) in turns {
+        // SAFETY: our copy, BLOCK_SIZE bytes.
+        unsafe { put(block, s.opts[i].def.target, v) };
+        given.push(String::new());
+    }
     for o in &mut s.opts {
         let Some(pick) = o.queued.take() else {
             continue;
@@ -820,6 +885,10 @@ pub unsafe fn asking(manager: usize) {
     };
     #[cfg(feature = "diagnostics")]
     count::given(changed & 1 != 0);
+    // (A turn's change comes every second or two: not said.)
+    if !menu {
+        return;
+    }
     println!(
         "settings       given at once to the title's settings manager ({}): {}{}",
         thread(),

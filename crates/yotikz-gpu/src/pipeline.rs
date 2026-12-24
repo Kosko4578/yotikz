@@ -134,14 +134,11 @@ pub(crate) struct Translated {
 
 impl Shader {
     /// This program with the A/B folder's code in place of its translation's (`crate::ab`),
-    /// all else of the translation kept; known by its hash and `~b`. None without such code,
-    /// and for a program that does not translate or whose code is a replacement's.
+    /// all else of it kept (its replacement's interface, where it has one); known by its hash
+    /// and `~b`. None without such code, and for a program that does not translate.
     fn ab_of(&self) -> Option<Arc<Shader>> {
         let code = crate::ab::code(&self.hash, self.stage)?;
         let t = self.translated()?;
-        if t.replaced {
-            return None;
-        }
         let mut host = t.host.clone();
         host.dxil = code.to_vec();
         let translated = OnceLock::new();
@@ -152,7 +149,7 @@ impl Shader {
             stores_by_address: t.stores_by_address,
             stores_images: t.stores_images,
             threads: t.threads,
-            replaced: false,
+            replaced: t.replaced,
         }));
         Some(Arc::new(Shader {
             stage: self.stage,
@@ -568,6 +565,8 @@ struct Pipeline {
     quad: OnceLock<Arc<make::Pending>>,
     /// Its A/B variant's (`crate::ab`), where a program of it has the folder's code.
     ab: OnceLock<Option<Arc<make::Pending>>>,
+    /// Whether its program is [`HALF_SHADOWS`]: [`FULL_SHADOWS`] runs in its place.
+    half: bool,
     /// One of the ray-tracing structure builder's ([`of_builder`]): never made nor run.
     builder: bool,
 }
@@ -597,6 +596,26 @@ pub(crate) fn bound(this: This) {
     }
 }
 
+/// The title's program for its sun's shadows that computes one pixel in two, a checkerboard, and
+/// gives the pixel beside it the same value where their depths are alike
+/// (`CS_ShadowRenderTiledCascadesCB`). [`FULL_SHADOWS`] runs in its place.
+///
+/// The soft edges of these shadows are a few samples a pixel, turned by a noise: the frames'
+/// accumulation (DLSS) takes them for one edge as long as each pixel's noise is its own. Given in
+/// pairs it came through as a weave and a grain.
+///
+/// The title creates both in every run (its whole set, whatever it runs); they read the same
+/// tables under the same root signature, and run a thread group a tile of the same lists. On the
+/// RTX 4060 they take the same time (0.25 and 0.26 ms a run). Its two others of the kind stay as
+/// they are: what is see-through (922e1d0ee1e19a85) takes 0.23 ms a frame more with every pixel
+/// (ab5455fc6abb804f), for no difference seen.
+const HALF_SHADOWS: &str = "be6ce5d849d51127";
+/// The same with every pixel computed (`CS_ShadowRenderTiledCascades`).
+const FULL_SHADOWS: &str = "191ecaed66eea3b1";
+
+/// What [`FULL_SHADOWS`]' host pipeline is made from, once the title has created it.
+static FULL: OnceLock<Arc<make::Pending>> = OnceLock::new();
+
 /// The host pipeline of a title pipeline; `None` if one of its shaders does
 /// not translate, the host refuses it, or it is still being made (its first
 /// use starts that, see [`make`]).
@@ -605,6 +624,13 @@ pub(crate) fn host_pipeline<'a>(this: This) -> Option<&'a host::HostPipeline> {
         return None;
     }
     let p = pipeline(this);
+    if p.half
+        && !crate::turns::on(crate::turns::Way::HalfShadows)
+        && let Some(full) = FULL.get()
+        && let Some(made) = make::ready(full)
+    {
+        return Some(made);
+    }
     // Every other frame, its A/B variant once made (`crate::ab`).
     if crate::ab::on()
         && crate::ab::second()
@@ -796,6 +822,11 @@ fn hand_out(
         created::note(host.key(), &record, &shaders);
         make::created(host)
     };
+    // (made and kept as ever: it runs until the other is there)
+    let half = shaders.iter().any(|s| s.hash == HALF_SHADOWS);
+    if shaders.iter().any(|s| s.hash == FULL_SHADOWS) {
+        let _ = FULL.set(host.clone());
+    }
     let quad = OnceLock::new();
     let pipeline = Box::new(Pipeline {
         object: Object::new(&FUNCTIONS),
@@ -803,6 +834,7 @@ fn hand_out(
         host,
         quad,
         ab: OnceLock::new(),
+        half,
         builder,
         shaders,
         bound: std::sync::atomic::AtomicBool::new(false),

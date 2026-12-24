@@ -145,7 +145,7 @@ const SPIN: Duration = Duration::from_micros(1500);
 /// giving its turn to other threads, until the end. Windows' sleep wakes up to
 /// a millisecond or more past the time asked, and a tick that ends late is a
 /// frame begun late: the frames at the cap came unevenly spaced.
-fn pause(wait: Duration) {
+pub(crate) fn pause(wait: Duration) {
     let until = Instant::now() + wait;
     if wait > SPIN {
         std::thread::sleep(wait - SPIN);

@@ -129,6 +129,7 @@ pub fn run(
     yotikz_hle::modules::placement::start();
     // `YOTIKZ_SAMPLE`: where the threads spend their time.
     crate::sampler::start();
+    crate::phasesampler::watch_submissions();
     // The settings file before the hooks that read it.
     yotikz_hle::settings::load(yotikz_hle::runtime::title().settings_file());
     yotikz_loader::report_crashes();
@@ -160,6 +161,7 @@ pub fn run(
     crate::hooks::stream_band_choice(&hash, image.base());
     crate::hooks::settings(&hash, image.base());
     crate::hooks::rain_height_range(&hash, image.base());
+    crate::hooks::interface_file(&hash, image.base());
     crate::copyback::install(&hash, image.base()).map_err(anyhow::Error::msg)?;
     #[cfg(feature = "diagnostics")]
     crate::hooks::mip_counts(&hash, image.base());

@@ -1709,6 +1709,36 @@ ja このドライブの空きは {0} GB だけです。ゲームのキャッシ
 ko 이 드라이브의 여유 공간이 {0}GB뿐입니다. 게임 캐시가 수 GB까지 커지니 {1}GB를 비워 두세요.
 zh 此磁盘仅剩 {0} GB：游戏缓存会增长到数 GB，请保留 {1} GB 可用空间。
 
+= This graphics card ({0}) has no mesh shaders, which the game draws its world with: it cannot run here. It takes an NVIDIA GTX 16 or RTX 20 or newer, or an AMD RX 6000 or newer, with 8 GB.
+fr Cette carte graphique ({0}) n'a pas les « mesh shaders », avec lesquels le jeu dessine son monde : il ne peut pas tourner ici. Il faut une NVIDIA GTX 16 ou RTX 20 ou plus récente, ou une AMD RX 6000 ou plus récente, avec 8 Go.
+de Diese Grafikkarte ({0}) hat keine Mesh-Shader, mit denen das Spiel seine Welt zeichnet: Es kann hier nicht laufen. Nötig ist eine NVIDIA GTX 16 oder RTX 20 oder neuer, oder eine AMD RX 6000 oder neuer, mit 8 GB.
+es Esta tarjeta gráfica ({0}) no tiene mesh shaders, con los que el juego dibuja su mundo: no puede funcionar aquí. Hace falta una NVIDIA GTX 16 o RTX 20 o más reciente, o una AMD RX 6000 o más reciente, con 8 GB.
+it Questa scheda grafica ({0}) non ha i mesh shader, con cui il gioco disegna il suo mondo: qui non può funzionare. Serve una NVIDIA GTX 16 o RTX 20 o più recente, oppure una AMD RX 6000 o più recente, con 8 GB.
+pt Esta placa de vídeo ({0}) não tem mesh shaders, com os quais o jogo desenha o seu mundo: ele não pode rodar aqui. É preciso uma NVIDIA GTX 16 ou RTX 20 ou mais recente, ou uma AMD RX 6000 ou mais recente, com 8 GB.
+pl Ta karta graficzna ({0}) nie ma mesh shaderów, którymi gra rysuje swój świat: nie może tu działać. Potrzebna jest NVIDIA GTX 16 lub RTX 20 albo nowsza, lub AMD RX 6000 albo nowsza, z 8 GB.
+ru У этой видеокарты ({0}) нет mesh-шейдеров, которыми игра рисует свой мир: здесь она работать не может. Нужна NVIDIA GTX 16 или RTX 20 либо новее, или AMD RX 6000 либо новее, с 8 ГБ.
+uk Ця відеокарта ({0}) не має mesh-шейдерів, якими гра малює свій світ: тут вона працювати не може. Потрібна NVIDIA GTX 16 чи RTX 20 або новіша, або AMD RX 6000 чи новіша, з 8 ГБ.
+tr Bu ekran kartında ({0}) oyunun dünyasını çizdiği mesh shader yok: oyun burada çalışamaz. 8 GB bellekli bir NVIDIA GTX 16 ya da RTX 20 veya daha yenisi, ya da bir AMD RX 6000 veya daha yenisi gerekir.
+nl Deze videokaart ({0}) heeft geen mesh shaders, waarmee het spel zijn wereld tekent: het kan hier niet draaien. Nodig is een NVIDIA GTX 16 of RTX 20 of nieuwer, of een AMD RX 6000 of nieuwer, met 8 GB.
+ja このグラフィックカード（{0}）は、ゲームが世界の描画に使うメッシュシェーダーに対応していないため、ここでは動作しません。8 GB の NVIDIA GTX 16 / RTX 20 以降、または AMD RX 6000 以降が必要です。
+ko 이 그래픽 카드({0})는 게임이 세계를 그리는 데 쓰는 메시 셰이더를 지원하지 않아 여기서는 실행할 수 없습니다. 8GB의 NVIDIA GTX 16 또는 RTX 20 이상, 혹은 AMD RX 6000 이상이 필요합니다.
+zh 此显卡（{0}）不支持游戏绘制世界所用的网格着色器，无法在此运行。需要 8 GB 显存的 NVIDIA GTX 16、RTX 20 或更新的显卡，或 AMD RX 6000 或更新的显卡。
+
+= Intel graphics ({0}) are not supported: the game crashes on them for now.
+fr Les cartes Intel ({0}) ne sont pas prises en charge : le jeu plante dessus pour l'instant.
+de Intel-Grafik ({0}) wird nicht unterstützt: Das Spiel stürzt damit derzeit ab.
+es Los gráficos de Intel ({0}) no son compatibles: por ahora el juego se cierra con ellos.
+it La grafica Intel ({0}) non è supportata: per ora il gioco va in crash.
+pt As placas Intel ({0}) não são suportadas: por enquanto o jogo trava nelas.
+pl Układy graficzne Intel ({0}) nie są obsługiwane: gra na razie się na nich zawiesza.
+ru Графика Intel ({0}) не поддерживается: пока игра на ней вылетает.
+uk Графіка Intel ({0}) не підтримується: поки що гра на ній вилітає.
+tr Intel grafikleri ({0}) desteklenmiyor: oyun şimdilik bunlarda çöküyor.
+nl Intel-kaarten ({0}) worden niet ondersteund: het spel crasht er voorlopig op.
+ja Intel のグラフィック（{0}）には対応していません。現時点ではゲームがクラッシュします。
+ko Intel 그래픽({0})은 지원되지 않습니다. 현재는 게임이 충돌합니다.
+zh 不支持 Intel 显卡（{0}）：目前游戏会在其上崩溃。
+
 = The graphics card has {0} GB of its own: the game needs 8 GB.
 fr La carte graphique a {0} Go de mémoire propre : le jeu demande 8 Go.
 de Die Grafikkarte hat {0} GB eigenen Speicher: Das Spiel braucht 8 GB.
@@ -2510,20 +2540,20 @@ ja 以前の Yotikz がここにあります:\n\n{0}\n最終使用 {1}。\n\nオ
 ko 이전 Yotikz가 여기 있습니다:\n\n{0}\n마지막 사용 {1}.\n\n옵션, 저장 데이터와 게임 설정, 키 설정, 배경, DLSS와 FSR, 캐시(첫 실행이 짧도록 이동)를 모두 이쪽으로 가져올까요? 이 설치의 저장 데이터는 먼저 따로 보관됩니다.\n\n예: 모두 가져오기.   아니요: 다른 런처의 저장 데이터만.   취소: 아무것도 안 함.
 zh 找到之前的 Yotikz：\n\n{0}\n上次使用于 {1}。\n\n要把它的一切带到这里吗：选项、存档和游戏设置、按键、背景、DLSS 和 FSR，以及缓存（会移动过来，让首次启动更快）？此安装自己的存档会先另行保存。\n\n是：全部带来。   否：仅导入其他启动器的存档。   取消：不做任何操作。
 
-= Update from your earlier Yotikz?\n\n{0}\nlast used {1}.\n\nEverything it kept comes into this new version: its options, saves and game settings, key bindings, background, DLSS and FSR (copied), and its caches (moved, so the shaders are not prepared again).
-fr Mettre à jour depuis votre Yotikz précédent ?\n\n{0}\nutilisé {1}.\n\nTout ce qu'il gardait passe dans cette nouvelle version : options, sauvegardes et réglages du jeu, touches, fond, DLSS et FSR (copiés), et ses caches (déplacés, pour ne pas préparer les shaders à nouveau).
-de Von deinem früheren Yotikz aktualisieren?\n\n{0}\nzuletzt benutzt {1}.\n\nAlles, was es hatte, kommt in diese neue Version: Optionen, Spielstände und Spieleinstellungen, Tastenbelegung, Hintergrund, DLSS und FSR (kopiert) und seine Caches (verschoben, damit die Shader nicht erneut vorbereitet werden).
-es ¿Actualizar desde tu Yotikz anterior?\n\n{0}\nusado por última vez {1}.\n\nTodo lo que guardaba pasa a esta nueva versión: opciones, partidas y ajustes del juego, teclas, fondo, DLSS y FSR (copiados) y sus cachés (movidas, para no volver a preparar los shaders).
-it Aggiornare dal tuo Yotikz precedente?\n\n{0}\nusato l'ultima volta {1}.\n\nTutto ciò che conservava passa a questa nuova versione: opzioni, salvataggi e impostazioni del gioco, tasti, sfondo, DLSS e FSR (copiati) e la sua cache (spostata, così gli shader non vengono preparati di nuovo).
-pt Atualizar a partir do seu Yotikz anterior?\n\n{0}\nusado pela última vez {1}.\n\nTudo o que ele guardava vem para esta nova versão: opções, saves e configurações do jogo, teclas, fundo, DLSS e FSR (copiados) e os caches (movidos, para os shaders não serem preparados de novo).
-pl Zaktualizować z wcześniejszego Yotikz?\n\n{0}\nostatnio używany {1}.\n\nWszystko, co trzymał, trafi do tej nowej wersji: opcje, zapisy i ustawienia gry, klawisze, tło, DLSS i FSR (skopiowane) oraz pamięć podręczna (przeniesiona, by nie przygotowywać shaderów ponownie).
-ru Обновиться с прежнего Yotikz?\n\n{0}\nпоследнее использование {1}.\n\nВсё, что он хранил, перейдёт в новую версию: параметры, сохранения и настройки игры, клавиши, фон, DLSS и FSR (копируются) и кэши (перемещаются, чтобы не готовить шейдеры заново).
-uk Оновитися з попереднього Yotikz?\n\n{0}\nостаннє використання {1}.\n\nУсе, що він зберігав, перейде в нову версію: параметри, збереження й налаштування гри, клавіші, фон, DLSS і FSR (копіюються) та кеші (переміщуються, щоб не готувати шейдери знову).
-tr Önceki Yotikz'inizden güncellensin mi?\n\n{0}\nson kullanım {1}.\n\nSakladığı her şey bu yeni sürüme geçer: seçenekler, kayıtlar ve oyun ayarları, tuşlar, arka plan, DLSS ve FSR (kopyalanır) ve önbellekleri (gölgelendiriciler yeniden hazırlanmasın diye taşınır).
-nl Bijwerken vanuit je eerdere Yotikz?\n\n{0}\nlaatst gebruikt {1}.\n\nAlles wat die bewaarde komt in deze nieuwe versie: opties, opslagen en spelinstellingen, toetsen, achtergrond, DLSS en FSR (gekopieerd), en de caches (verplaatst, zodat de shaders niet opnieuw worden voorbereid).
-ja 以前の Yotikz から更新しますか?\n\n{0}\n最終使用 {1}。\n\nオプション、セーブとゲーム設定、キー割り当て、背景、DLSS と FSR (コピー)、キャッシュ (シェーダーを準備し直さないよう移動) をすべてこの新しいバージョンに引き継ぎます。
-ko 이전 Yotikz에서 업데이트할까요?\n\n{0}\n마지막 사용 {1}.\n\n옵션, 저장 데이터와 게임 설정, 키 설정, 배경, DLSS와 FSR(복사), 캐시(셰이더를 다시 준비하지 않도록 이동)까지 모두 이 새 버전으로 옮깁니다.
-zh 要从之前的 Yotikz 更新吗？\n\n{0}\n上次使用于 {1}。\n\n它保存的一切都会带到这个新版本：选项、存档和游戏设置、按键、背景、DLSS 和 FSR（复制），以及缓存（移动过来，无需重新准备着色器）。
+= Update from your earlier Yotikz?\n\n{0}\nlast used {1}.\n\nEverything it kept comes into this new version: its options, saves and game settings, key bindings, mods, background, DLSS and FSR, and its caches (so the shaders are not prepared again).\n\nThe earlier version is then deleted, to free its space.
+fr Mettre à jour depuis votre Yotikz précédent ?\n\n{0}\nutilisé {1}.\n\nTout ce qu'il gardait passe dans cette nouvelle version : options, sauvegardes et réglages du jeu, touches, mods, fond, DLSS et FSR, et ses caches (pour ne pas préparer les shaders à nouveau).\n\nL'ancienne version est ensuite supprimée, pour libérer sa place.
+de Von deinem früheren Yotikz aktualisieren?\n\n{0}\nzuletzt benutzt {1}.\n\nAlles, was es hatte, kommt in diese neue Version: Optionen, Spielstände und Spieleinstellungen, Tastenbelegung, Mods, Hintergrund, DLSS und FSR und seine Caches (damit die Shader nicht erneut vorbereitet werden).\n\nDie frühere Version wird danach gelöscht, um ihren Platz freizugeben.
+es ¿Actualizar desde tu Yotikz anterior?\n\n{0}\nusado por última vez {1}.\n\nTodo lo que guardaba pasa a esta nueva versión: opciones, partidas y ajustes del juego, teclas, mods, fondo, DLSS y FSR y sus cachés (para no volver a preparar los shaders).\n\nLa versión anterior se elimina después, para liberar su espacio.
+it Aggiornare dal tuo Yotikz precedente?\n\n{0}\nusato l'ultima volta {1}.\n\nTutto ciò che conservava passa a questa nuova versione: opzioni, salvataggi e impostazioni del gioco, tasti, mod, sfondo, DLSS e FSR e la sua cache (così gli shader non vengono preparati di nuovo).\n\nLa versione precedente viene poi eliminata, per liberare il suo spazio.
+pt Atualizar a partir do seu Yotikz anterior?\n\n{0}\nusado pela última vez {1}.\n\nTudo o que ele guardava vem para esta nova versão: opções, saves e configurações do jogo, teclas, mods, fundo, DLSS e FSR e os caches (para os shaders não serem preparados de novo).\n\nA versão anterior é apagada em seguida, para liberar o espaço dela.
+pl Zaktualizować z wcześniejszego Yotikz?\n\n{0}\nostatnio używany {1}.\n\nWszystko, co trzymał, trafi do tej nowej wersji: opcje, zapisy i ustawienia gry, klawisze, mody, tło, DLSS i FSR oraz pamięć podręczna (by nie przygotowywać shaderów ponownie).\n\nWcześniejsza wersja zostanie potem usunięta, by zwolnić miejsce.
+ru Обновиться с прежнего Yotikz?\n\n{0}\nпоследнее использование {1}.\n\nВсё, что он хранил, перейдёт в новую версию: параметры, сохранения и настройки игры, клавиши, моды, фон, DLSS и FSR и его кэши (чтобы не готовить шейдеры заново).\n\nЗатем прежняя версия удаляется, чтобы освободить место.
+uk Оновитися з попереднього Yotikz?\n\n{0}\nостаннє використання {1}.\n\nУсе, що він зберігав, перейде в нову версію: параметри, збереження й налаштування гри, клавіші, моди, фон, DLSS і FSR та його кеші (щоб не готувати шейдери знову).\n\nПотім попередня версія видаляється, щоб звільнити місце.
+tr Önceki Yotikz'inizden güncellensin mi?\n\n{0}\nson kullanım {1}.\n\nSakladığı her şey bu yeni sürüme geçer: seçenekler, kayıtlar ve oyun ayarları, tuşlar, modlar, arka plan, DLSS ve FSR ve önbellekleri (gölgelendiriciler yeniden hazırlanmasın diye).\n\nÖnceki sürüm ardından yer açmak için silinir.
+nl Bijwerken vanuit je eerdere Yotikz?\n\n{0}\nlaatst gebruikt {1}.\n\nAlles wat die bewaarde komt in deze nieuwe versie: opties, opslagen en spelinstellingen, toetsen, mods, achtergrond, DLSS en FSR, en de caches (zodat de shaders niet opnieuw worden voorbereid).\n\nDe eerdere versie wordt daarna verwijderd om ruimte vrij te maken.
+ja 以前の Yotikz から更新しますか?\n\n{0}\n最終使用 {1}。\n\nオプション、セーブとゲーム設定、キー割り当て、Mod、背景、DLSS と FSR、キャッシュ (シェーダーを準備し直さないため) をすべてこの新しいバージョンに引き継ぎます。\n\nその後、容量を空けるために以前のバージョンは削除されます。
+ko 이전 Yotikz에서 업데이트할까요?\n\n{0}\n마지막 사용 {1}.\n\n옵션, 저장 데이터와 게임 설정, 키 설정, 모드, 배경, DLSS와 FSR, 캐시(셰이더를 다시 준비하지 않도록)까지 모두 이 새 버전으로 옮깁니다.\n\n그런 다음 공간을 확보하기 위해 이전 버전을 삭제합니다.
+zh 要从之前的 Yotikz 更新吗？\n\n{0}\n上次使用于 {1}。\n\n它保存的一切都会带到这个新版本：选项、存档和游戏设置、按键、模组、背景、DLSS 和 FSR，以及缓存（无需重新准备着色器）。\n\n之后会删除旧版本以释放空间。
 
 = Nothing could be brought from {0}: {1}
 fr Rien n'a pu être ramené de {0} : {1}
@@ -3097,20 +3127,20 @@ ja このバージョン: {0}
 ko 현재 버전: {0}
 zh 当前版本：{0}
 
-= The new version is downloaded, checked and unpacked into a folder of its own beside this one, then started. At its first start it offers to bring everything from here: your settings, your saves and the prepared shaders (moved, not copied), so only what changed is prepared again. This folder stays as it is until you delete it.
-fr La nouvelle version est téléchargée, vérifiée et décompressée dans son propre dossier à côté de celui-ci, puis lancée. À son premier démarrage, elle propose de tout reprendre d'ici : vos réglages, vos sauvegardes et les shaders préparés (déplacés, pas copiés), donc seul ce qui a changé est préparé à nouveau. Ce dossier reste tel quel jusqu'à ce que vous le supprimiez.
-de Die neue Version wird heruntergeladen, geprüft und in einen eigenen Ordner neben diesem entpackt und dann gestartet. Beim ersten Start bietet sie an, alles von hier zu übernehmen: Ihre Einstellungen, Ihre Spielstände und die vorbereiteten Shader (verschoben, nicht kopiert), sodass nur Geändertes neu vorbereitet wird. Dieser Ordner bleibt, bis Sie ihn löschen.
-es La nueva versión se descarga, se comprueba y se descomprime en una carpeta propia junto a esta, y luego se inicia. En su primer inicio ofrece traer todo de aquí: tus ajustes, tus partidas y los shaders preparados (movidos, no copiados), así que solo se prepara de nuevo lo que cambió. Esta carpeta queda como está hasta que la borres.
-it La nuova versione viene scaricata, verificata ed estratta in una cartella propria accanto a questa, poi avviata. Al primo avvio propone di portare tutto da qui: impostazioni, salvataggi e shader preparati (spostati, non copiati), così viene ripreparato solo ciò che è cambiato. Questa cartella resta com'è finché non la elimini.
-pt A nova versão é baixada, verificada e descompactada numa pasta própria ao lado desta, e depois iniciada. No primeiro início ela oferece trazer tudo daqui: suas configurações, seus saves e os shaders preparados (movidos, não copiados), então só o que mudou é preparado de novo. Esta pasta fica como está até você apagá-la.
-pl Nowa wersja zostaje pobrana, sprawdzona i rozpakowana do własnego folderu obok tego, a potem uruchomiona. Przy pierwszym uruchomieniu proponuje przeniesienie wszystkiego stąd: ustawień, zapisów i przygotowanych shaderów (przeniesionych, nie skopiowanych), więc ponownie przygotowywane jest tylko to, co się zmieniło. Ten folder zostaje, dopóki go nie usuniesz.
-ru Новая версия скачивается, проверяется и распаковывается в отдельную папку рядом с этой, затем запускается. При первом запуске она предлагает перенести всё отсюда: настройки, сохранения и подготовленные шейдеры (перемещаются, а не копируются), так что заново готовится только изменённое. Эта папка остаётся как есть, пока вы её не удалите.
-uk Нова версія завантажується, перевіряється й розпаковується в окрему папку поруч із цією, потім запускається. Під час першого запуску вона пропонує перенести все звідси: налаштування, збереження й підготовлені шейдери (переміщуються, а не копіюються), тож заново готується лише змінене. Ця папка лишається як є, доки ви її не видалите.
-tr Yeni sürüm indirilir, denetlenir, bunun yanındaki kendi klasörüne açılır ve başlatılır. İlk açılışında buradaki her şeyi taşımayı önerir: ayarlarınız, kayıtlarınız ve hazırlanmış gölgelendiriciler (kopyalanmaz, taşınır), böylece yalnızca değişenler yeniden hazırlanır. Bu klasör siz silene kadar olduğu gibi kalır.
-nl De nieuwe versie wordt gedownload, gecontroleerd en uitgepakt in een eigen map naast deze, en dan gestart. Bij de eerste start biedt ze aan alles van hier over te nemen: je instellingen, je opslagbestanden en de voorbereide shaders (verplaatst, niet gekopieerd), zodat alleen wat veranderde opnieuw wordt voorbereid. Deze map blijft zoals ze is tot je haar verwijdert.
-ja 新しいバージョンをダウンロードして検証し、このフォルダーの隣にある専用フォルダーに展開してから起動します。初回起動時に、設定・セーブデータ・準備済みシェーダー（コピーではなく移動）をここから引き継ぐか確認するので、変更された部分だけが再準備されます。このフォルダーは削除するまでそのまま残ります。
-ko 새 버전을 내려받아 확인하고 이 폴더 옆의 전용 폴더에 압축을 푼 뒤 실행합니다. 첫 실행 때 이곳의 설정, 저장 파일, 준비된 셰이더(복사가 아닌 이동)를 모두 가져올지 묻기 때문에 바뀐 부분만 다시 준비됩니다. 이 폴더는 삭제할 때까지 그대로 남습니다.
-zh 新版本会被下载、校验并解压到此文件夹旁边的独立文件夹中，然后启动。首次启动时会提议把这里的一切带过去：你的设置、存档和已准备的着色器（移动而非复制），因此只有更改过的部分会重新准备。此文件夹会保持原样，直到你删除它。
+= The new version is downloaded, checked, put in place of this one in the same folder, then started: your shortcut stays good. Your settings, your saves and the prepared shaders do not move, so only what changed is prepared again. The old version's files are deleted once the new one runs.
+fr La nouvelle version est téléchargée, vérifiée, mise à la place de celle-ci dans le même dossier, puis lancée : votre raccourci reste bon. Vos réglages, vos sauvegardes et les shaders préparés ne bougent pas, donc seul ce qui a changé est préparé à nouveau. Les fichiers de l'ancienne version sont supprimés une fois la nouvelle lancée.
+de Die neue Version wird heruntergeladen, geprüft, im selben Ordner an die Stelle dieser gesetzt und gestartet: Ihre Verknüpfung bleibt gültig. Ihre Einstellungen, Ihre Spielstände und die vorbereiteten Shader bleiben, wo sie sind, sodass nur Geändertes neu vorbereitet wird. Die Dateien der alten Version werden gelöscht, sobald die neue läuft.
+es La nueva versión se descarga, se comprueba, se pone en lugar de esta en la misma carpeta y se inicia: tu acceso directo sigue sirviendo. Tus ajustes, tus partidas y los shaders preparados no se mueven, así que solo se prepara de nuevo lo que cambió. Los archivos de la versión antigua se eliminan cuando la nueva está en marcha.
+it La nuova versione viene scaricata, verificata, messa al posto di questa nella stessa cartella e avviata: il tuo collegamento resta valido. Impostazioni, salvataggi e shader preparati non si spostano, così viene ripreparato solo ciò che è cambiato. I file della vecchia versione vengono eliminati quando la nuova è avviata.
+pt A nova versão é baixada, verificada, colocada no lugar desta na mesma pasta e iniciada: seu atalho continua valendo. Suas configurações, seus saves e os shaders preparados não saem do lugar, então só o que mudou é preparado de novo. Os arquivos da versão antiga são apagados quando a nova está rodando.
+pl Nowa wersja zostaje pobrana, sprawdzona, wstawiona w miejsce tej w tym samym folderze i uruchomiona: skrót nadal działa. Ustawienia, zapisy i przygotowane shadery zostają na miejscu, więc ponownie przygotowywane jest tylko to, co się zmieniło. Pliki starej wersji są usuwane, gdy nowa już działa.
+ru Новая версия скачивается, проверяется, ставится на место этой в той же папке и запускается: ваш ярлык продолжает работать. Настройки, сохранения и подготовленные шейдеры остаются на месте, поэтому заново готовится только изменившееся. Файлы старой версии удаляются, когда новая запущена.
+uk Нова версія завантажується, перевіряється, стає на місце цієї в тій самій папці й запускається: ваш ярлик і далі працює. Налаштування, збереження та підготовлені шейдери лишаються на місці, тож знову готується лише те, що змінилося. Файли старої версії видаляються, коли нова запущена.
+tr Yeni sürüm indirilir, denetlenir, aynı klasörde bunun yerine konur ve başlatılır: kısayolunuz geçerli kalır. Ayarlarınız, kayıtlarınız ve hazırlanmış gölgelendiriciler yerinde kalır, böylece yalnızca değişenler yeniden hazırlanır. Yeni sürüm çalışınca eski sürümün dosyaları silinir.
+nl De nieuwe versie wordt gedownload, gecontroleerd, in dezelfde map op de plaats van deze gezet en gestart: je snelkoppeling blijft werken. Je instellingen, je opslagbestanden en de voorbereide shaders blijven waar ze zijn, zodat alleen wat veranderde opnieuw wordt voorbereid. De bestanden van de oude versie worden verwijderd zodra de nieuwe draait.
+ja 新しいバージョンをダウンロードして検証し、同じフォルダー内でこのバージョンと入れ替えてから起動します。ショートカットはそのまま使えます。設定・セーブデータ・準備済みシェーダーは動かさないので、変わった部分だけが再準備されます。新しいバージョンが起動したら、古いバージョンのファイルは削除されます。
+ko 새 버전을 내려받아 확인하고 같은 폴더에서 이 버전과 바꾼 뒤 실행합니다. 바로 가기는 그대로 쓸 수 있습니다. 설정, 저장 파일, 준비된 셰이더는 옮기지 않으므로 바뀐 부분만 다시 준비됩니다. 새 버전이 실행되면 이전 버전의 파일은 삭제됩니다.
+zh 新版本会被下载、校验，在同一文件夹中替换当前版本，然后启动：你的快捷方式仍然有效。你的设置、存档和已准备的着色器都不会移动，因此只有更改过的部分会重新准备。新版本运行后，旧版本的文件会被删除。
 
 = Update to {0}
 fr Mettre à jour vers {0}
@@ -3277,20 +3307,20 @@ ja パッケージが公開されたものか確認中...
 ko 패키지가 게시된 것과 같은지 확인하는 중...
 zh 正在校验安装包是否为发布的版本...
 
-= Unpacking it into a folder of its own...
-fr Décompression dans son propre dossier...
-de Wird in einen eigenen Ordner entpackt...
-es Descomprimiendo en una carpeta propia...
-it Estrazione in una cartella propria...
-pt Descompactando numa pasta própria...
-pl Rozpakowywanie do własnego folderu...
-ru Распаковка в отдельную папку...
-uk Розпакування в окрему папку...
-tr Kendi klasörüne açılıyor...
-nl Uitpakken in een eigen map...
-ja 専用フォルダーに展開中...
-ko 전용 폴더에 압축을 푸는 중...
-zh 正在解压到独立文件夹...
+= Putting it in place of this version...
+fr Mise en place de la nouvelle version...
+de Wird an die Stelle dieser Version gesetzt...
+es Poniéndola en lugar de esta versión...
+it Sostituzione di questa versione...
+pt Colocando no lugar desta versão...
+pl Wstawianie w miejsce tej wersji...
+ru Установка на место этой версии...
+uk Встановлення на місце цієї версії...
+tr Bu sürümün yerine konuyor...
+nl Wordt op de plaats van deze versie gezet...
+ja このバージョンと入れ替え中...
+ko 이 버전과 바꾸는 중...
+zh 正在替换当前版本...
 
 = The download stopped: check the internet connection, then try again.
 fr Le téléchargement s'est arrêté : vérifiez la connexion internet, puis réessayez.
@@ -3322,35 +3352,35 @@ ja パッケージが公開されたものと一致しないため削除しま�
 ko 패키지가 게시된 것과 달라 삭제했습니다. 다시 시도하세요.
 zh 安装包与发布的版本不一致，已删除：请重试。
 
-= The package could not be unpacked: check the free space on the drive, then try again.
-fr Le paquet n'a pas pu être décompressé : vérifiez l'espace libre sur le disque, puis réessayez.
-de Das Paket konnte nicht entpackt werden: Prüfen Sie den freien Platz auf dem Laufwerk und versuchen Sie es erneut.
-es No se pudo descomprimir el paquete: comprueba el espacio libre en la unidad y vuelve a intentarlo.
-it Impossibile estrarre il pacchetto: controlla lo spazio libero sull'unità, poi riprova.
-pt Não foi possível descompactar o pacote: verifique o espaço livre na unidade e tente de novo.
-pl Nie udało się rozpakować pakietu: sprawdź wolne miejsce na dysku i spróbuj ponownie.
-ru Не удалось распаковать пакет: проверьте свободное место на диске и попробуйте снова.
-uk Не вдалося розпакувати пакет: перевірте вільне місце на диску й спробуйте знову.
-tr Paket açılamadı: sürücüdeki boş alanı denetleyin, sonra yeniden deneyin.
-nl Het pakket kon niet worden uitgepakt: controleer de vrije ruimte op de schijf en probeer het opnieuw.
-ja パッケージを展開できませんでした。ドライブの空き容量を確認してから、もう一度お試しください。
-ko 패키지의 압축을 풀 수 없었습니다. 드라이브의 여유 공간을 확인한 뒤 다시 시도하세요.
-zh 无法解压安装包：请检查磁盘剩余空间，然后重试。
+= The new version could not be put in place, this one is as it was: close the game, check the free space on the drive, then try again.
+fr La nouvelle version n'a pas pu être mise en place, celle-ci n'a pas changé : fermez le jeu, vérifiez l'espace libre sur le disque, puis réessayez.
+de Die neue Version konnte nicht eingesetzt werden, diese ist unverändert: Schließen Sie das Spiel, prüfen Sie den freien Platz auf dem Laufwerk und versuchen Sie es erneut.
+es No se pudo colocar la nueva versión, esta sigue como estaba: cierra el juego, comprueba el espacio libre en la unidad y vuelve a intentarlo.
+it Impossibile mettere la nuova versione al suo posto, questa è rimasta com'era: chiudi il gioco, controlla lo spazio libero sull'unità, poi riprova.
+pt Não foi possível colocar a nova versão no lugar, esta continua como estava: feche o jogo, verifique o espaço livre na unidade e tente de novo.
+pl Nie udało się wstawić nowej wersji, ta pozostała bez zmian: zamknij grę, sprawdź wolne miejsce na dysku i spróbuj ponownie.
+ru Не удалось установить новую версию, эта осталась как была: закройте игру, проверьте свободное место на диске и попробуйте снова.
+uk Не вдалося встановити нову версію, ця лишилася як була: закрийте гру, перевірте вільне місце на диску й спробуйте знову.
+tr Yeni sürüm yerine konamadı, bu sürüm olduğu gibi duruyor: oyunu kapatın, sürücüdeki boş alanı denetleyin, sonra yeniden deneyin.
+nl De nieuwe versie kon niet op haar plaats worden gezet, deze is onveranderd: sluit het spel, controleer de vrije ruimte op de schijf en probeer het opnieuw.
+ja 新しいバージョンに入れ替えられませんでした。このバージョンは元のままです。ゲームを終了し、ドライブの空き容量を確認してから、もう一度お試しください。
+ko 새 버전으로 바꿀 수 없었습니다. 이 버전은 그대로입니다. 게임을 닫고 드라이브의 여유 공간을 확인한 뒤 다시 시도하세요.
+zh 无法替换为新版本，当前版本保持原样：请关闭游戏，检查磁盘剩余空间，然后重试。
 
-= The new version did not start: start Yotikz.exe in its folder, beside this one.
-fr La nouvelle version n'a pas démarré : lancez Yotikz.exe dans son dossier, à côté de celui-ci.
-de Die neue Version ist nicht gestartet: Starten Sie Yotikz.exe in ihrem Ordner neben diesem.
-es La nueva versión no se inició: abre Yotikz.exe en su carpeta, junto a esta.
-it La nuova versione non si è avviata: avvia Yotikz.exe nella sua cartella, accanto a questa.
-pt A nova versão não iniciou: abra o Yotikz.exe na pasta dela, ao lado desta.
-pl Nowa wersja się nie uruchomiła: uruchom Yotikz.exe w jej folderze, obok tego.
-ru Новая версия не запустилась: запустите Yotikz.exe в её папке рядом с этой.
-uk Нова версія не запустилася: запустіть Yotikz.exe в її папці поруч із цією.
-tr Yeni sürüm başlamadı: bunun yanındaki klasöründe Yotikz.exe'yi başlatın.
-nl De nieuwe versie is niet gestart: start Yotikz.exe in haar map, naast deze.
-ja 新しいバージョンが起動しませんでした。この隣のフォルダーにある Yotikz.exe を起動してください。
-ko 새 버전이 시작되지 않았습니다. 이 폴더 옆의 새 폴더에서 Yotikz.exe를 실행하세요.
-zh 新版本未能启动：请在此文件夹旁边的新文件夹中启动 Yotikz.exe。
+= The new version is in place but did not start: close this window and start Yotikz.exe again.
+fr La nouvelle version est en place mais n'a pas démarré : fermez cette fenêtre et relancez Yotikz.exe.
+de Die neue Version ist eingesetzt, aber nicht gestartet: Schließen Sie dieses Fenster und starten Sie Yotikz.exe erneut.
+es La nueva versión está en su sitio pero no se inició: cierra esta ventana y abre Yotikz.exe de nuevo.
+it La nuova versione è al suo posto ma non si è avviata: chiudi questa finestra e riavvia Yotikz.exe.
+pt A nova versão está no lugar mas não iniciou: feche esta janela e abra o Yotikz.exe de novo.
+pl Nowa wersja jest na miejscu, ale się nie uruchomiła: zamknij to okno i uruchom Yotikz.exe ponownie.
+ru Новая версия установлена, но не запустилась: закройте это окно и запустите Yotikz.exe снова.
+uk Нову версію встановлено, але вона не запустилася: закрийте це вікно й запустіть Yotikz.exe знову.
+tr Yeni sürüm yerinde ama başlamadı: bu pencereyi kapatın ve Yotikz.exe'yi yeniden başlatın.
+nl De nieuwe versie staat op haar plaats maar is niet gestart: sluit dit venster en start Yotikz.exe opnieuw.
+ja 新しいバージョンに入れ替わりましたが、起動しませんでした。このウィンドウを閉じて Yotikz.exe をもう一度起動してください。
+ko 새 버전으로 바뀌었지만 시작되지 않았습니다. 이 창을 닫고 Yotikz.exe를 다시 실행하세요.
+zh 新版本已就位但未能启动：请关闭此窗口并重新启动 Yotikz.exe。
 
 = Check the internet connection, then look again.
 fr Vérifiez la connexion internet, puis vérifiez à nouveau.
@@ -3442,35 +3472,35 @@ ja SHA-256 を検証
 ko SHA-256 확인
 zh 校验 SHA-256
 
-= Unpack it into a folder of its own
-fr Le décompresser dans son propre dossier
-de In einen eigenen Ordner entpacken
-es Descomprimirlo en una carpeta propia
-it Estrarlo in una cartella propria
-pt Descompactá-lo numa pasta própria
-pl Rozpakowanie do własnego folderu
-ru Распаковать в отдельную папку
-uk Розпакувати в окрему папку
-tr Kendi klasörüne aç
-nl Uitpakken in een eigen map
-ja 専用フォルダーに展開
-ko 전용 폴더에 압축 풀기
-zh 解压到独立文件夹
+= Put it in place of this version
+fr La mettre à la place de cette version
+de An die Stelle dieser Version setzen
+es Ponerla en lugar de esta versión
+it Metterla al posto di questa versione
+pt Colocá-la no lugar desta versão
+pl Wstawienie w miejsce tej wersji
+ru Поставить на место этой версии
+uk Поставити на місце цієї версії
+tr Bu sürümün yerine koy
+nl Op de plaats van deze versie zetten
+ja このバージョンと入れ替え
+ko 이 버전과 바꾸기
+zh 替换当前版本
 
-= Start it: it offers to bring everything from here
-fr Le lancer : il propose de tout reprendre d'ici
-de Starten: Sie bietet an, alles von hier zu übernehmen
-es Iniciarlo: ofrece traer todo de aquí
-it Avviarlo: propone di portare tutto da qui
-pt Iniciá-lo: ele oferece trazer tudo daqui
-pl Uruchomienie: proponuje przeniesienie wszystkiego stąd
-ru Запустить: она предложит перенести всё отсюда
-uk Запустити: вона запропонує перенести все звідси
-tr Başlat: buradaki her şeyi taşımayı önerir
-nl Starten: ze biedt aan alles van hier over te nemen
-ja 起動: ここからすべてを引き継ぐか確認します
-ko 실행: 이곳의 모든 것을 가져올지 묻습니다
-zh 启动：它会提议把这里的一切带过去
+= Start it: your saves and settings stay where they are
+fr La lancer : vos sauvegardes et réglages restent en place
+de Starten: Ihre Spielstände und Einstellungen bleiben, wo sie sind
+es Iniciarla: tus partidas y ajustes siguen en su sitio
+it Avviarla: salvataggi e impostazioni restano al loro posto
+pt Iniciá-la: seus saves e configurações ficam onde estão
+pl Uruchomienie: zapisy i ustawienia zostają na miejscu
+ru Запустить: сохранения и настройки остаются на месте
+uk Запустити: збереження й налаштування лишаються на місці
+tr Başlat: kayıtlarınız ve ayarlarınız yerinde kalır
+nl Starten: je opslagen en instellingen blijven waar ze zijn
+ja 起動: セーブと設定はそのままの場所に残ります
+ko 실행: 저장 데이터와 설정은 그대로 있습니다
+zh 启动：你的存档和设置保持原位
 
 = Mods
 fr Mods
@@ -3802,152 +3832,197 @@ ja dashdogy の MFG Unlocker 1.7.3、MIT（RTX 20・30・40 カードで DLSS �
 ko dashdogy의 MFG Unlocker 1.7.3, MIT (RTX 20, 30, 40 카드에서 DLSS 프레임 생성 3x~6x)
 zh dashdogy 的 MFG Unlocker 1.7.3，MIT 许可（在 RTX 20、30 和 40 显卡上实现 DLSS 3x 至 6x 帧生成）
 
-= More frames, natively
-fr Plus d'images, en natif
-de Mehr Bilder, nativ
-es Más fotogramas, de forma nativa
-it Più fotogrammi, in nativo
-pt Mais quadros, de forma nativa
-pl Więcej klatek, natywnie
-ru Больше кадров без ухищрений
-uk Більше кадрів без хитрощів
-tr Daha fazla kare, yerel olarak
-nl Meer beelden, native
-ja ネイティブでフレームが増加
-ko 네이티브로 더 많은 프레임
-zh 原生帧数更高
+= Other earlier versions of Yotikz are on this PC:\n\n{0}\n\nDelete them too, to free their space? Their saves are first copied into the old-saves folder of this version.
+fr D'autres anciennes versions de Yotikz sont sur ce PC :\n\n{0}\n\nLes supprimer aussi, pour libérer leur place ? Leurs sauvegardes sont d'abord copiées dans le dossier old-saves de cette version.
+de Weitere frühere Versionen von Yotikz sind auf diesem PC:\n\n{0}\n\nAuch löschen, um ihren Platz freizugeben? Ihre Spielstände werden zuerst in den Ordner old-saves dieser Version kopiert.
+es Hay otras versiones anteriores de Yotikz en este PC:\n\n{0}\n\n¿Eliminarlas también, para liberar su espacio? Sus partidas se copian antes en la carpeta old-saves de esta versión.
+it Su questo PC ci sono altre versioni precedenti di Yotikz:\n\n{0}\n\nEliminare anche queste, per liberare il loro spazio? I loro salvataggi vengono prima copiati nella cartella old-saves di questa versione.
+pt Há outras versões anteriores do Yotikz neste PC:\n\n{0}\n\nApagá-las também, para liberar o espaço delas? Os saves delas são copiados antes para a pasta old-saves desta versão.
+pl Na tym komputerze są inne wcześniejsze wersje Yotikz:\n\n{0}\n\nUsunąć je także, by zwolnić miejsce? Ich zapisy zostaną najpierw skopiowane do folderu old-saves tej wersji.
+ru На этом ПК есть другие прежние версии Yotikz:\n\n{0}\n\nУдалить и их, чтобы освободить место? Их сохранения сначала копируются в папку old-saves этой версии.
+uk На цьому ПК є інші попередні версії Yotikz:\n\n{0}\n\nВидалити і їх, щоб звільнити місце? Їхні збереження спершу копіюються в папку old-saves цієї версії.
+tr Bu PC'de Yotikz'in başka eski sürümleri var:\n\n{0}\n\nYer açmak için onlar da silinsin mi? Kayıtları önce bu sürümün old-saves klasörüne kopyalanır.
+nl Er staan andere eerdere versies van Yotikz op deze pc:\n\n{0}\n\nDie ook verwijderen om ruimte vrij te maken? Hun opslagen worden eerst naar de map old-saves van deze versie gekopieerd.
+ja この PC には他にも以前の Yotikz があります:\n\n{0}\n\n容量を空けるためにこれらも削除しますか? セーブは先にこのバージョンの old-saves フォルダーへコピーされます。
+ko 이 PC에 다른 이전 버전의 Yotikz가 있습니다:\n\n{0}\n\n공간을 확보하기 위해 함께 삭제할까요? 저장 데이터는 먼저 이 버전의 old-saves 폴더로 복사됩니다.
+zh 这台电脑上还有其他旧版本的 Yotikz：\n\n{0}\n\n也删除它们以释放空间吗？它们的存档会先复制到此版本的 old-saves 文件夹。
 
-= about 10% more in town on our test PC, with no frame generation
-fr environ 10 % de plus en ville sur notre PC de test, sans génération d'images
-de etwa 10 % mehr in der Stadt auf unserem Test-PC, ohne Frame Generation
-es alrededor de un 10 % más en la ciudad en nuestro PC de pruebas, sin generación de fotogramas
-it circa il 10% in più in città sul nostro PC di prova, senza generazione di fotogrammi
-pt cerca de 10% a mais na cidade no nosso PC de teste, sem geração de quadros
-pl około 10% więcej w mieście na naszym testowym PC, bez generowania klatek
-ru примерно на 10% больше в городе на нашем тестовом ПК, без генерации кадров
-uk приблизно на 10% більше в місті на нашому тестовому ПК, без генерації кадрів
-tr test bilgisayarımızda şehirde yaklaşık %10 daha fazla, kare üretimi olmadan
-nl ongeveer 10% meer in de stad op onze test-pc, zonder framegeneratie
-ja テストPCの市街地で約10%向上、フレーム生成なし
-ko 테스트 PC의 시내에서 약 10% 향상, 프레임 생성 없이
-zh 在我们的测试电脑上城区约提升 10%，未开启帧生成
+= {0} could not be deleted: {1}
+fr {0} n'a pas pu être supprimé : {1}
+de {0} konnte nicht gelöscht werden: {1}
+es No se pudo eliminar {0}: {1}
+it Impossibile eliminare {0}: {1}
+pt Não foi possível apagar {0}: {1}
+pl Nie udało się usunąć {0}: {1}
+ru Не удалось удалить {0}: {1}
+uk Не вдалося видалити {0}: {1}
+tr {0} silinemedi: {1}
+nl {0} kon niet worden verwijderd: {1}
+ja {0} を削除できませんでした: {1}
+ko {0}을(를) 삭제할 수 없었습니다: {1}
+zh 无法删除 {0}：{1}
 
-= Frame generation up to 6x
-fr Génération d'images jusqu'à 6x
-de Frame Generation bis 6x
-es Generación de fotogramas hasta 6x
-it Generazione di fotogrammi fino a 6x
-pt Geração de quadros até 6x
-pl Generowanie klatek do 6x
-ru Генерация кадров до 6x
-uk Генерація кадрів до 6x
-tr 6x'e kadar kare üretimi
-nl Framegeneratie tot 6x
-ja 最大6倍のフレーム生成
-ko 최대 6배 프레임 생성
-zh 最高 6 倍帧生成
+= The earlier version was deleted: {0} MB freed. Your saves are here.
+fr L'ancienne version a été supprimée : {0} Mo libérés. Vos sauvegardes sont ici.
+de Die frühere Version wurde gelöscht: {0} MB frei geworden. Ihre Spielstände sind hier.
+es La versión anterior se eliminó: {0} MB liberados. Tus partidas están aquí.
+it La versione precedente è stata eliminata: {0} MB liberati. I tuoi salvataggi sono qui.
+pt A versão anterior foi apagada: {0} MB liberados. Seus saves estão aqui.
+pl Wcześniejsza wersja została usunięta: zwolniono {0} MB. Twoje zapisy są tutaj.
+ru Прежняя версия удалена: освобождено {0} МБ. Ваши сохранения здесь.
+uk Попередню версію видалено: звільнено {0} МБ. Ваші збереження тут.
+tr Önceki sürüm silindi: {0} MB boşaldı. Kayıtlarınız burada.
+nl De eerdere versie is verwijderd: {0} MB vrijgemaakt. Je opslagen staan hier.
+ja 以前のバージョンを削除しました: {0} MB 空きました。セーブはここにあります。
+ko 이전 버전을 삭제했습니다: {0} MB 확보. 저장 데이터는 여기에 있습니다.
+zh 旧版本已删除：释放了 {0} MB。你的存档在这里。
 
-= 3x, 4x or 6x, set up by the launcher for you
-fr 3x, 4x ou 6x, installée pour toi par le lanceur
-de 3x, 4x oder 6x, vom Launcher für dich eingerichtet
-es 3x, 4x o 6x, configurada por el launcher
-it 3x, 4x o 6x, configurata dal launcher per te
-pt 3x, 4x ou 6x, configurada pelo launcher para você
-pl 3x, 4x lub 6x, ustawiane za ciebie przez launcher
-ru 3x, 4x или 6x, лаунчер всё настроит сам
-uk 3x, 4x або 6x, лаунчер усе налаштує сам
-tr 3x, 4x veya 6x, başlatıcı senin için kurar
-nl 3x, 4x of 6x, de launcher regelt het voor je
-ja 3倍・4倍・6倍、ランチャーが設定します
-ko 3배, 4배, 6배, 런처가 알아서 설정합니다
-zh 3 倍、4 倍或 6 倍，启动器为你设置好
+= Cleaner sun shadows
+fr Des ombres du soleil plus nettes
+de Sauberere Sonnenschatten
+es Sombras del sol más limpias
+it Ombre del sole più pulite
+pt Sombras do sol mais limpas
+pl Czystsze cienie słoneczne
+ru Более чистые солнечные тени
+uk Чистіші сонячні тіні
+tr Daha temiz güneş gölgeleri
+nl Schonere zonneschaduwen
+ja 太陽の影がよりきれいに
+ko 더 깨끗한 태양 그림자
+zh 更干净的阳光阴影
 
-= A new F10 menu
-fr Un nouveau menu F10
-de Ein neues F10-Menü
-es Un nuevo menú F10
-it Un nuovo menu F10
-pt Um novo menu F10
-pl Nowe menu F10
-ru Новое меню F10
-uk Нове меню F10
-tr Yeni bir F10 menüsü
-nl Een nieuw F10-menu
-ja 新しいF10メニュー
-ko 새로운 F10 메뉴
-zh 全新的 F10 菜单
+= less of the grain on their soft edges
+fr moins de grain sur leurs bords doux
+de weniger Körnung an ihren weichen Rändern
+es menos grano en sus bordes suaves
+it meno grana sui bordi morbidi
+pt menos grão nas bordas suaves
+pl mniej ziarna na ich miękkich krawędziach
+ru меньше зернистости на мягких краях
+uk менше зернистості на м'яких краях
+tr yumuşak kenarlarında daha az gren
+nl minder korrel op hun zachte randen
+ja やわらかい縁のざらつきを軽減
+ko 부드러운 가장자리의 입자감 감소
+zh 柔和边缘的颗粒感更少
 
-= clean categories, easy to use with the mouse
-fr des catégories claires, facile à la souris
-de klare Kategorien, einfach mit der Maus
-es categorías claras, fácil de usar con el ratón
-it categorie chiare, facile da usare con il mouse
-pt categorias claras, fácil de usar com o mouse
-pl przejrzyste kategorie, wygodne z myszą
-ru понятные категории, удобно мышью
-uk зрозумілі категорії, зручно мишею
-tr düzenli kategoriler, fareyle kolay kullanım
-nl duidelijke categorieën, makkelijk met de muis
-ja 整理されたカテゴリー、マウスで簡単操作
-ko 깔끔한 카테고리, 마우스로 쉽게
-zh 分类清晰，鼠标操作方便
+= Sharper roads and walls
+fr Routes et murs plus nets
+de Schärfere Straßen und Wände
+es Carreteras y paredes más nítidas
+it Strade e muri più nitidi
+pt Estradas e paredes mais nítidas
+pl Ostrzejsze drogi i ściany
+ru Более чёткие дороги и стены
+uk Чіткіші дороги та стіни
+tr Daha keskin yollar ve duvarlar
+nl Scherpere wegen en muren
+ja 道路や壁がよりくっきり
+ko 더 선명한 도로와 벽
+zh 更清晰的道路和墙面
 
-= Frame rate fixed on 8 GB cards
-fr Fps corrigés sur les cartes 8 Go
-de Bildrate auf 8-GB-Karten behoben
-es Fps corregidos en tarjetas de 8 GB
-it Fps corretti sulle schede da 8 GB
-pt Fps corrigidos em placas de 8 GB
-pl Poprawiony fps na kartach 8 GB
-ru Исправлен fps на картах с 8 ГБ
-uk Виправлено fps на картах із 8 ГБ
-tr 8 GB kartlarda fps düzeltildi
-nl Fps hersteld op kaarten van 8 GB
-ja 8GBカードのフレームレートを修正
-ko 8GB 그래픽 카드의 프레임 저하 수정
-zh 修复 8 GB 显卡的帧率问题
+= 16x texture filtering, on by default
+fr filtrage des textures 16x, activé par défaut
+de 16x-Texturfilterung, standardmäßig an
+es filtrado de texturas 16x, activado por defecto
+it filtro texture 16x, attivo di default
+pt filtragem de texturas 16x, ativada por padrão
+pl filtrowanie tekstur 16x, domyślnie włączone
+ru фильтрация текстур 16x включена по умолчанию
+uk фільтрація текстур 16x увімкнена за замовчуванням
+tr 16x doku filtreleme, varsayılan olarak açık
+nl 16x textuurfiltering, standaard aan
+ja 16xテクスチャフィルタリングが標準でオン
+ko 16x 텍스처 필터링 기본 적용
+zh 默认开启 16x 纹理过滤
 
-= the game no longer overfills the card's memory
-fr le jeu ne déborde plus de la mémoire de la carte
-de das Spiel überfüllt den Speicher der Karte nicht mehr
-es el juego ya no desborda la memoria de la tarjeta
-it il gioco non riempie più oltre il limite la memoria della scheda
-pt o jogo já não ultrapassa a memória da placa
-pl gra nie przepełnia już pamięci karty
-ru игра больше не переполняет память карты
-uk гра більше не переповнює пам'ять карти
-tr oyun artık kartın belleğini taşırmıyor
-nl het spel overschrijdt het geheugen van de kaart niet meer
-ja ゲームがカードのメモリを超過しなくなりました
-ko 게임이 더 이상 그래픽 메모리를 초과하지 않습니다
-zh 游戏不再超出显存容量
+= Safer updates
+fr Des mises à jour plus sûres
+de Sicherere Updates
+es Actualizaciones más seguras
+it Aggiornamenti più sicuri
+pt Atualizações mais seguras
+pl Bezpieczniejsze aktualizacje
+ru Более надёжные обновления
+uk Надійніші оновлення
+tr Daha güvenli güncellemeler
+nl Veiligere updates
+ja より安全なアップデート
+ko 더 안전한 업데이트
+zh 更安全的更新
 
-= A clearer F9 panel
-fr Un panneau F9 plus clair
-de Ein übersichtlicheres F9-Panel
-es Un panel F9 más claro
-it Un pannello F9 più chiaro
-pt Um painel F9 mais claro
-pl Czytelniejszy panel F9
-ru Понятнее панель F9
-uk Зрозуміліша панель F9
-tr Daha anlaşılır bir F9 paneli
-nl Een duidelijker F9-paneel
-ja 見やすくなったF9パネル
-ko 더 보기 쉬운 F9 패널
-zh 更清晰的 F9 面板
+= in the same folder, your saves do not move
+fr dans le même dossier, vos sauvegardes ne bougent pas
+de im selben Ordner, deine Spielstände bleiben, wo sie sind
+es en la misma carpeta, tus partidas no se mueven
+it nella stessa cartella, i salvataggi non si spostano
+pt na mesma pasta, seus saves não saem do lugar
+pl w tym samym folderze, zapisy zostają na miejscu
+ru в той же папке, сохранения остаются на месте
+uk у тій самій папці, збереження лишаються на місці
+tr aynı klasörde, kayıtlarınız yerinde kalır
+nl in dezelfde map, je saves blijven staan
+ja 同じフォルダーで更新、セーブは移動しません
+ko 같은 폴더에서 진행되며 세이브는 그대로입니다
+zh 在同一文件夹内更新，存档不会移动
 
-= frame rate, upscaler, frame generation and memory at a glance
-fr fps, upscaler, génération d'images et mémoire d'un coup d'œil
-de Bildrate, Upscaler, Frame Generation und Speicher auf einen Blick
-es fps, escalador, generación de fotogramas y memoria de un vistazo
-it fps, upscaler, generazione di fotogrammi e memoria a colpo d'occhio
-pt fps, upscaler, geração de quadros e memória num relance
-pl liczba klatek, upscaler, generowanie klatek i pamięć na pierwszy rzut oka
-ru частота кадров, апскейлер, генерация кадров и память с первого взгляда
-uk частота кадрів, апскейлер, генерація кадрів і пам'ять з першого погляду
-tr kare hızı, ölçekleyici, kare üretimi ve bellek tek bakışta
-nl framerate, upscaler, framegeneratie en geheugen in één oogopslag
-ja フレームレート、アップスケーラー、フレーム生成、メモリをひと目で
-ko 프레임 속도, 업스케일러, 프레임 생성, 메모리를 한눈에
-zh 帧率、超分、帧生成和内存一目了然
+= PlayStation button icons
+fr Icônes des boutons PlayStation
+de PlayStation-Tastensymbole
+es Iconos de botones de PlayStation
+it Icone dei tasti PlayStation
+pt Ícones de botões do PlayStation
+pl Ikony przycisków PlayStation
+ru Значки кнопок PlayStation
+uk Значки кнопок PlayStation
+tr PlayStation düğme simgeleri
+nl PlayStation-knoppictogrammen
+ja PlayStationのボタンアイコン
+ko PlayStation 버튼 아이콘
+zh PlayStation 按键图标
+
+= in the game's prompts, for a PlayStation controller
+fr dans les indications du jeu, avec une manette PlayStation
+de in den Hinweisen des Spiels, mit einem PlayStation-Controller
+es en las indicaciones del juego, con un mando de PlayStation
+it nelle indicazioni del gioco, con un controller PlayStation
+pt nas indicações do jogo, com um controle PlayStation
+pl w podpowiedziach gry, z kontrolerem PlayStation
+ru в подсказках игры, с контроллером PlayStation
+uk у підказках гри, з контролером PlayStation
+tr oyunun ipuçlarında, PlayStation kumandasıyla
+nl in de aanwijzingen van het spel, met een PlayStation-controller
+ja PlayStationコントローラー使用時、ゲーム内の操作表示に
+ko PlayStation 컨트롤러 사용 시 게임 내 안내에 표시
+zh 使用 PlayStation 手柄时显示在游戏提示中
+
+= Every F10 option explained
+fr Chaque option de F10 expliquée
+de Jede F10-Option erklärt
+es Cada opción de F10 explicada
+it Ogni opzione di F10 spiegata
+pt Cada opção do F10 explicada
+pl Każda opcja F10 objaśniona
+ru Каждая опция F10 с пояснением
+uk Кожна опція F10 з поясненням
+tr Her F10 seçeneği açıklandı
+nl Elke F10-optie uitgelegd
+ja F10の全項目に説明を追加
+ko 모든 F10 옵션에 설명 추가
+zh F10 的每个选项都有说明
+
+= point at the ? next to it
+fr pointez le ? à côté
+de zeige auf das ? daneben
+es apunta al ? que tiene al lado
+it punta il ? accanto
+pt aponte para o ? ao lado
+pl wskaż znak ? obok
+ru наведите на ? рядом с ней
+uk наведіть на ? поруч
+tr yanındaki ? işaretinin üzerine gelin
+nl wijs het ? ernaast aan
+ja 横の「?」にカーソルを合わせてください
+ko 옆의 ?에 커서를 올리세요
+zh 将鼠标移到旁边的 ? 上

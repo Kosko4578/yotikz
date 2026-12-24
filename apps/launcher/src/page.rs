@@ -747,6 +747,24 @@ fn backdrop(c: &mut Canvas, a: &App) {
     c.gradient([side, 0.0, side + (w - side) * 0.6, h], (th.shade, 0.6 * s), (th.shade, 0.0), false, 0.0);
 }
 
+/// The logo's shapes, on a square of 1024 (`.github/logo.png`): the shade, the blue arm, the
+/// green one, each with its colour.
+const LOGO: [(&[(f32, f32)], u32); 3] = [
+    (&[(401.0, 340.0), (454.0, 340.0), (490.0, 391.0), (462.0, 430.0)], 0x1D212A),
+    (&[(212.0, 256.0), (394.0, 256.0), (454.0, 340.0), (354.0, 340.0), (485.0, 526.0), (428.0, 606.0), (428.0, 560.0)], 0x0077D3),
+    (&[(630.0, 256.0), (811.0, 256.0), (596.0, 560.0), (596.0, 768.0), (428.0, 768.0), (428.0, 670.0), (530.0, 526.0), (485.0, 461.0)], 0x00E459),
+];
+
+/// The logo on its dark round square, `size` wide, its top left corner at `(x, y)`.
+fn logo(c: &mut Canvas, x: f32, y: f32, size: f32) {
+    c.fill([x, y, x + size, y + size], 0x111216, 1.0, size * 0.22);
+    let at = |v: f32| ((v - 512.0) / 720.0 + 0.5) * size;
+    for (shape, colour) in LOGO {
+        let points: Vec<(f32, f32)> = shape.iter().map(|p| (x + at(p.0), y + at(p.1))).collect();
+        c.polygon(&points, colour, 1.0, 0.0);
+    }
+}
+
 /// The sidebar: the name, the tabs with the chosen one's mark, and the link to the logs.
 fn sidebar(c: &mut Canvas, a: &App) {
     let th = theme(a);
@@ -754,9 +772,8 @@ fn sidebar(c: &mut Canvas, a: &App) {
     let side = SIDE as f32;
     c.fill([0.0, 0.0, side, h], th.side, th.side_alpha, 0.0);
     c.fill([side - 1.0, 0.0, side, h], th.text, 0.08, 0.0);
-    // The mark: a square with PLAY's triangle, and the name and version beside it.
-    c.fill([24.0, 30.0, 52.0, 58.0], th.accent, 1.0, 8.0);
-    c.polygon(&[(34.5, 37.5), (44.5, 44.0), (34.5, 50.5)], th.on_accent, 1.0, 0.0);
+    // The mark: the logo on its dark square, and the name and version beside it.
+    logo(c, 22.0, 28.0, 32.0);
     c.text("YOTIKZ", [64.0, 28.0, side - 12.0, 48.0], 18.0, 900, th.text, 1.0, Align::Left);
     c.text(&tf("version {0}", &[&intro::RELEASE]), [64.0, 46.0, side - 12.0, 62.0], 12.0, 400, th.dim, 1.0, Align::Left);
 
@@ -1568,12 +1585,12 @@ fn paint_update(c: &mut Canvas, a: &App) {
         UpdateState::Updating(Stage::Download(0)) => t("Downloading...").to_owned(),
         UpdateState::Updating(Stage::Download(mb)) => tf("Downloading: {0} MB", &[&mb]),
         UpdateState::Updating(Stage::Check) => t("Checking that the package is the one published...").to_owned(),
-        UpdateState::Updating(Stage::Unpack) => t("Unpacking it into a folder of its own...").to_owned(),
+        UpdateState::Updating(Stage::Unpack) => t("Putting it in place of this version...").to_owned(),
         UpdateState::Updating(Stage::Start) => t("Starting the new version...").to_owned(),
         UpdateState::Failed(Some(Stage::Download(_))) => t("The download stopped: check the internet connection, then try again.").to_owned(),
         UpdateState::Failed(Some(Stage::Check)) => t("The package is not the one published, so it was deleted: try again.").to_owned(),
-        UpdateState::Failed(Some(Stage::Unpack)) => t("The package could not be unpacked: check the free space on the drive, then try again.").to_owned(),
-        UpdateState::Failed(Some(Stage::Start)) => t("The new version did not start: start Yotikz.exe in its folder, beside this one.").to_owned(),
+        UpdateState::Failed(Some(Stage::Unpack)) => t("The new version could not be put in place, this one is as it was: close the game, check the free space on the drive, then try again.").to_owned(),
+        UpdateState::Failed(Some(Stage::Start)) => t("The new version is in place but did not start: close this window and start Yotikz.exe again.").to_owned(),
         UpdateState::Failed(None) => t("Check the internet connection, then look again.").to_owned(),
         UpdateState::Newer | UpdateState::Newest | UpdateState::Unknown => tf("This version: {0}", &[&intro::RELEASE]),
     };
@@ -1629,8 +1646,8 @@ fn paint_update(c: &mut Canvas, a: &App) {
     let steps = [
         t("Download the package"),
         t("Check its SHA-256"),
-        t("Unpack it into a folder of its own"),
-        t("Start it: it offers to bring everything from here"),
+        t("Put it in place of this version"),
+        t("Start it: your saves and settings stay where they are"),
     ];
     let (at, failed) = match state {
         UpdateState::Updating(stage) => (Some(stage.index()), false),
@@ -1679,7 +1696,7 @@ fn paint_update(c: &mut Canvas, a: &App) {
     card(c, &th, about_card);
     let r = f(about_card);
     c.text_in(
-        t("The new version is downloaded, checked and unpacked into a folder of its own beside this one, then started. At its first start it offers to bring everything from here: your settings, your saves and the prepared shaders (moved, not copied), so only what changed is prepared again. This folder stays as it is until you delete it."),
+        t("The new version is downloaded, checked, put in place of this one in the same folder, then started: your shortcut stays good. Your settings, your saves and the prepared shaders do not move, so only what changed is prepared again. The old version's files are deleted once the new one runs."),
         [r[0] + 24.0, r[1] + 16.0, r[2] - 24.0, r[3] - 12.0],
         12.5,
         400,

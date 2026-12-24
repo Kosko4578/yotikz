@@ -34,6 +34,29 @@ use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
+/// Told where a submission of the title's begins and ends on its thread (the
+/// front end's sampler of the recording threads, when it is asked for).
+pub static SUBMITTING: OnceLock<fn(bool)> = OnceLock::new();
+
+/// A submission of the title's, from here until it goes ([`SUBMITTING`]).
+pub(crate) struct Submitting(Option<&'static fn(bool)>);
+
+pub(crate) fn submitting() -> Submitting {
+    let told = SUBMITTING.get();
+    if let Some(tell) = told {
+        tell(true);
+    }
+    Submitting(told)
+}
+
+impl Drop for Submitting {
+    fn drop(&mut self) {
+        if let Some(tell) = self.0 {
+            tell(false);
+        }
+    }
+}
+
 /// A call of the title's into the layer that its frame's threads make.
 #[derive(Clone, Copy)]
 #[repr(usize)]

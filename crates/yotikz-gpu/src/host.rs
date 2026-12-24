@@ -1207,10 +1207,19 @@ pub(crate) fn shown_after_let_go(texture: &ID3D12Resource, slot: u32, by: &str) 
     }
 }
 
+/// The submissions started so far and those the title has made that wait on
+/// the layer's thread ([`crate::submitter`]), which may still name what the
+/// title lets go of now. (One of the title's may be several here, or none:
+/// each present is one at least, so the count is reached within a frame.)
+fn will_have_started() -> u64 {
+    let ahead = crate::submitter::ahead();
+    STARTED.load(Ordering::Acquire) + ahead
+}
+
 /// Drops `object` once every submission running now has finished: at once
 /// if none is.
 pub(crate) fn retire<T: 'static>(object: T) {
-    let started = STARTED.load(Ordering::Acquire);
+    let started = will_have_started();
     if started <= FINISHED.load(Ordering::Acquire) {
         RETIREMENTS[0].fetch_add(1, Ordering::Relaxed);
         drop(object);
@@ -1422,7 +1431,7 @@ pub(crate) fn retire_title_texture<T: 'static>(object: T, say: impl FnOnce() -> 
     if let Some(what) = say() {
         tracing::info!(frame, grace, "title texture let go by the title, its host copy kept a while: {what}");
     }
-    let started = STARTED.load(Ordering::Acquire);
+    let started = will_have_started();
     LATE.lock().unwrap_or_else(|e| e.into_inner()).push((frame, started, Retired(Box::new(object))));
 }
 
@@ -2168,10 +2177,11 @@ fn create() -> windows::core::Result<Host> {
         background_work(&device);
         // the widest wave the GPU runs: 32 (NVIDIA) gets console wave64 compute programs whose
         // cross-lane code stays in 32-lane halves translated for waves of 32. `YOTIKZ_HOST_MAX_WAVE`
-        // (the launcher's 32 on an AMD card, whose waves are 32 or 64 lanes) translates as for a
-        // card of waves that wide when the card runs those: the forms every NVIDIA card runs, in
-        // place of `WaveSize(64)` programs, under which AMD's compiler crashed (an access
-        // violation in amdxc64.dll making a compute pipeline, two runs on an RX 9060 XT).
+        // (the launcher's 32 on an AMD card with `amd_compatibility`) translates as for a card of
+        // waves that wide when the card runs those: the forms every NVIDIA card runs, in place of
+        // `WaveSize(64)` programs. (AMD's compiler crashed twice on an RX 9060 XT, 2026-12-11, at
+        // the place other layers had it at for a buffer's size read through a handle shared with
+        // its loads: a handle of its own since, `yotikz-shader` `measured_handle`.)
         let mut o1 = D3D12_FEATURE_DATA_D3D12_OPTIONS1::default();
         if device
             .CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS1, (&raw mut o1).cast(), size_of_val(&o1) as u32)
@@ -2419,6 +2429,8 @@ pub(crate) struct HostList {
     /// addresses (from, to), for the order between the host queues
     /// ([`Touch`]).
     card_reads: Mutex<Vec<(usize, usize, usize)>>,
+    /// The kind of the last work recorded ([`crate::switches`]).
+    pub(crate) last_work: std::sync::atomic::AtomicU8,
     /// What the title's list holds that this host list does not show, as
     /// [`Repeat`] bits; set when a submission takes it ([`HostList::mark`]).
     repeat: std::sync::atomic::AtomicU8,
@@ -3370,15 +3382,25 @@ pub(crate) fn root_signature_from_params(
     device: &ID3D12Device,
     params: &[D3D12_ROOT_PARAMETER],
 ) -> windows::core::Result<ID3D12RootSignature> {
+    root_signature_with_samplers(device, params, &[])
+}
+
+/// [`root_signature_from_params`], with static samplers.
+pub(crate) fn root_signature_with_samplers(
+    device: &ID3D12Device,
+    params: &[D3D12_ROOT_PARAMETER],
+    samplers: &[D3D12_STATIC_SAMPLER_DESC],
+) -> windows::core::Result<ID3D12RootSignature> {
     let desc = D3D12_ROOT_SIGNATURE_DESC {
         NumParameters: params.len() as u32,
         pParameters: params.as_ptr(),
-        NumStaticSamplers: 0,
-        pStaticSamplers: std::ptr::null(),
+        NumStaticSamplers: samplers.len() as u32,
+        pStaticSamplers: samplers.as_ptr(),
         Flags: D3D12_ROOT_SIGNATURE_FLAG_NONE,
     };
-    // SAFETY: `desc` points at the live `params` slice and the serialized
-    // blob bytes are consumed completely before `blob` is dropped.
+    // SAFETY: `desc` points at the live slices (and `params` at what its
+    // caller keeps alive) and the serialized blob bytes are consumed
+    // completely before `blob` is dropped.
     unsafe {
         let mut blob: Option<windows::Win32::Graphics::Direct3D::ID3DBlob> = None;
         D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &mut blob, None)?;
@@ -6136,6 +6158,16 @@ fn late_line(frames: f64) {
     {
         let most = LAND_STATS[0].swap(0, Ordering::Relaxed);
         let longest = LAND_STATS[1].swap(0, Ordering::Relaxed) as f64 / 1000.0;
+        let g = crate::submitter::counts().map(|c| c as f64 / frames);
+        if g[0] > 0.0 {
+            tracing::info!(
+                "the title's queue calls on a thread of their own, per frame: {:.1} calls; the title waited {:.2} ms for all \
+                 of them, {:.2} for the present before",
+                g[0],
+                g[1] / 1000.0,
+                g[2] / 1000.0,
+            );
+        }
         let r = crate::queue::release_waited().map(|us| us as f64 / 1000.0 / frames);
         tracing::debug!(
             "landed lists: at most {most} waiting at once for their reset, {longest:.2} ms the longest from a landing to its reset; \
@@ -6721,6 +6753,7 @@ impl Host {
                 indirect_args: Mutex::default(),
                 card_constants: Mutex::default(),
                 card_reads: Mutex::default(),
+                last_work: std::sync::atomic::AtomicU8::new(0),
                 repeat: std::sync::atomic::AtomicU8::new(0),
                 card_fills: Mutex::default(),
                 card_declared: Mutex::default(),
@@ -8715,6 +8748,7 @@ impl Host {
         if last > 0 {
             FINISHED.store(last, Ordering::Release);
             presents_landed(last);
+            crate::pace::landed(last);
         }
         self.log_messages();
         {
@@ -9298,47 +9332,7 @@ impl Host {
             crate::list::recycle(lists, &order);
             return;
         };
-        let most = {
-            let mut line = line();
-            let Line { line: items, written, by_copy, lists: flying, .. } = &mut *line;
-            join_ranges(
-                written,
-                sent.back
-                    .iter()
-                    .flat_map(|(_, ranges)| ranges.iter().copied())
-                    .chain(sent.backs.iter().copied())
-                    .chain(closed_in_line(&sent.closed).map(|(_, a, b)| (a, b))),
-            );
-            join_copy_ranges(
-                by_copy,
-                sent.back
-                    .iter()
-                    .flat_map(|(shadow, ranges)| {
-                        let owner = std::sync::Arc::as_ptr(shadow) as usize;
-                        ranges.iter().map(move |&(a, b)| (owner, a, b))
-                    })
-                    .chain(sent.backs.iter().map(|&(a, b)| (0, a, b)))
-                    .chain(closed_in_line(&sent.closed)),
-            );
-            in_air_changed(written, by_copy);
-            *flying += order.len();
-            items.push(Late::Run(Flight {
-                number: sent.number,
-                queue: sent.queue,
-                fence: sent.fence,
-                lists,
-                order,
-                card: sent.card,
-                back: sent.back,
-                closed: sent.closed,
-                backs: sent.backs,
-                touch: sent.touch,
-                layers: sent.layers,
-                sent_at: sent.sent_at,
-            }));
-            items.extend(sent.writes.into_iter().map(|(at, what, bytes, mark)| Late::Write(at, what, bytes, mark)));
-            *flying >= LATE_MOST
-        };
+        let most = into_line(sent, lists, order) >= LATE_MOST;
         LATE_STATS[0].fetch_add(1, Ordering::Relaxed);
         RELAY_MOVED.notify_one();
         crate::submitzones::to(crate::submitzones::Place::Most);
@@ -9381,46 +9375,7 @@ impl Host {
             return 0;
         };
         let number = sent.number;
-        {
-            let mut line = line();
-            let Line { line: items, written, by_copy, lists: flying, .. } = &mut *line;
-            join_ranges(
-                written,
-                sent.back
-                    .iter()
-                    .flat_map(|(_, ranges)| ranges.iter().copied())
-                    .chain(sent.backs.iter().copied())
-                    .chain(closed_in_line(&sent.closed).map(|(_, a, b)| (a, b))),
-            );
-            join_copy_ranges(
-                by_copy,
-                sent.back
-                    .iter()
-                    .flat_map(|(shadow, ranges)| {
-                        let owner = std::sync::Arc::as_ptr(shadow) as usize;
-                        ranges.iter().map(move |&(a, b)| (owner, a, b))
-                    })
-                    .chain(sent.backs.iter().map(|&(a, b)| (0, a, b)))
-                    .chain(closed_in_line(&sent.closed)),
-            );
-            in_air_changed(written, by_copy);
-            *flying += 1;
-            items.push(Late::Run(Flight {
-                number,
-                queue: sent.queue,
-                fence: sent.fence,
-                lists: Vec::new(),
-                order: Vec::new(),
-                card: sent.card,
-                back: sent.back,
-                closed: sent.closed,
-                backs: sent.backs,
-                touch: sent.touch,
-                layers: sent.layers,
-                sent_at: sent.sent_at,
-            }));
-            items.extend(sent.writes.into_iter().map(|(at, what, bytes, mark)| Late::Write(at, what, bytes, mark)));
-        }
+        into_line(sent, Vec::new(), Vec::new());
         LATE_STATS[0].fetch_add(1, Ordering::Relaxed);
         LINE_MOVED.notify_one();
         RELAY_MOVED.notify_one();
@@ -9458,11 +9413,6 @@ impl Host {
         after: [u64; 2],
     ) -> Option<(std::sync::MutexGuard<'a, [u64; 2]>, Sent)> {
         let queue = if late { queue } else { crate::queues::GRAPHICS };
-        // The heap's buffer views pass a list met, run apart: what it asks
-        // of the list, before anything reads the list's steps.
-        for run in runs {
-            crate::draw::heap_pass_for(run);
-        }
         // Diagnostics, with the fed heap's check: the lists' host queue,
         // for its lines (`crate::heapfeed::Reads::check`).
         #[cfg(feature = "diagnostics")]
@@ -9806,6 +9756,8 @@ impl Host {
         if crate::heapfeed::queued() {
             crate::heapfeed::send(self, this_submission);
         }
+        // Its long copies still on their way into the card's memory.
+        crate::feedlater::settle();
         // Tile mappings of reserved buffers (`crate::sparse`): the memory of
         // what the lists of this submission and later ones use, on the
         // graphics queue ahead of them.
@@ -10344,16 +10296,7 @@ impl HostList {
                 let mut heap: Option<ID3D12QueryHeap> = None;
                 let mut back: Option<ID3D12Resource> = None;
                 let readback = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_READBACK, ..Default::default() };
-                let desc = D3D12_RESOURCE_DESC {
-                    Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
-                    Width: u64::from(STAMPS) * 8,
-                    Height: 1,
-                    DepthOrArraySize: 1,
-                    MipLevels: 1,
-                    SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
-                    Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
-                    ..Default::default()
-                };
+                let desc = buffer_desc(u64::from(STAMPS) * 8, D3D12_RESOURCE_FLAG_NONE);
                 // SAFETY: plain object creation.
                 unsafe {
                     device
@@ -11077,6 +11020,7 @@ impl HostList {
                 Type: D3D12_RESOURCE_BARRIER_TYPE_UAV,
                 ..Default::default()
             }]);
+            crate::switches::next(&self.last_work, crate::switches::Work::OwnCopy);
             self.list.CopyBufferRegion(buffer, at, &shadow.buffer, offset, len);
             self.list.ResourceBarrier(&[transition(buffer, D3D12_RESOURCE_STATE_COPY_DEST, constants)]);
             *readable = true;
@@ -11381,6 +11325,7 @@ impl HostList {
         let host = host()?;
         let mut s = self.scratch.lock().unwrap_or_else(|e| e.into_inner());
         let len = len.max(1).next_multiple_of(256);
+        crate::bus::sent(crate::bus::By::Scratch, len);
         if len > SCRATCH_CHUNK {
             let (buffer, data) = scratch_buffer(host, len)?;
             name(&buffer, || format!("list scratch {len:#x}"));
@@ -11649,8 +11594,8 @@ impl HostList {
     /// submission's plan counts it as read by the list. Whether this was
     /// the list's first hold of it. A copy asked again while it is at its
     /// place in `held_lately` takes no lock (a table's entries ask once per
-    /// list and view, `crate::draw`'s `Seen`; root views, vertex buffers
-    /// and the heap pass ask at their every use).
+    /// list and view, `crate::draw`'s `Seen`; root views and vertex buffers
+    /// ask at their every use).
     pub(crate) fn hold_copy(&self, shadow: &std::sync::Arc<crate::shadow::Shadow>) -> bool {
         let copy = std::sync::Arc::as_ptr(shadow) as usize;
         // (A copy is its own line of memory at least: the bits above 6.)
@@ -12667,7 +12612,63 @@ fn for_pieces(start: usize, len: usize, step: usize, mut f: impl FnMut(usize, us
     }
 }
 
+/// The description of a buffer of `size` bytes (one at least).
+pub(crate) fn buffer_desc(size: u64, flags: D3D12_RESOURCE_FLAGS) -> D3D12_RESOURCE_DESC {
+    D3D12_RESOURCE_DESC {
+        Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
+        Width: size.max(1),
+        Height: 1,
+        DepthOrArraySize: 1,
+        MipLevels: 1,
+        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+        Flags: flags,
+        ..Default::default()
+    }
+}
+
 impl Host {
+    /// A committed buffer of `size` bytes in a heap of `heap`'s properties,
+    /// starting in `state`, with its mapping if `mapped` (else null):
+    /// counted in `pool` (`crate::hostmem`) and noted as `what`. None, said,
+    /// where the host makes none.
+    fn committed_buffer(
+        &self,
+        what: &'static str,
+        pool: Pool,
+        size: u64,
+        heap: D3D12_HEAP_PROPERTIES,
+        flags: D3D12_RESOURCE_FLAGS,
+        state: D3D12_RESOURCE_STATES,
+        mapped: bool,
+    ) -> Option<(ID3D12Resource, *mut u8)> {
+        let desc = buffer_desc(size, flags);
+        let mut buffer: Option<ID3D12Resource> = None;
+        let mut data = std::ptr::null_mut();
+        // SAFETY: plain creation of a buffer, mapped whole if asked (in a
+        // heap the CPU maps).
+        let made = unsafe {
+            self.device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, state, None, &mut buffer).and_then(|()| {
+                let buffer = buffer.ok_or_else(windows::core::Error::empty)?;
+                if mapped {
+                    buffer.Map(0, None, Some(&mut data))?;
+                }
+                Ok(buffer)
+            })
+        };
+        match made {
+            Ok(buffer) => {
+                crate::hostmem::committed(pool, &heap, &buffer);
+                note_buffer(what, &buffer, size);
+                Some((buffer, data.cast()))
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, size, "host buffers: no buffer made ({what})");
+                None
+            }
+        }
+    }
+
     /// A buffer of `size` bytes the card writes and we read (a read back),
     /// in the state copies into it need, counted in `pool`
     /// (`crate::hostmem`).
@@ -12687,45 +12688,9 @@ impl Host {
             return Some(buffer);
         }
         crate::made::at("read-back buffer", size);
-        let heap = D3D12_HEAP_PROPERTIES {
-            Type: D3D12_HEAP_TYPE_READBACK,
-            ..Default::default()
-        };
-        let desc = D3D12_RESOURCE_DESC {
-            Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
-            Width: size.max(1),
-            Height: 1,
-            DepthOrArraySize: 1,
-            MipLevels: 1,
-            SampleDesc: DXGI_SAMPLE_DESC {
-                Count: 1,
-                Quality: 0,
-            },
-            Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
-            ..Default::default()
-        };
-        let mut buffer: Option<ID3D12Resource> = None;
-        // SAFETY: plain creation of a read-back buffer.
-        let made = unsafe {
-            self.device.CreateCommittedResource(
-                &heap,
-                D3D12_HEAP_FLAG_NONE,
-                &desc,
-                D3D12_RESOURCE_STATE_COPY_DEST,
-                None,
-                &mut buffer,
-            )
-        };
-        match made {
-            Ok(()) => buffer.inspect(|b| {
-                crate::hostmem::committed(pool, &heap, b);
-                note_buffer("read-back", b, size);
-            }),
-            Err(e) => {
-                tracing::warn!(error = %e, size, "host buffers: no read-back buffer");
-                None
-            }
-        }
+        let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_READBACK, ..Default::default() };
+        self.committed_buffer("read-back", pool, size, heap, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST, false)
+            .map(|(buffer, _)| buffer)
     }
 
     /// A buffer in the upload heap, mapped for writing, counted in `pool`
@@ -12752,54 +12717,8 @@ impl Host {
             }
         }
         crate::made::at("upload buffer", size);
-        let heap = D3D12_HEAP_PROPERTIES {
-            Type: D3D12_HEAP_TYPE_UPLOAD,
-            ..Default::default()
-        };
-        let desc = D3D12_RESOURCE_DESC {
-            Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
-            Width: size.max(1),
-            Height: 1,
-            DepthOrArraySize: 1,
-            MipLevels: 1,
-            SampleDesc: DXGI_SAMPLE_DESC {
-                Count: 1,
-                Quality: 0,
-            },
-            Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
-            ..Default::default()
-        };
-        let mut buffer: Option<ID3D12Resource> = None;
-        let mut data = std::ptr::null_mut();
-        // SAFETY: plain creation and mapping of an upload buffer.
-        let made = unsafe {
-            self.device
-                .CreateCommittedResource(
-                    &heap,
-                    D3D12_HEAP_FLAG_NONE,
-                    &desc,
-                    D3D12_RESOURCE_STATE_GENERIC_READ,
-                    None,
-                    &mut buffer,
-                )
-                .and_then(|()| {
-                    let b = buffer.as_ref().ok_or_else(windows::core::Error::empty)?;
-                    b.Map(0, None, Some(&mut data))
-                })
-        };
-        match made {
-            Ok(()) => Some((
-                buffer.inspect(|b| {
-                    crate::hostmem::committed(pool, &heap, b);
-                    note_buffer("upload", b, size);
-                })?,
-                data.cast(),
-            )),
-            Err(e) => {
-                tracing::warn!(error = %e, size, "host buffers: no upload buffer");
-                None
-            }
-        }
+        let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_UPLOAD, ..Default::default() };
+        self.committed_buffer("upload", pool, size, heap, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ, true)
     }
 }
 
@@ -13024,6 +12943,7 @@ impl Meter {
         if let Some(before) = self.presented.replace(now) {
             self.intervals.push((now - before).as_micros().min(u128::from(u32::MAX)) as u32);
             crate::pipeline::presented(now - before);
+            crate::turns::presented((now - before).as_micros().min(u128::from(u32::MAX)) as u32);
         }
         #[cfg(feature = "diagnostics")]
         tracing::trace!(target: "yotikz_gpu::frame", token = crate::frame::current(), "present: counted");
@@ -13047,6 +12967,9 @@ impl Meter {
         let ms = elapsed.as_secs_f64() * 1000.0 / frames;
         let draws = (drawn - self.drawn) as f64 / frames;
         (self.since, self.frames, self.drawn) = (std::time::Instant::now(), 0, drawn);
+        // Frames since the last logged line, for the counts that line takes.
+        static LINE_FRAMES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        LINE_FRAMES.fetch_add(frames as u64, Ordering::Relaxed);
         // Of a frame, ms preparing submissions and ms waiting for the GPU.
         let [cpu, gpu] = [0, 1].map(|i| {
             SUBMISSION_US[i].swap(0, Ordering::Relaxed) as f64 / 1000.0 / frames
@@ -13188,12 +13111,6 @@ impl Meter {
             #[cfg(feature = "diagnostics")]
             crate::tableslots::line(frames);
         }
-        // Passes over the heap's buffer views for shaders that pick them by index.
-        let picked = crate::draw::HEAP_BUFFER_PASSES.swap(0, Ordering::Relaxed) as f64 / frames;
-        let picked_ms =
-            crate::draw::HEAP_BUFFER_MICROS.swap(0, Ordering::Relaxed) as f64 / 1e3 / frames;
-        let [picked_views, picked_copies] =
-            [0, 1].map(|i| crate::draw::HEAP_PASS_VIEWS[i].swap(0, Ordering::Relaxed) as f64 / frames);
         // Copies between depth textures and their colour twins, each way.
         let [twin_to_depth, twin_to_colour] =
             [2, 3].map(|i| crate::resource::TWINS[i].swap(0, Ordering::Relaxed) as f64 / frames);
@@ -13208,7 +13125,12 @@ impl Meter {
         let drops = crate::pipeline::take_drops();
         if self.logged.elapsed() >= std::time::Duration::from_secs(5) {
             self.logged = std::time::Instant::now();
+            // The frames since the last of these lines: for the counts taken
+            // here, where `frames` is the last second's, for those taken
+            // above.
+            let line_frames = LINE_FRAMES.swap(0, Ordering::Relaxed).max(1) as f64;
             self.intervals_line();
+            crate::pace::line();
             crate::reflex::line();
             #[cfg(feature = "diagnostics")]
             crate::descriptor::makings_line();
@@ -13221,9 +13143,9 @@ impl Meter {
             );
             {
                 use crate::shadow::SMALL;
-                let taken: [f64; 2] = std::array::from_fn(|i| SMALL[1 + i].swap(0, Ordering::Relaxed) as f64 / frames);
+                let taken: [f64; 2] = std::array::from_fn(|i| SMALL[1 + i].swap(0, Ordering::Relaxed) as f64 / line_frames);
                 let merge: [f64; 4] =
-                    std::array::from_fn(|i| crate::shadow::MERGE_SETTLES[i].swap(0, Ordering::Relaxed) as f64 / frames);
+                    std::array::from_fn(|i| crate::shadow::MERGE_SETTLES[i].swap(0, Ordering::Relaxed) as f64 / line_frames);
                 tracing::debug!(
                     "small title buffers' copies (under the least size of a copy in the card's memory) alive: {} in the \
                      PC's memory; per frame: {:.0} asked for in the card's memory, {:.0} in the PC's memory only; \
@@ -13257,15 +13179,15 @@ impl Meter {
                     per_frame(6) / 1e3
                 );
             }
-            crate::made::log(frames);
-            crate::allocators::log(frames);
+            crate::made::log(line_frames);
+            crate::allocators::log(line_frames);
             {
-                let why = [0, 1, 2, 3, 4].map(|i| crate::draw::HEAP_PASS_WHY[i].swap(0, Ordering::Relaxed) as f64 / frames);
-                let freed = [0, 1].map(|i| crate::descriptor::host::FREED_SLOTS[i].swap(0, Ordering::Relaxed) as f64 / frames);
-                // The sweep is a diagnostics build's (`crate::draw`'s pass).
+                let why = [0, 1, 2, 3, 4].map(|i| crate::heappass::WHY[i].swap(0, Ordering::Relaxed) as f64 / line_frames);
+                let freed = [0, 1].map(|i| crate::descriptor::host::FREED_SLOTS[i].swap(0, Ordering::Relaxed) as f64 / line_frames);
+                // The sweep is a diagnostics build's (`crate::heappass`).
                 #[cfg(feature = "diagnostics")]
                 let sweep = {
-                    let found = [0, 1, 2, 3, 4].map(|i| crate::draw::HEAP_SWEEP_FOUND[i].load(Ordering::Relaxed));
+                    let found = [0, 1, 2, 3, 4].map(|i| crate::heappass::SWEEP_FOUND[i].load(Ordering::Relaxed));
                     format!(
                         "{:.0} as the sweep's share; slots the sweep found changed that none of those had named, so far: {} \
                          whose view had ended, {} whose memory has no copy any more, {} with a copy where there was none, {} \
@@ -13288,9 +13210,16 @@ impl Meter {
                     freed[1],
                 );
             }
+            let picked = crate::heappass::PASSES.swap(0, Ordering::Relaxed) as f64 / line_frames;
+            let [named_ms, looked_ms, asked_ms] =
+                crate::heappass::MICROS.each_ref().map(|us| us.swap(0, Ordering::Relaxed) as f64 / 1e3 / line_frames);
+            let picked_ms = named_ms + looked_ms + asked_ms;
+            let [picked_views, picked_copies, picked_asked] =
+                crate::heappass::SEEN.each_ref().map(|n| n.swap(0, Ordering::Relaxed) as f64 / line_frames);
             tracing::info!(
-                "heap buffer views picked by index per frame: {picked:.1} passes, {picked_ms:.1} ms, {picked_views:.0} \
-                 buffer views looked at, {picked_copies:.0} host copies refreshed; texture slots written so far: {placed} \
+                "heap buffer views picked by index per frame: {picked:.1} passes, {picked_ms:.2} ms (naming the slots \
+                 {named_ms:.2}, looking at them {looked_ms:.2}, asking the list {asked_ms:.2}), {picked_views:.0} \
+                 buffer views looked at, {picked_copies:.0} host copies read, {picked_asked:.0} of them asked of the list; texture slots written so far: {placed} \
                  placed, {objects} of objects; buffer views left null as the host would refuse them, so far: {refused}",
                 placed = crate::descriptor::host::PLACED_TEXTURE_SLOTS.load(Ordering::Relaxed),
                 objects = crate::descriptor::host::OBJECT_TEXTURE_SLOTS.load(Ordering::Relaxed),
@@ -13341,6 +13270,7 @@ impl Meter {
                 making = crate::pipeline::making(),
                 busy = f64::from_bits(CARD_BUSY.load(Ordering::Relaxed)),
             );
+            let frames = line_frames;
             {
                 // Host submissions a frame, and the held parts that joined
                 // the one before instead of being one of them
@@ -13352,7 +13282,6 @@ impl Meter {
                 let joining = if crate::queue::joining_turn() { "on" } else { "off" };
                 let early = EARLY_SENT.swap(0, Ordering::Relaxed) as f64 / frames;
                 let early_on = if early_turn() { "on" } else { "off" };
-                let apart = if crate::draw::heap_pass_turn() { "on" } else { "off" };
                 let empty = EMPTY_LEFT.swap(0, Ordering::Relaxed) as f64 / frames;
                 let leaving = if leave_turn() { "on" } else { "off" };
                 let (played, players) = crate::list::played();
@@ -13364,12 +13293,14 @@ impl Meter {
                 let pieces_on = if pieces_on { "on" } else { "off" };
                 tracing::info!(
                     "host submissions: {submissions:.1} a frame, {joined:.1} held parts joined the part before (joining {joining}); \
-                     {early:.1} buffer objects' copies sent ahead of a submission (early copies {early_on}); (heap pass apart {apart}); \
+                     {early:.1} buffer objects' copies sent ahead of a submission (early copies {early_on}); \
                      {empty:.1} empty title lists left out (leaving empty {leaving}); {played:.1} title lists recorded at their \
                      submission into {players:.1} host lists (merging {merging}); {split:.1} title lists recorded in {pieces:.1} pieces, {ended:.1} of them ending on their own, {changed:.1} tables changed before their piece read them, {gone:.1} views found gone (pieces {pieces_on})"
                 );
             }
             crate::contention::report(frames);
+            crate::bus::report(frames);
+            crate::switches::report(frames);
             crate::cardzones::report();
             if let Some(report) = ON_EVERY_REPORT.get() {
                 report();
@@ -13645,9 +13576,13 @@ impl Host {
             }
             {
                 let _zone = yotikz_tracy::zone!("swap chain Present");
+                if flown != 0 {
+                    crate::pace::before_present(flown);
+                }
                 let called = std::time::Instant::now();
                 presented(p.swap_chain.Present(0, present_flags()));
                 if flown != 0 {
+                    crate::pace::presented(flown);
                     present_ahead(flown, air, called.elapsed());
                 }
             }
@@ -13993,51 +13928,8 @@ impl Host {
             MemoryPoolPreference: D3D12_MEMORY_POOL_L0,
             ..Default::default()
         };
-        let desc = D3D12_RESOURCE_DESC {
-            Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
-            Width: size.max(1),
-            Height: 1,
-            DepthOrArraySize: 1,
-            MipLevels: 1,
-            SampleDesc: DXGI_SAMPLE_DESC {
-                Count: 1,
-                Quality: 0,
-            },
-            Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
-            Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
-            ..Default::default()
-        };
-        let mut buffer: Option<ID3D12Resource> = None;
-        let mut data = std::ptr::null_mut();
-        // SAFETY: plain creation and mapping of a CPU-visible buffer.
-        let made = unsafe {
-            self.device
-                .CreateCommittedResource(
-                    &heap,
-                    D3D12_HEAP_FLAG_NONE,
-                    &desc,
-                    D3D12_RESOURCE_STATE_COMMON,
-                    None,
-                    &mut buffer,
-                )
-                .and_then(|()| {
-                    let b = buffer.as_ref().ok_or_else(windows::core::Error::empty)?;
-                    b.Map(0, None, Some(&mut data))
-                })
-        };
-        match made {
-            Ok(()) => Some((
-                buffer.inspect(|b| {
-                    crate::hostmem::committed(pool, &heap, b);
-                    note_buffer("shared", b, size);
-                })?,
-                data.cast(),
-            )),
-            Err(e) => {
-                tracing::warn!(error = %e, size, "host buffers: no shared buffer");
-                None
-            }
-        }
+        let flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+        self.committed_buffer("shared", pool, size, heap, flags, D3D12_RESOURCE_STATE_COMMON, true)
     }
 
     /// A buffer in the card's memory that the CPU maps (write-combined, over
@@ -14056,58 +13948,12 @@ impl Host {
         size: u64,
         uav: bool,
     ) -> Option<(ID3D12Resource, *mut u8)> {
-        static SUPPORTED: OnceLock<bool> = OnceLock::new();
-        let supported = *SUPPORTED.get_or_init(|| {
-            let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS16::default();
-            // SAFETY: a plain query into a struct of its size.
-            let asked = unsafe {
-                self.device.CheckFeatureSupport(
-                    D3D12_FEATURE_D3D12_OPTIONS16,
-                    (&raw mut options).cast(),
-                    size_of_val(&options) as u32,
-                )
-            };
-            asked.is_ok() && options.GPUUploadHeapSupported.as_bool()
-        });
-        if !supported {
+        if !self.gpu_upload_heaps() {
             return None;
         }
         let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_GPU_UPLOAD, ..Default::default() };
-        let desc = D3D12_RESOURCE_DESC {
-            Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
-            Width: size.max(1),
-            Height: 1,
-            DepthOrArraySize: 1,
-            MipLevels: 1,
-            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
-            Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
-            Flags: if uav { D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS } else { D3D12_RESOURCE_FLAG_NONE },
-            ..Default::default()
-        };
-        let mut buffer: Option<ID3D12Resource> = None;
-        let mut data = std::ptr::null_mut();
-        // SAFETY: plain creation and mapping of a CPU-visible buffer.
-        let made = unsafe {
-            self.device
-                .CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, None, &mut buffer)
-                .and_then(|()| {
-                    let b = buffer.as_ref().ok_or_else(windows::core::Error::empty)?;
-                    b.Map(0, None, Some(&mut data))
-                })
-        };
-        match made {
-            Ok(()) => Some((
-                buffer.inspect(|b| {
-                    crate::hostmem::committed(pool, &heap, b);
-                    note_buffer("mapped in the card's memory", b, size);
-                })?,
-                data.cast(),
-            )),
-            Err(e) => {
-                tracing::warn!(error = %e, size, "host buffers: no buffer in the card's memory that the CPU maps");
-                None
-            }
-        }
+        let flags = if uav { D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS } else { D3D12_RESOURCE_FLAG_NONE };
+        self.committed_buffer("mapped in the card's memory", pool, size, heap, flags, D3D12_RESOURCE_STATE_COMMON, true)
     }
 
     /// A device-local buffer shaders may write (unordered access) and indirect
@@ -14118,46 +13964,10 @@ impl Host {
         crate::made::at("card buffer", size);
         MADE[4].fetch_add(1, Ordering::Relaxed);
         MADE[5].fetch_add(size, Ordering::Relaxed);
-        let heap = D3D12_HEAP_PROPERTIES {
-            Type: D3D12_HEAP_TYPE_DEFAULT,
-            ..Default::default()
-        };
-        let desc = D3D12_RESOURCE_DESC {
-            Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
-            Width: size.max(1),
-            Height: 1,
-            DepthOrArraySize: 1,
-            MipLevels: 1,
-            SampleDesc: DXGI_SAMPLE_DESC {
-                Count: 1,
-                Quality: 0,
-            },
-            Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
-            Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
-            ..Default::default()
-        };
-        let mut buffer: Option<ID3D12Resource> = None;
-        // SAFETY: plain creation of a device-local buffer.
-        let made = unsafe {
-            self.device.CreateCommittedResource(
-                &heap,
-                D3D12_HEAP_FLAG_NONE,
-                &desc,
-                D3D12_RESOURCE_STATE_COMMON,
-                None,
-                &mut buffer,
-            )
-        };
-        match made {
-            Ok(()) => buffer.inspect(|b| {
-                crate::hostmem::committed(pool, &heap, b);
-                note_buffer("unordered access", b, size);
-            }),
-            Err(e) => {
-                tracing::warn!(error = %e, size, "host buffers: no unordered-access buffer");
-                None
-            }
-        }
+        let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
+        let flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+        self.committed_buffer("unordered access", pool, size, heap, flags, D3D12_RESOURCE_STATE_COMMON, false)
+            .map(|(buffer, _)| buffer)
     }
 
     /// A buffer as [`Host::uav_buffer`]'s of `size` bytes (a multiple of
@@ -14200,12 +14010,19 @@ impl Host {
     /// Whether the host makes heaps in the card's memory that the CPU maps
     /// (heap type GPU_UPLOAD: a large BAR, Resizable BAR on).
     pub(crate) fn gpu_upload_heaps(&self) -> bool {
-        let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS16::default();
-        // SAFETY: a plain query into a struct of its size.
-        let asked = unsafe {
-            self.device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS16, (&raw mut options).cast(), size_of_val(&options) as u32)
-        };
-        asked.is_ok() && options.GPUUploadHeapSupported.as_bool()
+        static SUPPORTED: OnceLock<bool> = OnceLock::new();
+        *SUPPORTED.get_or_init(|| {
+            let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS16::default();
+            // SAFETY: a plain query into a struct of its size.
+            let asked = unsafe {
+                self.device.CheckFeatureSupport(
+                    D3D12_FEATURE_D3D12_OPTIONS16,
+                    (&raw mut options).cast(),
+                    size_of_val(&options) as u32,
+                )
+            };
+            asked.is_ok() && options.GPUUploadHeapSupported.as_bool()
+        })
     }
 
     /// [`Host::uav_buffer_in_heap`] with the heap in the card's memory that the CPU maps (heap
@@ -14240,20 +14057,7 @@ impl Host {
     /// [`Host::uav_buffer_in_heap`]'s: it takes no memory of its own and
     /// shows the heap's bytes from `from` on.
     pub(crate) fn uav_buffer_from(&self, heap: &ID3D12Heap, from: u64, size: u64) -> Option<ID3D12Resource> {
-        let desc = D3D12_RESOURCE_DESC {
-            Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
-            Width: size.max(1),
-            Height: 1,
-            DepthOrArraySize: 1,
-            MipLevels: 1,
-            SampleDesc: DXGI_SAMPLE_DESC {
-                Count: 1,
-                Quality: 0,
-            },
-            Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
-            Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
-            ..Default::default()
-        };
+        let desc = buffer_desc(size, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
         let mut buffer: Option<ID3D12Resource> = None;
         // SAFETY: plain creation in a live heap.
         let made =
@@ -14266,6 +14070,52 @@ impl Host {
             }
         }
     }
+}
+
+/// A submission `sent` with [`late`] joins the line of flights, with the
+/// title's lists `lists` it ran in `order` (none: a list of ours), and what
+/// it writes at its end: how many lists are in the air now.
+fn into_line(sent: Sent, lists: Vec<crate::list::Detached>, order: Vec<usize>) -> usize {
+    let mut line = line();
+    let Line { line: items, written, by_copy, lists: flying, .. } = &mut *line;
+    join_ranges(
+        written,
+        sent.back
+            .iter()
+            .flat_map(|(_, ranges)| ranges.iter().copied())
+            .chain(sent.backs.iter().copied())
+            .chain(closed_in_line(&sent.closed).map(|(_, a, b)| (a, b))),
+    );
+    join_copy_ranges(
+        by_copy,
+        sent.back
+            .iter()
+            .flat_map(|(shadow, ranges)| {
+                let owner = std::sync::Arc::as_ptr(shadow) as usize;
+                ranges.iter().map(move |&(a, b)| (owner, a, b))
+            })
+            .chain(sent.backs.iter().map(|&(a, b)| (0, a, b)))
+            .chain(closed_in_line(&sent.closed)),
+    );
+    in_air_changed(written, by_copy);
+    // (A list of ours, `Host::execute_own`'s, is one with none named.)
+    *flying += order.len().max(1);
+    items.push(Late::Run(Flight {
+        number: sent.number,
+        queue: sent.queue,
+        fence: sent.fence,
+        lists,
+        order,
+        card: sent.card,
+        back: sent.back,
+        closed: sent.closed,
+        backs: sent.backs,
+        touch: sent.touch,
+        layers: sent.layers,
+        sent_at: sent.sent_at,
+    }));
+    items.extend(sent.writes.into_iter().map(|(at, what, bytes, mark)| Late::Write(at, what, bytes, mark)));
+    *flying
 }
 
 /// For adapters without device-removed data (the software one): the last

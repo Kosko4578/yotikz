@@ -12,7 +12,7 @@ use std::path::Path;
 use std::time::Duration;
 
 /// The version whose news [`NEWS`] tells. Changed with the news, at each release.
-pub const RELEASE: &str = "4.1.1";
+pub const RELEASE: &str = "4.2";
 
 /// How long the card takes to go once closed.
 pub const OUT: Duration = Duration::from_millis(400);
@@ -42,11 +42,11 @@ const WELCOME: [Item; 6] = [
 ];
 
 const NEWS: [Item; 5] = [
-    Item { title: "Frame rate fixed on 8 GB cards", line: "the game no longer overfills the card's memory" },
-    Item { title: "More frames, natively", line: "about 10% more in town on our test PC, with no frame generation" },
-    Item { title: "Frame generation up to 6x", line: "3x, 4x or 6x, set up by the launcher for you" },
-    Item { title: "A new F10 menu", line: "clean categories, easy to use with the mouse" },
-    Item { title: "A clearer F9 panel", line: "frame rate, upscaler, frame generation and memory at a glance" },
+    Item { title: "Cleaner sun shadows", line: "less of the grain on their soft edges" },
+    Item { title: "Sharper roads and walls", line: "16x texture filtering, on by default" },
+    Item { title: "Safer updates", line: "in the same folder, your saves do not move" },
+    Item { title: "PlayStation button icons", line: "in the game's prompts, for a PlayStation controller" },
+    Item { title: "Every F10 option explained", line: "point at the ? next to it" },
 ];
 
 /// The card's small line on top, its title and the line under it, and its lines.

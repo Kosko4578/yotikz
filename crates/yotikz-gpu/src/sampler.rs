@@ -3,7 +3,78 @@
 //! fields. (Immediate samplers in shader code come decoded with the
 //! translation.)
 
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+
 use windows::Win32::Graphics::Direct3D12::*;
+
+/// The player's least anisotropy of the samplers that have some; 0 for the
+/// title's own. And whether a sampler was made with another.
+static LEAST: AtomicU32 = AtomicU32::new(0);
+static OTHER_MADE: AtomicBool = AtomicBool::new(false);
+static MADE_WITH: AtomicU32 = AtomicU32::new(u32::MAX);
+
+/// The player's choice ([`LEAST`]). The title makes its samplers once, as it
+/// starts: those already made keep what they have.
+pub fn ask_anisotropy(least: u32) {
+    LEAST.store(least.min(16), Relaxed);
+    let made = MADE_WITH.load(Relaxed);
+    OTHER_MADE.store(made != u32::MAX && made != least.min(16), Relaxed);
+}
+
+/// The option's line for the menu.
+pub fn anisotropy_status() -> String {
+    if OTHER_MADE.load(Relaxed) { "Takes effect the next time the game starts.".to_owned() } else { String::new() }
+}
+
+/// The anisotropy of a sampler the title gives `asked`: one it gives none
+/// (1) stays without.
+fn anisotropy(asked: u32) -> u32 {
+    let least = LEAST.load(Relaxed);
+    MADE_WITH.store(least, Relaxed);
+    let asked = asked.clamp(1, 16);
+    if asked > 1 { asked.max(least) } else { asked }
+}
+
+/// The samplers written with more anisotropy than the title's, by their
+/// slot, with the title's own: kept only for [`turn`].
+static RAISED: std::sync::Mutex<std::collections::BTreeMap<usize, [u32; 27]>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// The sampler of `words` was written at `at` (kept for [`turn`], where it is
+/// among what takes turns).
+pub(crate) fn wrote(at: D3D12_CPU_DESCRIPTOR_HANDLE, words: &[u32; 27]) {
+    if !crate::turns::takes(crate::turns::Way::TitleAnisotropy) {
+        return;
+    }
+    let mut raised = RAISED.lock().unwrap_or_else(|e| e.into_inner());
+    if words[13] > 1 && words[13] < LEAST.load(Relaxed) {
+        raised.insert(at.ptr, *words);
+    } else {
+        raised.remove(&at.ptr);
+    }
+}
+
+/// A development tool's turn (`crate::turns`): every sampler of [`RAISED`]
+/// written again, with the title's own anisotropy (`own`) or the player's.
+/// The card may read a slot meanwhile: it finds one or the other.
+pub(crate) fn turn(own: bool) {
+    static OWN: AtomicBool = AtomicBool::new(false);
+    if OWN.swap(own, Relaxed) == own {
+        return;
+    }
+    let Some(host) = crate::host::host() else { return };
+    let raised = RAISED.lock().unwrap_or_else(|e| e.into_inner());
+    for (&at, words) in &*raised {
+        let mut desc = console(words);
+        if own {
+            desc.MaxAnisotropy = words[13].clamp(1, 16);
+        }
+        // SAFETY: a slot of our sampler heap, which stays for the run.
+        unsafe { host.device.CreateSampler(&desc, D3D12_CPU_DESCRIPTOR_HANDLE { ptr: at }) };
+    }
+    static SAID: std::sync::Once = std::sync::Once::new();
+    SAID.call_once(|| tracing::info!(samplers = raised.len(), "turns: samplers whose anisotropy takes turns"));
+}
 
 /// The fields both forms share.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -54,7 +125,7 @@ impl Fields {
             AddressW: D3D12_TEXTURE_ADDRESS_MODE(self.address[2] as i32),
             MipLODBias: self.bias,
             MaxAnisotropy: if aniso {
-                self.anisotropy.clamp(1, 16)
+                anisotropy(self.anisotropy)
             } else {
                 1
             },
