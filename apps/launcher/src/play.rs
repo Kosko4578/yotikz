@@ -161,6 +161,15 @@ const MEASURES: [&str; 5] =
 /// Starts the game, its output in `logs\play.log` (written anew each start, after a heading that
 /// says what it was started with).
 pub fn start(l: &Layout, o: &Options, vram_mb: Option<u64>, amd: bool) -> Result<Child, String> {
+    let native = l.here.join("native30.enabled").is_file();
+    let mut profile = o.clone();
+    if native {
+        profile.frame_rate = 30;
+        profile.resolution = Some("1920x1080".into());
+        profile.frame_generation = false;
+        profile.shader_wait_needed = true;
+    }
+    let o = &profile;
     let exe = Path::new(&o.game_dir).join(GAME_EXE);
     if !exe.is_file() {
         return Err(format!("The game is not at {}.", exe.display()));
@@ -179,7 +188,7 @@ pub fn start(l: &Layout, o: &Options, vram_mb: Option<u64>, amd: bool) -> Result
     }
     // The run before ended with the card reset: this one without frame generation, once.
     let safe = take_safe_start(l);
-    let frame_generation = !safe
+    let frame_generation = !native && !safe
         && (o.frame_generation
             || crate::system::title_setting(&l.data(), Path::new(&o.game_dir), "frame_generation")
                 .is_some_and(|v| !matches!(v.to_ascii_lowercase().as_str(), "" | "off" | "default" | "0")));
@@ -220,6 +229,14 @@ pub fn start(l: &Layout, o: &Options, vram_mb: Option<u64>, amd: bool) -> Result
     // from where the launcher was started.
     for (name, _) in std::env::vars_os() {
         let upper = name.to_string_lossy().to_ascii_uppercase();
+        if native && matches!(upper.as_str(), "YOTIKZ_LAZY_PIPELINES" | "YOTIKZ_WARM_SIBLINGS"
+            | "YOTIKZ_ROOT_SIGNATURE_CACHE" | "YOTIKZ_ROOT_SIGNATURE_STRUCTURAL"
+            | "YOTIKZ_COPY_ADMIT_RESERVE_MB" | "YOTIKZ_GROW_COUNTS_COPIES"
+            | "YOTIKZ_SMART_SPLIT" | "YOTIKZ_RT_FAST_TRACE" | "YOTIKZ_RT_FAST_BUILD_TLAS"
+            | "YOTIKZ_OPT_RT_COUNTERS_CARD"
+            | "YOTIKZ_HALF_PAIRS" | "YOTIKZ_PIPELINE_QUEUE_IN_PLAY") {
+            continue;
+        }
         if upper.starts_with("YOTIKZ_") && !MEASURES.contains(&upper.as_str()) {
             play.env_remove(name);
         }
@@ -230,6 +247,18 @@ pub fn start(l: &Layout, o: &Options, vram_mb: Option<u64>, amd: bool) -> Result
     }
     if safe {
         play.env("YOTIKZ_SAFE_START", "1");
+    }
+    if native {
+        // Use the host FSR backend at unity for antialiasing only. The stock off path renders at 2/3.
+        play.env("YOTIKZ_UPSCALER", "fsr")
+            .env("YOTIKZ_UPSCALER_SCALE", "1.0")
+            .env("YOTIKZ_FRAME_GENERATION", "0")
+            .env("YOTIKZ_MFG_UNLOCK", "0")
+            .env("YOTIKZ_NATIVE30", "1");
+        if o.stream_budget.is_none() && vram_mb.is_some_and(|mb| mb < 10240) {
+            play.env("YOTIKZ_STREAM_START", "2560");
+        }
+        let _ = writeln!(log, "native30: requested 1920x1080 FSR 1:1, FG off, 30 fps. Check the actual render size below.");
     }
     play.current_dir(&l.here)
         .args(args(o, &exe, vram_mb, frame_generation))

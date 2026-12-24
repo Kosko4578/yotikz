@@ -254,11 +254,9 @@ fn make_ready() -> Option<Ready> {
         return None;
     };
     tracing::info!(mb = size >> 20, "host ray tracing: on, the triangles' positions are copied into a pool");
-    let dwords = COUNTS_DWORDS;
-    let (counts, data) = host.shared_buffer(crate::hostmem::Pool::RayTracing, u64::from(dwords) * 4)?;
+    #[cfg_attr(not(feature = "diagnostics"), allow(unused_variables))]
+    let (counts, data) = make_counts(host)?;
     crate::host::name(&counts, || "host ray tracing counts".into());
-    // SAFETY: the mapping of a buffer of that many bytes.
-    unsafe { std::ptr::write_bytes(data, 0, dwords as usize * 4) };
     let empty = make_empty(host, &device)?;
     Some(Ready {
         device,
@@ -270,6 +268,41 @@ fn make_ready() -> Option<Ready> {
         counts_data: data as usize,
         copies,
     })
+}
+
+/// Whether the counts buffer lies in the card's memory: where nothing on the CPU reads it
+/// (the report does, in diagnostics builds) and the switch `card`
+/// (`YOTIKZ_OPT_RT_COUNTERS_CARD`) is on.
+const fn counts_on_card(diagnostics: bool, card: bool) -> bool {
+    card && !diagnostics
+}
+
+/// The counts buffer, zeroed, and its mapping (null in the card's memory). The replacements
+/// that read positions and our [`INSTANCES`] pass add to it on every wave that counts, in
+/// every build, and no shader reads it: in the PC's memory each of those atomics is a trip
+/// over the bus, for counts only the diagnostics report prints.
+fn make_counts(host: &crate::host::Host) -> Option<(ID3D12Resource, *mut u8)> {
+    const BYTES: u64 = COUNTS_DWORDS as u64 * 4;
+    const POOL: crate::hostmem::Pool = crate::hostmem::Pool::RayTracing;
+    if counts_on_card(cfg!(feature = "diagnostics"), crate::native30() && crate::perf_flags::opt_rt_counters_card()) {
+        // (committed, so zeroed; where it cannot be made, in the PC's memory)
+        if let Some(counts) = host.uav_buffer(POOL, BYTES) {
+            return Some((counts, std::ptr::null_mut()));
+        }
+    }
+    let (counts, data) = host.shared_buffer(POOL, BYTES)?;
+    // SAFETY: the mapping of a buffer of that many bytes.
+    unsafe { std::ptr::write_bytes(data, 0, BYTES as usize) };
+    Some((counts, data))
+}
+
+/// The counts buffer leaves the PC's memory only where nothing on the CPU reads it.
+#[test]
+fn the_counts_are_on_the_card_only_where_nothing_reads_them_back() {
+    assert!(counts_on_card(false, true));
+    assert!(!counts_on_card(false, false), "the switch off: as before");
+    assert!(!counts_on_card(true, true), "the diagnostics report reads them");
+    assert!(!counts_on_card(true, false));
 }
 
 /// The pool (in unordered access for good: it is written on some lists and read on others,
@@ -2537,6 +2570,87 @@ struct Header {
     descs: u64,
 }
 
+/// Pure policy resolver for [`static_blas_fast_trace`]: defaults to `true` on NVIDIA GPUs
+/// only and `false` on AMD/Intel, with explicit `0`/`1` (`true`/`false`/`on`/`off`) override.
+#[inline]
+fn resolve_static_blas_fast_trace(is_nvidia: bool, override_env: Option<&str>) -> bool {
+    match override_env.map(str::trim) {
+        Some(v) if v.eq_ignore_ascii_case("1") || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("on") => true,
+        Some(v) if v.eq_ignore_ascii_case("0") || v.eq_ignore_ascii_case("false") || v.eq_ignore_ascii_case("off") => false,
+        _ => is_nvidia,
+    }
+}
+
+/// Whether static and rehydrated BLASes use `PREFER_FAST_TRACE` (ported from
+/// `larpcity/larp` #5498, GPL-3.0-or-later). Defaults to `true` strictly on NVIDIA GPUs
+/// (where hardware RT cores benefit significantly) and `false` on AMD/Intel (including RDNA 4,
+/// where real-world streaming builds stay lighter with default flags).
+/// `YOTIKZ_RT_FAST_TRACE=0|1` overrides the default.
+fn static_blas_fast_trace() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let env = std::env::var("YOTIKZ_RT_FAST_TRACE").ok();
+        let on = resolve_static_blas_fast_trace(nvidia(), env.as_deref());
+        tracing::info!(
+            on,
+            nvidia = nvidia(),
+            "ray tracing: static BLAS PREFER_FAST_TRACE (auto on NVIDIA only; YOTIKZ_RT_FAST_TRACE=0|1 overrides)"
+        );
+        on
+    })
+}
+
+#[test]
+fn static_blas_fast_trace_defaults_to_nvidia_only_with_env_override() {
+    assert!(resolve_static_blas_fast_trace(true, None));
+    assert!(!resolve_static_blas_fast_trace(false, None));
+    assert!(resolve_static_blas_fast_trace(false, Some("1")));
+    assert!(resolve_static_blas_fast_trace(false, Some("true")));
+    assert!(resolve_static_blas_fast_trace(false, Some("on")));
+    assert!(!resolve_static_blas_fast_trace(true, Some("0")));
+    assert!(!resolve_static_blas_fast_trace(true, Some("false")));
+    assert!(!resolve_static_blas_fast_trace(true, Some("off")));
+    assert!(!resolve_static_blas_fast_trace(false, Some("invalid")));
+    assert!(resolve_static_blas_fast_trace(true, Some("invalid")));
+}
+
+/// The build flags of a structure the title builds with `flags`: the title's, but for which of a
+/// fast build and a fast trace it is made for, with `fast_tops`
+/// ([`crate::perf_flags::rt_fast_build_tlas`]) and `static_trace`
+/// ([`static_blas_fast_trace`]). One answer for the size asked and for the
+/// build ([`header`]), which D3D12 wants alike. What rays meet is the same either way. From
+/// another port (docs/credits.md).
+fn made_for(top: bool, flags: u32, fast_tops: bool, static_trace: bool) -> u32 {
+    const FAST_TRACE: u32 = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE.0 as u32;
+    const FAST_BUILD: u32 = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD.0 as u32;
+    const UPDATES: u32 = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_UPDATE.0 as u32
+        | D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PERFORM_UPDATE.0 as u32;
+    if top {
+        if fast_tops { (flags & !FAST_TRACE) | FAST_BUILD } else { flags }
+    } else if static_trace && flags & UPDATES == 0 {
+        (flags & !FAST_BUILD) | FAST_TRACE
+    } else {
+        flags
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn structures_are_made_for_a_fast_build_or_trace_only_where_asked() {
+    const COMPACT: u32 = ALLOW_COMPACTION;
+    // (ALLOW_UPDATE 1, PERFORM_UPDATE 0x20, PREFER_FAST_TRACE 4, PREFER_FAST_BUILD 8)
+    for flags in [0, 1, 4, 8, 0x21, 4 | COMPACT, 8 | COMPACT, 8 | 1 | COMPACT] {
+        for top in [false, true] {
+            assert_eq!(made_for(top, flags, false, false), flags, "off: the title's");
+        }
+        assert_eq!(made_for(true, flags, true, true), (flags & !4) | 8);
+        assert_eq!(made_for(false, flags, true, false), flags);
+        let made = made_for(false, flags, false, true);
+        assert_eq!(made, if flags & 0x21 == 0 { (flags & !8) | 4 } else { flags });
+        assert_ne!(made & 0xc, 0xc, "never both");
+    }
+}
+
 fn header(at: u64) -> Result<Header, Refusal> {
     let (Some(kind), Some(flags), Some(count), Some(layout), Some(descs)) =
         (read::<u32>(at), read::<u32>(at + 4), read::<u32>(at + 8), read::<u32>(at + 12), read::<u64>(at + 16))
@@ -2546,7 +2660,13 @@ fn header(at: u64) -> Result<Header, Refusal> {
     if count > 0 && layout != 0 {
         return Err(Refusal::Layout);
     }
-    Ok(Header { top: kind == 0, flags: flags & 0x3F, count, descs })
+    // Resolve the original flags before size_job temporarily removes PERFORM_UPDATE.
+    let flags = made_for(
+        kind == 0, flags & 0x3F,
+        crate::native30() && crate::perf_flags::rt_fast_build_tlas(),
+        crate::native30() && static_blas_fast_trace(),
+    );
+    Ok(Header { top: kind == 0, flags, count, descs })
 }
 
 /// A geometry description as the host builds it, from its 56 bytes alone ([`describe`]), and
@@ -5017,4 +5137,45 @@ pub(crate) fn report(frames: f64) {
     if !examples.is_empty() {
         tracing::debug!("  host ray tracing, committed hits' samples (lanes since the last report):\n{}", examples.join("\n"));
     }
+}
+
+/// The replacements only add to the counts: none reads them, so where they lie changes no
+/// other output of theirs. Nor does the instances' pass.
+#[test]
+fn no_shader_of_ours_reads_the_counts() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shaders/replace");
+    let mut users = 0;
+    for entry in std::fs::read_dir(dir).expect("shaders/replace").flatten() {
+        let path = entry.path();
+        if path.extension().is_none_or(|e| e != "hlsl") {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).expect("a replacement's source");
+        if !source.contains("register(u252") {
+            continue;
+        }
+        users += 1;
+        let code: Vec<&str> = source
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.starts_with("//") && l.contains("rt_counts"))
+            .collect();
+        assert_eq!(
+            code,
+            [
+                "RWByteAddressBuffer rt_counts : register(u252, space1);",
+                "rt_counts.InterlockedAdd(RT_COUNTS_AT + 4u * i, n, was);",
+            ],
+            "{}",
+            path.display()
+        );
+        // (what the add gives back is dropped)
+        assert!(source.contains("uint was;\n") || source.contains("uint was;\r\n"), "{}", path.display());
+        let was = source.lines().filter(|l| l.split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| w == "was"));
+        let was = was.filter(|l| !l.trim().starts_with("//")).count();
+        assert_eq!(was, 2, "{}: the counter's old value is read", path.display());
+    }
+    assert!(users > 0, "no replacement counts");
+    assert_eq!(INSTANCES.matches("misses").count(), 2, "declared, added to");
+    assert!(INSTANCES.contains("misses.InterlockedAdd(0, 1u, was);"));
 }
