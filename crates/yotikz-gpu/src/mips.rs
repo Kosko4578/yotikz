@@ -433,6 +433,10 @@ struct Buffer {
 struct Memory {
     at: *mut u8,
     len: usize,
+    /// The block's size: a class's ([`class_of`]) for a pooled one, else
+    /// `len`.
+    cap: usize,
+    pooled: bool,
 }
 
 // SAFETY: plain heap memory, written by the storage workers through their
@@ -441,11 +445,197 @@ struct Memory {
 unsafe impl Send for Memory {}
 unsafe impl Sync for Memory {}
 
+/// The alignment of a buffer's bytes.
+const MEMORY_ALIGN: usize = 64;
+/// The smallest size class of the pool: 4 KiB.
+const POOL_MIN_SHIFT: u32 = 12;
+/// The classes, 4 KiB to 2 GiB; a larger buffer is not pooled.
+const POOL_CLASSES: usize = 20;
+/// The most bytes the pool keeps for later buffers.
+const POOL_BYTES: usize = 128 << 20;
+
+/// The class of a buffer of `len` bytes and its block's size; None past
+/// the largest.
+fn class_of(len: usize) -> Option<(usize, usize)> {
+    let cap = len.max(1).checked_next_power_of_two()?.max(1 << POOL_MIN_SHIFT);
+    let class = (cap.trailing_zeros() - POOL_MIN_SHIFT) as usize;
+    (class < POOL_CLASSES).then_some((class, cap))
+}
+
+/// Blocks given back, by class (their addresses), and their bytes.
+struct Pool {
+    free: [Vec<usize>; POOL_CLASSES],
+    /// Prefix that has stayed free throughout the current sampling window.
+    /// A take pops from the end. Returns never extend this prefix.
+    untouched: [usize; POOL_CLASSES],
+    /// Prefix that also survived the previous window, before any takes
+    /// this window. Only the intersection of both prefixes can be freed.
+    idle: [usize; POOL_CLASSES],
+    ticks_left: u8,
+    bytes: usize,
+}
+
+impl Pool {
+    const fn new() -> Pool {
+        Pool {
+            free: [const { Vec::new() }; POOL_CLASSES],
+            untouched: [0; POOL_CLASSES],
+            idle: [0; POOL_CLASSES],
+            ticks_left: 0,
+            bytes: 0,
+        }
+    }
+
+    /// A block of `class` given back before.
+    fn take(&mut self, class: usize, cap: usize) -> Option<usize> {
+        let free = self.free.get_mut(class)?;
+        let at = free.pop()?;
+        self.untouched[class] = self.untouched[class].min(free.len());
+        self.bytes -= cap;
+        Some(at)
+    }
+
+    /// Keeps the block at `at` of `class` for a later buffer; false (the
+    /// caller frees it) when the pool holds [`POOL_BYTES`] already.
+    fn give(&mut self, class: usize, cap: usize, at: usize) -> bool {
+        if self.bytes + cap > POOL_BYTES {
+            return false;
+        }
+        let Some(free) = self.free.get_mut(class) else { return false };
+        free.push(at);
+        self.bytes += cap;
+        true
+    }
+
+    fn retire_idle(&mut self, retired: &mut [usize]) -> Option<(usize, usize)> {
+        // Allow three pressure ticks for a burst to recur. The first tick
+        // only records the free lists. A busy pool skips the tick entirely.
+        if self.ticks_left == 0 {
+            self.idle = self.untouched;
+            self.untouched = self.free.each_ref().map(Vec::len);
+            self.ticks_left = 3;
+        }
+        self.ticks_left -= 1;
+        for i in (0..POOL_CLASSES).rev() {
+            let available = self.idle[i].min(self.untouched[i]);
+            if available == 0 {
+                continue;
+            }
+            let cap = 1usize << (POOL_MIN_SHIFT as usize + i);
+            let limit = ((16 << 20) / cap).max(1);
+            let count = available.min(retired.len()).min(limit);
+            retired[..count].copy_from_slice(&self.free[i][..count]);
+            self.free[i].drain(..count);
+            self.idle[i] -= count;
+            self.untouched[i] -= count;
+            self.bytes -= count * cap;
+            return Some((count, cap));
+        }
+        None
+    }
+}
+
+static POOL: Mutex<Pool> = Mutex::new(Pool::new());
+
+/// Under host RAM pressure, retire idle read blocks from the largest
+/// eligible class. Bound work on the present thread to 64 frees and
+/// 16 MiB per tick, or one block if that block alone exceeds 16 MiB.
+pub(crate) fn trim_read_pool() {
+    trim_read_pool_in(&POOL, |at, cap| {
+        let layout =
+            std::alloc::Layout::from_size_align(cap, MEMORY_ALIGN).expect("a class's layout");
+        // SAFETY: for_read allocated this class with exactly this layout.
+        // Only the last Memory owner returns it, and it is out of POOL now.
+        unsafe { std::alloc::dealloc(at as *mut u8, layout) };
+    });
+}
+
+/// Bytes kept for later reads, None while the pool is busy (for the log).
+pub(crate) fn read_pool_bytes() -> Option<u64> {
+    match POOL.try_lock() {
+        Ok(pool) => Some(pool.bytes as u64),
+        Err(std::sync::TryLockError::Poisoned(e)) => Some(e.into_inner().bytes as u64),
+        Err(std::sync::TryLockError::WouldBlock) => None,
+    }
+}
+
+fn trim_read_pool_in(pool: &Mutex<Pool>, mut release: impl FnMut(usize, usize)) {
+    let mut retired = [0; 64];
+    let (count, cap) = {
+        let mut pool = match pool.try_lock() {
+            Ok(pool) => pool,
+            Err(std::sync::TryLockError::WouldBlock) => return,
+            Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+        };
+        let Some(batch) = pool.retire_idle(&mut retired) else {
+            return;
+        };
+        batch
+    };
+    for &at in &retired[..count] {
+        release(at, cap);
+    }
+}
+
+/// Buffers given a block from the pool, and given one of their own
+/// (diagnostics).
+static POOL_HITS: AtomicU64 = AtomicU64::new(0);
+static POOL_MISSES: AtomicU64 = AtomicU64::new(0);
+
+/// Whether read buffers come from the pool ([`Memory`]).
+fn read_pool() -> bool {
+    crate::native30()
+}
+
 impl Memory {
+    /// `len` bytes (not 0) for a read: a pooled block ([`read_pool`]) or
+    /// zeroed bytes of their own. Call with no lock of this module's held.
+    fn for_read(len: usize) -> Arc<Memory> {
+        if read_pool()
+            && let Some((class, cap)) = class_of(len)
+        {
+            let reused = POOL.lock().unwrap_or_else(|e| e.into_inner()).take(class, cap);
+            let at = match reused {
+                Some(at) => {
+                    POOL_HITS.fetch_add(1, Relaxed);
+                    // SAFETY: exclusive checkout, cap >= len. Preserve zeroed short reads.
+                    unsafe { std::ptr::write_bytes(at as *mut u8, 0, len) };
+                    at as *mut u8
+                }
+                None => {
+                    POOL_MISSES.fetch_add(1, Relaxed);
+                    let layout = std::alloc::Layout::from_size_align(cap, MEMORY_ALIGN).expect("a class's layout");
+                    // SAFETY: a layout of non-zero size.
+                    let at = unsafe { std::alloc::alloc_zeroed(layout) };
+                    if at.is_null() {
+                        std::alloc::handle_alloc_error(layout);
+                    }
+                    at
+                }
+            };
+            let n = POOL_HITS.load(Relaxed) + POOL_MISSES.load(Relaxed);
+            if n.is_power_of_two() && n >= 1024 {
+                tracing::debug!(
+                    idle_bytes = ?read_pool_bytes(),
+                    hits = POOL_HITS.load(Relaxed),
+                    misses = POOL_MISSES.load(Relaxed),
+                    "mips: read buffers from the pool"
+                );
+            }
+            return Arc::new(Memory { at, len, cap, pooled: true });
+        }
+        Memory::zeroed(len)
+    }
+
     /// `len` zeroed bytes.
     fn zeroed(len: usize) -> Arc<Memory> {
-        let at = Box::into_raw(vec![0u8; len].into_boxed_slice()).cast::<u8>();
-        Arc::new(Memory { at, len })
+        let layout = std::alloc::Layout::from_size_align(len.max(1), MEMORY_ALIGN).expect("a buffer's layout");
+        // SAFETY: a layout of non-zero size.
+        let at = unsafe { std::alloc::alloc_zeroed(layout) };
+        if at.is_null() {
+            std::alloc::handle_alloc_error(layout);
+        }
+        Arc::new(Memory { at, len, cap: len.max(1), pooled: false })
     }
 
     /// The bytes, to read.
@@ -454,15 +644,25 @@ impl Memory {
     /// Every byte has landed: no request writes them but one that brings
     /// bytes already landed again (said, [`OUTSIDE`]).
     unsafe fn bytes(&self) -> &[u8] {
-        // SAFETY: `zeroed`'s allocation, live while `self` is; the caller's.
+        // SAFETY: the allocation lives as long as self. The caller guarantees completion.
         unsafe { std::slice::from_raw_parts(self.at, self.len) }
     }
 }
 
 impl Drop for Memory {
     fn drop(&mut self) {
-        // SAFETY: the box `zeroed` made, freed only here.
-        drop(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(self.at, self.len)) });
+        // No request holds the bytes any more (this was the last reference):
+        // a pooled block goes back for a later buffer.
+        if self.pooled
+            && let Some((class, cap)) = class_of(self.len)
+            && POOL.lock().unwrap_or_else(|e| e.into_inner()).give(class, cap, self.at as usize)
+        {
+            return;
+        }
+        let layout = std::alloc::Layout::from_size_align(self.cap, MEMORY_ALIGN).expect("a buffer's layout");
+        // SAFETY: the block `for_read` or `zeroed` allocated with this layout,
+        // freed only here.
+        unsafe { std::alloc::dealloc(self.at, layout) };
     }
 }
 
@@ -779,7 +979,7 @@ pub fn read_into(handle: u64, offset: u64, len: u64) -> *mut u8 {
                 }
             }
         };
-        let memory = Memory::zeroed(len as usize);
+        let memory = Memory::for_read(len as usize);
         let at = memory.at;
         m.buffers.insert(
             at as usize,
@@ -1594,6 +1794,7 @@ struct Store {
     kept: BTreeMap<u64, Name>,
     tick: u64,
     kept_bytes: u64,
+    limit: u64,
     /// Bytes dropped that the system may count still: submissions started
     /// and the frame at the drop, the bytes.
     going: VecDeque<(u64, u64, u64)>,
@@ -1601,7 +1802,36 @@ struct Store {
     looked: u64,
 }
 
+#[test]
+fn dropped_mips_share_only_matching_retirement_points() {
+    let mut store = Store::default();
+    for _ in 0..1024 {
+        store.note_drop(7, 10, 64);
+    }
+    store.note_drop(8, 10, 32);
+    store.note_drop(8, 11, 16);
+    assert_eq!(store.going.len(), 3);
+    for (finished, frame, expected) in [(6, 14, 65584), (7, 13, 48), (8, 13, 16), (8, 14, 0)] {
+        let pending: u64 = store.going.iter()
+            .filter(|&&(started, at, _)| finished < started || frame < at + GOING_FRAMES)
+            .map(|entry| entry.2).sum();
+        assert_eq!(pending, expected);
+    }
+}
+
 impl Store {
+    // trim only needs the total bytes for each retirement point.
+    fn note_drop(&mut self, started: u64, frame: u64, bytes: u64) {
+        if let Some((last, at, total)) = self.going.back_mut()
+            && *last == started && *at == frame
+            && let Some(sum) = total.checked_add(bytes)
+        {
+            *total = sum;
+            return;
+        }
+        self.going.push_back((started, frame, bytes));
+    }
+
     /// The texture of `name` for a change of a handle of description `key`
     /// (texinfo `texinfo`, for the premise), now one of its users, with its
     /// hashes; none: not on the card (counted).
@@ -1685,6 +1915,7 @@ impl Store {
         }
         let frame = crate::frame::current();
         if self.looked == frame {
+            if crate::native30() && self.looked != 0 { self.trim_to_limit(frame); }
             return;
         }
         self.looked = frame;
@@ -1696,15 +1927,27 @@ impl Store {
         let finished = crate::host::finished();
         self.going.retain(|&(started, at, _)| finished < started || frame < at + GOING_FRAMES);
         let going: u64 = self.going.iter().map(|g| g.2).sum();
-        let asked = (f.used + f.reserve()).saturating_sub(f.target());
-        if asked == 0 {
-            return;
-        }
-        let Some([heaps, taken]) = crate::texheap::bytes() else { return };
-        let mut free = heaps.saturating_sub(taken) + going;
-        while free < asked {
+        let asked = if crate::native30() {
+            let (limit,asked)=kept_budget(Some(f),kept_cap()).unwrap_or((0,0));
+            self.limit=limit;
+            self.trim_to_limit(frame);
+            asked
+        } else { (f.used + f.reserve()).saturating_sub(f.target()) };
+        if going >= asked || self.kept.is_empty() { return; }
+        let Some([heaps,taken])=crate::texheap::bytes() else {return};
+        let holes=heaps.saturating_sub(taken);
+        let mut short = kept_deficit(asked, going, holes);
+        while short > 0 {
             let Some(bytes) = self.drop_oldest(frame) else { break };
-            free += bytes;
+            short = short.saturating_sub(bytes);
+        }
+    }
+
+    fn trim_to_limit(&mut self, frame: u64) {
+        while self.limit == 0 || self.kept_bytes > self.limit {
+            if self.drop_oldest(frame).is_none() {
+                break;
+            }
         }
     }
 
@@ -1714,7 +1957,7 @@ impl Store {
         let (_, name) = self.kept.pop_first()?;
         let s = self.by_name.remove(&name)?;
         self.kept_bytes = self.kept_bytes.saturating_sub(s.bytes);
-        self.going.push_back((crate::host::started(), frame, s.bytes));
+        self.note_drop(crate::host::started(), frame, s.bytes);
         add(DROPPED, 1);
         add(DROPPED_BYTES, s.bytes);
         crate::cardmem::add(crate::cardmem::KEPT_DROPPED, 1);
@@ -1732,7 +1975,47 @@ pub(crate) fn kept_bytes() -> u64 {
 /// The store's look at the card's memory once a submission
 /// (`Host::mips_send`).
 pub(crate) fn submission() {
-    with_mips(|m| m.store.trim());
+    if crate::native30() {
+        static LAST_TRIM: AtomicU64 = AtomicU64::new(u64::MAX);
+        try_trim(&MIPS, &LAST_TRIM, crate::frame::current());
+    } else {
+        with_mips(|m| m.store.trim());
+    }
+}
+
+/// Never queue the submission behind a storage worker just to trim the
+/// cache (the contention described in MrHumanRebel's VODKA #947). A split
+/// submission can retry this frame. Store::release still enforces the cap
+/// on every insertion, and taking the required upload ops is independent.
+fn try_trim(mips: &Mutex<Option<Mips>>, last: &AtomicU64, frame: u64) -> bool {
+    if last.load(Relaxed) == frame {
+        return false;
+    }
+    let mut guard = match mips.try_lock() {
+        Ok(guard) => guard,
+        Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return false,
+    };
+    if last.swap(frame, Relaxed) == frame {
+        return false;
+    }
+    if let Some(m) = guard.as_mut() {
+        m.store.trim();
+    }
+    true
+}
+
+#[test]
+fn contended_trim_leaves_the_frame_available_for_a_split_submission() {
+    let mips = Mutex::new(Some(Mips::default()));
+    let last = AtomicU64::new(10);
+    let worker = mips.lock().unwrap();
+    assert!(!try_trim(&mips, &last, 11));
+    assert_eq!(last.load(Relaxed), 10);
+    drop(worker);
+    assert!(try_trim(&mips, &last, 11));
+    assert!(!try_trim(&mips, &last, 11));
+    assert!(try_trim(&mips, &last, 12));
 }
 
 /// Diagnostics builds with `YOTIKZ_KEPT_CHECK=1` (read once): a change
@@ -2697,5 +2980,204 @@ pub(crate) fn line(frames: f64) {
         let all: Vec<String> =
             wrong.iter().zip(PREMISE_NAMES).filter(|(n, _)| **n > 0).map(|(n, name)| format!("{name} {n}")).collect();
         tracing::warn!("mip handles: premises found wrong since the start (each said once): {}", all.join("; "));
+    }
+}
+
+// VODKA b97d1a9 kept texture ceiling, mapped to the no-FG target.
+fn kept_deficit(asked: u64, going: u64, holes: u64) -> u64 {
+    asked.saturating_sub(going).saturating_sub(holes)
+}
+
+/// The kept-side ceiling and the free space to leave in the heaps; `None`
+/// without a usable budget, whatever the launch limit.
+fn kept_budget(figures: Option<crate::cardmem::Figures>, cap: Option<u64>) -> Option<(u64, u64)> {
+    let f = figures.filter(|f| f.budget != 0)?;
+    // The heaps already leave room for incoming textures. Charging FG burst
+    // room here too drains reusable mips before the ordinary margin (#4993).
+    let target = f.target();
+    let asked = f.used.saturating_add(f.reserve()).saturating_sub(target);
+    Some((kept_limit(target, cap), asked))
+}
+
+/// An explicit launch limit takes precedence over the target-based ceiling.
+fn kept_limit(target: u64, cap: Option<u64>) -> u64 {
+    cap.unwrap_or_else(|| (target / 24).clamp(128 << 20, 512 << 20))
+}
+
+/// `YOTIKZ_KEPT_MIPS_MB=<n>`: an optional override of [`kept_limit`], in MiB.
+pub(crate) fn kept_cap() -> Option<u64> {
+    static CAP: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
+    *CAP.get_or_init(|| std::env::var("YOTIKZ_KEPT_MIPS_MB").ok().and_then(|v| parse_kept_cap(&v)))
+}
+
+fn parse_kept_cap(value: &str) -> Option<u64> {
+    value.trim().parse::<u64>().ok()?.checked_mul(1 << 20)
+}
+
+#[cfg(test)]
+mod port_limits { use super::*;
+    #[test]
+    fn kept_deficit_saturates_and_counts_retiring_bytes_on_all_cards() {
+        assert_eq!(kept_deficit(64, 0, 0), 64);
+        assert_eq!(kept_deficit(64, 16, 0), 48);
+        assert_eq!(kept_deficit(64, 16, 48), 0);
+        assert_eq!(kept_deficit(64, u64::MAX, 1), 0);
+    }
+    #[test]
+    fn overflowing_mib_caps_use_auto_instead_of_wrapping_to_small_limits() {
+        let max = u64::MAX >> 20;
+        assert_eq!(super::parse_kept_cap("0"), Some(0));
+        assert_eq!(super::parse_kept_cap(" 512 "), Some(512 << 20));
+        assert_eq!(super::parse_kept_cap(&max.to_string()), Some(max << 20));
+        for mib in [max + 1, max + 2, u64::MAX] {
+            let cap = super::parse_kept_cap(&mib.to_string());
+            assert_eq!(cap, None);
+            assert_eq!(kept_limit(12 << 30, cap), 512 << 20);
+        }
+    }
+
+    #[test]
+    fn the_mip_ceiling_scales_with_the_target_and_honours_explicit_limits() {
+        assert_eq!(kept_limit(0, None), 128 << 20);
+        assert_eq!(kept_limit(7680 << 20, None), 320 << 20);
+        assert_eq!(kept_limit(u64::MAX, None), 512 << 20);
+        assert_eq!(kept_limit(7680 << 20, Some(0)), 0);
+        assert_eq!(kept_limit(7680 << 20, Some(1024 << 20)), 1024 << 20);
+    }
+}
+
+#[cfg(test)]
+mod read_pool_tests {
+    use super::{POOL_BYTES, POOL_CLASSES, Pool, class_of};
+
+    #[test]
+    fn a_read_takes_the_power_of_two_class_that_holds_it() {
+        assert_eq!(class_of(1), Some((0, 4096)));
+        assert_eq!(class_of(4096), Some((0, 4096)));
+        assert_eq!(class_of(4097), Some((1, 8192)));
+        assert_eq!(class_of(3 << 20), Some((10, 4 << 20)));
+        assert_eq!(class_of(1 << (12 + POOL_CLASSES - 1)), Some((POOL_CLASSES - 1, 1 << (12 + POOL_CLASSES - 1))));
+        assert_eq!(class_of((1 << (12 + POOL_CLASSES - 1)) + 1), None);
+    }
+
+    #[test]
+    fn blocks_given_back_are_taken_again_by_their_class_up_to_the_cap() {
+        let mut pool = Pool::new();
+        assert_eq!(pool.take(3, 32 << 10), None);
+        assert!(pool.give(3, 32 << 10, 0x1000));
+        assert!(pool.give(3, 32 << 10, 0x2000));
+        assert_eq!(pool.bytes, 64 << 10);
+        // Another class has none.
+        assert_eq!(pool.take(4, 64 << 10), None);
+        assert_eq!(pool.take(3, 32 << 10), Some(0x2000));
+        assert_eq!(pool.take(3, 32 << 10), Some(0x1000));
+        assert_eq!(pool.take(3, 32 << 10), None);
+        assert_eq!(pool.bytes, 0);
+        // Past the cap, the caller frees the block.
+        let big = POOL_BYTES / 2;
+        assert!(pool.give(15, big, 0x10_0000));
+        assert!(pool.give(15, big, 0x20_0000));
+        assert!(!pool.give(0, 4096, 0x3000));
+        assert_eq!(pool.bytes, POOL_BYTES);
+    }
+
+    #[test]
+    fn pressure_keeps_checked_out_and_recently_reused_blocks() {
+        let pool = std::sync::Mutex::new(Pool::new());
+        let (class, cap) = class_of(8192).unwrap();
+        for at in 1..=4 {
+            assert!(pool.lock().unwrap().give(class, cap, at));
+        }
+        super::trim_read_pool_in(&pool, |_, _| panic!("first sample"));
+        {
+            let mut p = pool.lock().unwrap();
+            assert_eq!(p.take(class, cap), Some(4));
+            assert_eq!(p.take(class, cap), Some(3));
+            assert!(p.give(class, cap, 3));
+            assert!(p.give(class, cap, 5));
+            super::trim_read_pool_in(&pool, |_, _| panic!("pool busy"));
+        }
+        for _ in 0..2 {
+            super::trim_read_pool_in(&pool, |_, _| panic!("too early"));
+        }
+        let mut released = Vec::new();
+        super::trim_read_pool_in(&pool, |at, size| {
+            assert_eq!(pool.try_lock().unwrap().bytes, 2 * cap);
+            released.push((at, size));
+        });
+        assert_eq!(released, [(1, cap), (2, cap)]);
+        let mut p = pool.lock().unwrap();
+        assert_eq!(p.take(class, cap), Some(5));
+        assert_eq!(p.take(class, cap), Some(3));
+        assert_eq!(p.bytes, 0);
+    }
+
+    #[test]
+    fn pressure_keeps_a_burst_that_recurs_every_third_tick() {
+        let pool = std::sync::Mutex::new(Pool::new());
+        assert!(pool.lock().unwrap().give(0, 4096, 1));
+        for tick in 1..=12 {
+            if tick % 3 == 0 {
+                let mut p = pool.lock().unwrap();
+                assert_eq!(p.take(0, 4096), Some(1));
+                assert!(p.give(0, 4096, 1));
+            }
+            super::trim_read_pool_in(&pool, |_, _| panic!("reused block"));
+        }
+    }
+
+    #[test]
+    fn pressure_bounds_frees_and_reopens_space_for_other_classes() {
+        let pool = std::sync::Mutex::new(Pool::new());
+        let mut p = pool.lock().unwrap();
+        for at in 1..=128 {
+            assert!(p.give(0, 4096, at));
+        }
+        for at in 513..=516 {
+            assert!(p.give(11, 8 << 20, at));
+        }
+        assert!(p.give(14, 64 << 20, 517));
+        assert!(!p.give(13, 32 << 20, 518));
+        drop(p);
+
+        for (blocks, cap) in [
+            (0, 0),
+            (0, 0),
+            (0, 0),
+            (1, 64 << 20),
+            (2, 8 << 20),
+            (2, 8 << 20),
+            (64, 4096),
+            (64, 4096),
+            (0, 0),
+        ] {
+            let mut count = 0;
+            super::trim_read_pool_in(&pool, |_, size| {
+                assert_eq!(size, cap);
+                count += 1;
+            });
+            assert_eq!(count, blocks);
+        }
+        let mut p = pool.lock().unwrap();
+        assert_eq!(p.bytes, 0);
+        assert!(p.give(13, 32 << 20, 518));
+    }
+
+    /// A buffer's bytes outlive the map's reference while a request holds
+    /// them, and go back to the pool only with the last.
+    #[test]
+    fn a_pooled_block_goes_back_with_its_last_reference() {
+        let memory = super::Memory::for_read(10_000);
+        assert_eq!(memory.len, 10_000);
+        let held = memory.clone();
+        drop(memory);
+        // SAFETY: the held reference keeps the block; it is ours to write.
+        unsafe { std::ptr::write_bytes(held.at, 0x5A, held.len) };
+        drop(held);
+        // A second buffer of the class works whether it reuses the block or not.
+        let next = super::Memory::for_read(9_000);
+        // SAFETY: as above.
+        assert!(unsafe { next.bytes() }.iter().all(|&b| b == 0));
+        assert!(next.cap >= next.len);
     }
 }

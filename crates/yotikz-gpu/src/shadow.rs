@@ -1472,6 +1472,12 @@ pub(crate) fn window_use() -> [u64; 7] {
 /// again. Called before a submission starts, by the thread that submits.
 pub(crate) fn let_go_idle() {
     const IDLE_FRAMES: u64 = 4;
+    let card_limit = if crate::native30() { card_window_limit(crate::cardmem::figures()) } else { u64::MAX };
+    let old_enough = |s: &Shadow, idle_ms: u64| {
+        let limit = if s.mapped || s.card.is_some() { idle_ms.min(card_limit) } else { idle_ms };
+        // A window of memory the GPU owns holds its bytes alone: kept.
+        !s.owned && crate::host::long_ago(s.used.load(Ordering::Relaxed), limit, IDLE_FRAMES)
+    };
     let gone: Vec<Arc<Shadow>> = {
         // Held from the look to the removal: `loose` hands a copy out
         // under the same lock, so none is handed out in between.
@@ -1483,11 +1489,8 @@ pub(crate) fn let_go_idle() {
         let idle: Vec<(u64, u64)> = map
             .iter()
             .filter(|(_, s)| {
-                // A window of memory the GPU owns holds its bytes alone:
-                // kept.
-                !s.owned
+                old_enough(s, idle_ms)
                     && Arc::strong_count(s) == 1
-                    && crate::host::long_ago(s.used.load(Ordering::Relaxed), idle_ms, IDLE_FRAMES)
                     && crate::host::references(&s.buffer) == 1
             })
             .map(|(key, _)| *key)
@@ -4720,4 +4723,26 @@ pub(crate) fn near(va: u64) -> String {
         ));
     }
     text
+}
+
+fn card_window_limit(figures: Option<crate::cardmem::Figures>) -> u64 {
+    if figures.filter(|f| f.budget != 0).is_some_and(|f| f.used.saturating_add(f.reserve()) >= f.target()) {
+        2_000
+    } else {
+        u64::MAX
+    }
+}
+
+#[test]
+fn card_windows_shorten_the_wait_only_at_a_valid_vram_target() {
+    use crate::cardmem::Figures;
+    let mut f = Figures { budget: 8 << 30, system: 8 << 30, used: 0 };
+    let idle = crate::host::ram_idle_ms(Some(32 << 30));
+    assert!(matches!(idle, 5_000 | 10_000));
+    assert_eq!(idle.min(card_window_limit(None)), idle);
+    assert_eq!(idle.min(card_window_limit(Some(Figures { budget: 0, ..f }))), idle);
+    f.used = f.target() - f.reserve() - 1;
+    assert_eq!(idle.min(card_window_limit(Some(f))), idle);
+    f.used += 1;
+    assert_eq!(idle.min(card_window_limit(Some(f))), 2_000);
 }

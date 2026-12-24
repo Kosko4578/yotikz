@@ -58,16 +58,40 @@ use windows::core::{GUID, HRESULT, IUnknown, Interface};
 
 /// The largest buffer cut from a heap (larger ones are committed, as
 /// before).
+const HEAP_LARGE: u64 = 128 << 20;
+const HEAP_TIGHT: u64 = 32 << 20;
+const HEAP_TIGHT_UNDER: u64 = 9 << 30;
 const MOST: u64 = 32 << 20;
 
-/// A heap's size: 128 MiB on the card, 32 MiB (the largest piece) in the
-/// PC's memory. Each kind keeps one empty heap spare and the free room of
-/// the heaps it cuts from; with 128 MiB heaps that was 0.58 GB of the PC's
-/// memory taken and unused of 0.90 GB (one run, a 15 GB PC left with half
-/// a gigabyte free), and the PC's are the RAM the title runs short of.
+fn choose_heap_size(kind: Kind, budget: u64) -> u64 {
+    if kind == Kind::Card && budget > 0 && budget < HEAP_TIGHT_UNDER {
+        HEAP_TIGHT
+    } else {
+        HEAP_LARGE
+    }
+}
+
+fn heap_size_for(kind: Kind) -> u64 {
+    if kind != Kind::Card {
+        return HEAP_LARGE;
+    }
+    static CARD_HEAP: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *CARD_HEAP.get_or_init(|| {
+        let budget = crate::cardmem::figures().map_or(0, |f| f.budget);
+        let size = choose_heap_size(Kind::Card, budget);
+        tracing::info!(
+            heap_mb = size >> 20,
+            budget_mb = budget >> 20,
+            "placed buffers: card heap block size selected"
+        );
+        size
+    })
+}
+
 fn heap_size(kind: Kind) -> u64 {
     match kind {
-        Kind::Card => 128 << 20,
+        Kind::Card if crate::native30() => heap_size_for(kind),
+        Kind::Card => HEAP_LARGE,
         Kind::Upload | Kind::ReadBack | Kind::Shared => MOST,
     }
 }
@@ -269,6 +293,32 @@ fn put_back(kind: usize, heap: usize, mut at: u64, mut len: u64) {
     if let Some(h) = released {
         let place = if kind == Kind::Card as usize { crate::hostmem::Place::Card } else { crate::hostmem::Place::Pc };
         crate::hostmem::heap_of_pieces_gone(place, h.size);
+        COUNT[3].fetch_add(1, Ordering::Relaxed);
+        drop(h);
+    }
+}
+
+/// Releases any empty `Kind::Card` spare heaps when VRAM is at or past target.
+pub(crate) fn trim_idle() {
+    if !crate::cardmem::figures().is_some_and(|f| f.budget != 0 && f.used >= f.target()) {
+        return;
+    }
+    let released: Vec<Heap> = {
+        let mut pools = pools();
+        let pool = &mut pools[Kind::Card as usize];
+        if pool.refused { return; }
+        let mut out = Vec::new();
+        for slot in &mut pool.heaps {
+            if slot.as_ref().is_some_and(Heap::empty)
+                && let Some(h) = slot.take()
+            {
+                out.push(h);
+            }
+        }
+        out
+    };
+    for h in released {
+        crate::hostmem::heap_of_pieces_gone(crate::hostmem::Place::Card, h.size);
         COUNT[3].fetch_add(1, Ordering::Relaxed);
         drop(h);
     }
