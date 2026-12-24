@@ -93,7 +93,11 @@ pub(crate) fn kept() -> [u64; 4] {
 
 /// The shared container for `bytes`.
 fn shader(stage: &'static str, bytes: &[u8]) -> Arc<Shader> {
-    let full = blake3::hash(bytes);
+    shared_shader(stage, blake3::hash(bytes), std::borrow::Cow::Borrowed(bytes))
+}
+
+/// Replay has already hashed the full container when indexing the file.
+fn shared_shader(stage: &'static str, full: blake3::Hash, bytes: std::borrow::Cow<'_, [u8]>) -> Arc<Shader> {
     let mut shaders = SHADERS.lock().unwrap_or_else(|e| e.into_inner());
     shaders
         .get_or_insert_with(HashMap::new)
@@ -104,7 +108,7 @@ fn shader(stage: &'static str, bytes: &[u8]) -> Arc<Shader> {
             Arc::new(Shader {
                 stage,
                 hash: full.to_hex()[..16].to_owned(),
-                container: bytes.to_vec(),
+                container: bytes.into_owned(),
                 translated: OnceLock::new(),
                 quad: OnceLock::new(),
             })
@@ -783,7 +787,7 @@ fn hand_out(
     out: *mut This,
 ) -> HRESULT {
     tracing::trace!(?shaders, "pipeline: created");
-    let host = make::Pending::new(shaders.clone(), graphics);
+    let host = make::Pending::new(shaders.clone(), graphics.map(Arc::from));
     let builder = of_builder(&shaders);
     // The structure builder's are never made; every other is queued for
     // the workers now, and listed for the next start.
@@ -965,6 +969,7 @@ mod crashed;
 mod created;
 pub(crate) mod host;
 mod make;
+pub(crate) use make::ingame_tick;
 pub(crate) mod sampler_order;
 
 /// Has the blobs' writer append to the lists of the title's creations
