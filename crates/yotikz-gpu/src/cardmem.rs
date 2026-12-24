@@ -174,6 +174,13 @@ fn look() -> (Option<Figures>, u64) {
     // The title's streaming budgets follow the card's (`crate::pager`; it
     // takes no lock of ours or the title's).
     if let Some(f) = l.figures {
+        if crate::native30(){
+            static GOV: std::sync::Mutex<DynamicGovernor> = std::sync::Mutex::new(DynamicGovernor::new());
+            if let Some((old,stage,reason))=GOV.lock().unwrap_or_else(|e|e.into_inner()).step(Some(f),Instant::now()){
+                PRESSURE_LEVEL.store(u64::from(stage),Relaxed);
+                tracing::info!(old,stage,reason,"DarlingLucia VRAM governor");
+            }
+        }
         crate::pager::follow_card(f.budget, f.used, f.target());
     }
     (l.figures, l.heaps)
@@ -235,7 +242,110 @@ pub fn texture_drop_status() -> String {
 pub(crate) fn may_grow(bytes: u64) -> bool {
     let (Some(f), at_look) = look() else { return true };
     let grown = crate::texheap::bytes().map_or(0, |[heaps, _]| heaps.saturating_sub(at_look));
-    f.used + grown + bytes <= f.target()
+    let placed = if crate::native30() && grow_counts_copies() { PLACED_SINCE.load(Relaxed) } else { 0 };
+    let may = fits_growth(f.target(), f.used, grown, placed, bytes);
+    if !may && placed > 0 && fits_growth(f.target(), f.used, grown, 0, bytes) {
+        static SAID: std::sync::Once = std::sync::Once::new();
+        SAID.call_once(|| {
+            tracing::info!(
+                placed_mb = placed >> 20,
+                "card memory: a texture heap's growth refused for the copies of title memory let onto the card \
+                 this frame (YOTIKZ_GROW_COUNTS_COPIES); said once"
+            );
+        });
+    }
+    may
+}
+
+/// Whether `bytes` more fit under `target` with the card's `used` bytes at
+/// the look, what the textures' heaps `grown` by and the copies `placed`
+/// since; no sum wraps.
+fn fits_growth(target: u64, used: u64, grown: u64, placed: u64, bytes: u64) -> bool {
+    u128::from(used) + u128::from(grown) + u128::from(placed) + u128::from(bytes) <= u128::from(target)
+}
+
+/// `YOTIKZ_GROW_COUNTS_COPIES`: [`may_grow`] counts the copies admitted
+/// since the look. Read once.
+fn grow_counts_copies() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var_os("YOTIKZ_GROW_COUNTS_COPIES").is_none_or(|v| v != "0");
+        if on {
+            tracing::info!(
+                "card memory: the texture heaps' growth counts the copies of title memory let onto the card since \
+                 the frame's look (YOTIKZ_GROW_COUNTS_COPIES)"
+            );
+        }
+        on
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn a_growth_counts_the_copies_placed_since_the_look() {
+    let (target, used, grown) = (6_000u64 << 20, 5_000u64 << 20, 200u64 << 20);
+    let room = target - used - grown;
+    assert!(fits_growth(target, used, grown, 0, room), "the line itself fits");
+    assert!(!fits_growth(target, used, grown, 0, room + 1));
+    assert!(!fits_growth(target, used, grown, 1, room), "a copy placed since takes its share");
+    assert!(fits_growth(target, used, grown, 300 << 20, room - (300 << 20)));
+    assert!(!fits_growth(u64::MAX, u64::MAX, u64::MAX, u64::MAX, u64::MAX), "no sum wraps");
+    assert!(fits_growth(u64::MAX, u64::MAX, 0, 0, 0));
+}
+
+/// `YOTIKZ_COPY_ADMIT_RESERVE_MB`, in bytes: `None` empty, `0` or a
+/// word that is no number; `Some(None)` for `auto` (the Native30 default).
+fn copy_reserve() -> Option<Option<u64>> {
+    static ASKED: std::sync::OnceLock<Option<Option<u64>>> = std::sync::OnceLock::new();
+    *ASKED.get_or_init(|| {
+        let value = std::env::var("YOTIKZ_COPY_ADMIT_RESERVE_MB");
+        let asked = parse_copy_reserve(Some(value.as_deref().unwrap_or("auto")));
+        if let Some(reserve) = asked {
+            tracing::info!(
+                reserve_mb = reserve.map(|b| b >> 20),
+                "card memory: copies of title memory go to the card under a lower line on a tight card \
+                 (YOTIKZ_COPY_ADMIT_RESERVE_MB)"
+            );
+        }
+        asked
+    })
+}
+
+fn parse_copy_reserve(value: Option<&str>) -> Option<Option<u64>> {
+    match value?.trim() {
+        v if v.eq_ignore_ascii_case("auto") => Some(None),
+        v => v.parse::<u64>().ok().filter(|&mb| mb != 0).map(|mb| Some(mb.saturating_mul(1 << 20))),
+    }
+}
+
+/// The card use under which a copy is placed on the card, for a `budget`
+/// before a small card's margin: the placement reserve is apart from texture
+/// pressure and compaction. With no `reserve` said: none on a card that is
+/// not tight, 768 MB with frame generation on, else 512.
+fn copy_placement_cap(budget: u64, frame_generation: bool, reserve: Option<u64>) -> u64 {
+    let room = match reserve {
+        Some(bytes) => bytes,
+        None if budget >= SHARE_UNDER => 0,
+        None if frame_generation => 768 << 20,
+        None => 512 << 20,
+    };
+    (budget / 10 * 8).saturating_sub(room).max(budget / 2)
+}
+
+#[cfg(test)]
+#[test]
+fn the_copies_line_is_lower_only_on_a_tight_card_or_where_said() {
+    for off in [None, Some(""), Some("0"), Some("no")] {
+        assert_eq!(parse_copy_reserve(off), None, "{off:?}");
+    }
+    assert_eq!(parse_copy_reserve(Some(" Auto ")), Some(None));
+    assert_eq!(parse_copy_reserve(Some("256")), Some(Some(256 << 20)));
+    let tight = 7_000 << 20;
+    assert_eq!(copy_placement_cap(tight, false, None), (5_600 - 512) << 20);
+    assert_eq!(copy_placement_cap(tight, true, None), (5_600 - 768) << 20);
+    assert_eq!(copy_placement_cap(tight, true, Some(256 << 20)), (5_600 - 256) << 20);
+    assert_eq!(copy_placement_cap(tight, true, Some(u64::MAX)), tight / 2, "never under half the budget");
+    assert_eq!(copy_placement_cap(20_000 << 20, true, None), 16_000 << 20);
 }
 
 /// Whether a copy of title memory of `bytes` may be made in the card's
@@ -246,7 +356,12 @@ pub(crate) fn may_grow(bytes: u64) -> bool {
 /// counted with the use: a load makes many copies between two looks.
 pub(crate) fn may_place(bytes: u64) -> bool {
     let Some(f) = figures() else { return true };
-    let may = f.used + PLACED_SINCE.load(Relaxed) + bytes <= f.budget / 10 * 8;
+    let cap = f.budget / 10 * 8;
+    let reserve = if crate::native30() { copy_reserve() } else { None };
+    let cap = reserve.map_or(cap, |asked| {
+        copy_placement_cap(f.budget, crate::dlssfg::generated_each() > 0, asked).min(cap)
+    });
+    let may = f.used + PLACED_SINCE.load(Relaxed) + bytes <= cap;
     if may {
         PLACED_SINCE.fetch_add(bytes, Relaxed);
     }
@@ -332,7 +447,7 @@ pub(crate) fn line(a: &crate::hostmem::Account, kept: u64) -> String {
     let heaps = crate::texheap::blocks().map_or(String::new(), |[blocks, pooled, all]| {
         format!(
             "; the streamed textures' heaps: {blocks} of {} MB, {} MB in heaps of one texture",
-            mb(crate::texheap::BLOCK),
+            mb(crate::texheap::block()),
             mb(all.saturating_sub(pooled))
         )
     });
@@ -356,4 +471,299 @@ pub(crate) fn line(a: &crate::hostmem::Account, kept: u64) -> String {
         c[PLACED_SMALL],
         mb(c[PLACED_SMALL_SAVED]),
     )
+}
+
+// DarlingLucia 7f58f97 governor drives its distance-aware band policy.
+static PRESSURE_LEVEL: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn pressure_level() -> u32 {
+    PRESSURE_LEVEL.load(Relaxed) as u32
+}
+
+const MAX_DYNAMIC_STAGE: u32 = 4;
+/// Maximum governor stage reachable from soft over-target pressure while still
+/// under the real DXGI budget (`Stage 1`: `2048px` cap, `0` mip drop). Stages
+/// `2..=4` (`1024px` / mip drops) are reserved strictly for genuine over-budget
+/// VRAM spills (`f.used > f.budget`).
+const SOFT_MAX_DYNAMIC_STAGE: u32 = 1;
+const HARD_OVER_BUDGET_HOLD: Duration = Duration::from_secs(2);
+const HARD_OVER_BUDGET_COOLDOWN: Duration = Duration::from_secs(4);
+const SOFT_OVER_TARGET_HOLD: Duration = Duration::from_secs(5);
+const SOFT_OVER_TARGET_COOLDOWN: Duration = Duration::from_secs(6);
+const RECOVERY_HOLD: Duration = Duration::from_secs(15);
+const RECOVERY_COOLDOWN: Duration = Duration::from_secs(10);
+const RECOVERY_MARGIN_MIN: u64 = 512 << 20;
+const RECOVERY_MARGIN_MAX: u64 = 1024 << 20;
+#[derive(Debug, Clone, Copy)]
+struct DynamicGovernor {
+    stage: u32,
+    over_budget_since: Option<Instant>,
+    over_target_since: Option<Instant>,
+    under_recovery_since: Option<Instant>,
+    last_change: Option<Instant>,
+}
+
+impl DynamicGovernor {
+    const fn new() -> Self {
+        Self {
+            stage: 0,
+            over_budget_since: None,
+            over_target_since: None,
+            under_recovery_since: None,
+            last_change: None,
+        }
+    }
+
+    fn reset_sustained(&mut self) {
+        self.over_budget_since = None;
+        self.over_target_since = None;
+        self.under_recovery_since = None;
+    }
+
+    fn cooldown_elapsed(&self, now: Instant, cooldown: Duration) -> bool {
+        self.last_change
+            .is_none_or(|last| now.saturating_duration_since(last) >= cooldown)
+    }
+
+    fn step(
+        &mut self,
+        figures: Option<Figures>,
+        now: Instant,
+    ) -> Option<(u32, u32, &'static str)> {
+        let Some(f) = figures.filter(|f| f.budget > 0) else {
+            self.reset_sustained();
+            return None;
+        };
+
+        let target = f.target();
+        if f.used > f.budget {
+            self.under_recovery_since = None;
+            self.over_target_since.get_or_insert(now);
+            let since = *self.over_budget_since.get_or_insert(now);
+            if self.stage < MAX_DYNAMIC_STAGE
+                && now.saturating_duration_since(since) >= HARD_OVER_BUDGET_HOLD
+                && self.cooldown_elapsed(now, HARD_OVER_BUDGET_COOLDOWN)
+            {
+                let old = self.stage;
+                self.stage += 1;
+                self.reset_sustained();
+                self.last_change = Some(now);
+                return Some((old, self.stage, "over DXGI budget"));
+            }
+            return None;
+        }
+
+        if f.used > target {
+            self.over_budget_since = None;
+            self.under_recovery_since = None;
+            if self.stage >= SOFT_MAX_DYNAMIC_STAGE {
+                self.over_target_since = None;
+                return None;
+            }
+            let since = *self.over_target_since.get_or_insert(now);
+            if now.saturating_duration_since(since) >= SOFT_OVER_TARGET_HOLD
+                && self.cooldown_elapsed(now, SOFT_OVER_TARGET_COOLDOWN)
+            {
+                let old = self.stage;
+                self.stage += 1;
+                self.reset_sustained();
+                self.last_change = Some(now);
+                return Some((old, self.stage, "sustained over VRAM target"));
+            }
+            return None;
+        }
+
+        self.over_budget_since = None;
+        self.over_target_since = None;
+        let recovery_margin = (f.budget / 6).clamp(RECOVERY_MARGIN_MIN, RECOVERY_MARGIN_MAX);
+        if f.used.saturating_add(recovery_margin) <= f.budget {
+            if self.stage > 0 {
+                let since = *self.under_recovery_since.get_or_insert(now);
+                if now.saturating_duration_since(since) >= RECOVERY_HOLD
+                    && self.cooldown_elapsed(now, RECOVERY_COOLDOWN)
+                {
+                    let old = self.stage;
+                    self.stage -= 1;
+                    self.under_recovery_since = None;
+                    self.last_change = Some(now);
+                    return Some((old, self.stage, "VRAM headroom recovered"));
+                }
+            } else {
+                self.under_recovery_since = None;
+            }
+        } else {
+            // Neutral band (`<= target`, headroom < recovery_margin): hold steady.
+            self.under_recovery_since = None;
+        }
+        None
+    }
+}
+pub fn band_drop(band: u32) -> u32 {
+    BAND_CALLS.fetch_add(1, Relaxed);
+    texture_drop().max(adaptive_drop(PRESSURE_LEVEL.load(Relaxed) as u32, band))
+}
+
+/// Bands chosen since the start, for the pressure's periodic line.
+static BAND_CALLS: AtomicU64 = AtomicU64::new(0);
+
+/// The levels the streaming pressure `level` takes off a texture in `band`:
+/// the farthest bands first, the nearest last, so what is in front of the
+/// camera keeps its detail longest.
+pub(crate) fn adaptive_drop(level: u32, band: u32) -> u32 {
+    let far = band <= 1;
+    match level {
+        0 => 0,
+        1 => u32::from(far),
+        2 => u32::from(band <= 2),
+        3 => 1 + u32::from(far),
+        _ => MOST_TEXTURE_DROP,
+    }
+}
+
+#[cfg(test)]
+mod governor_tests {
+    const GB: u64 = 1 << 30;
+use super::*;
+    const MB: u64 = 1 << 20;
+
+    fn figures(budget: u64, used: u64) -> Option<Figures> {
+        Some(Figures { budget, system: budget, used })
+    }
+    #[test]
+    fn dynamic_governor_steps_up_over_budget_and_enforces_cooldown_and_cap() {
+        let mut gov = DynamicGovernor::new();
+        let t0 = Instant::now();
+        let budget = 6535 * MB;
+        let over_budget = figures(budget, budget + 100 * MB);
+
+        // < 2s over DXGI budget does not step yet.
+        assert_eq!(gov.step(over_budget, t0), None);
+        assert_eq!(gov.step(over_budget, t0 + Duration::from_millis(1999)), None);
+        // >= 2s sustained over DXGI budget steps 0 -> 1.
+        assert_eq!(
+            gov.step(over_budget, t0 + Duration::from_secs(2)),
+            Some((0, 1, "over DXGI budget"))
+        );
+
+        // Hard over-budget cooldown (4s) prevents stepping again at 2s+3s, then escalates 1 -> 2 -> 3 -> 4.
+        let mut cur_t = t0 + Duration::from_secs(2);
+        assert_eq!(gov.step(over_budget, cur_t + Duration::from_millis(500)), None);
+        assert_eq!(gov.step(over_budget, cur_t + Duration::from_secs(3)), None);
+        assert_eq!(
+            gov.step(over_budget, cur_t + Duration::from_secs(4)),
+            Some((1, 2, "over DXGI budget"))
+        );
+        cur_t += Duration::from_secs(4);
+        assert_eq!(gov.step(over_budget, cur_t + Duration::from_secs(1)), None);
+        assert_eq!(
+            gov.step(over_budget, cur_t + Duration::from_secs(4)),
+            Some((2, 3, "over DXGI budget"))
+        );
+        cur_t += Duration::from_secs(4);
+        assert_eq!(gov.step(over_budget, cur_t + Duration::from_secs(1)), None);
+        assert_eq!(
+            gov.step(over_budget, cur_t + Duration::from_secs(4)),
+            Some((3, 4, "over DXGI budget"))
+        );
+
+        // Capped at MAX_DYNAMIC_STAGE (4).
+        let t_end = cur_t + Duration::from_secs(4);
+        assert_eq!(gov.step(over_budget, t_end + Duration::from_secs(10)), None);
+        assert_eq!(gov.stage, MAX_DYNAMIC_STAGE);
+    }
+
+    #[test]
+    fn dynamic_governor_steps_up_on_sustained_soft_over_target_with_cooldown() {
+        let mut gov = DynamicGovernor::new();
+        let t0 = Instant::now();
+        let budget = 8 * GB;
+        let target = figures(budget, 0).unwrap().target();
+        let over_target = figures(budget, target + 64 * MB);
+
+        // Transient spike under 5s resets when returning to neutral band.
+        assert_eq!(gov.step(over_target, t0), None);
+        assert_eq!(gov.step(over_target, t0 + Duration::from_secs(4)), None);
+        assert_eq!(gov.step(figures(budget, target), t0 + Duration::from_secs(4) + Duration::from_millis(100)), None);
+
+        // Sustained >= 5s over target steps 0 -> 1.
+        let t1 = t0 + Duration::from_secs(5);
+        assert_eq!(gov.step(over_target, t1), None);
+        assert_eq!(gov.step(over_target, t1 + Duration::from_secs(4)), None);
+        assert_eq!(
+            gov.step(over_target, t1 + Duration::from_secs(5)),
+            Some((0, 1, "sustained over VRAM target"))
+        );
+
+        // Soft over-target pressure (still below real DXGI budget) MUST cap at Stage 1 (2048px)
+        // and never degrade into Stage 2/3/4 (1024px / mip drops) until `used > budget`.
+        let t_hold = t1 + Duration::from_secs(5);
+        assert_eq!(gov.step(over_target, t_hold + Duration::from_secs(6)), None);
+        assert_eq!(gov.step(over_target, t_hold + Duration::from_secs(30)), None);
+        assert_eq!(gov.stage, SOFT_MAX_DYNAMIC_STAGE);
+
+        // Once genuinely over DXGI budget (`used > budget`), hard escalation still steps 1 -> 2 -> 3 -> 4.
+        let over_budget = figures(budget, budget + 64 * MB);
+        let mut cur_t = t_hold + Duration::from_secs(31);
+        for expected in [(1, 2), (2, 3), (3, 4)] {
+            assert_eq!(gov.step(over_budget, cur_t), None);
+            cur_t += Duration::from_secs(4);
+            assert_eq!(
+                gov.step(over_budget, cur_t),
+                Some((expected.0, expected.1, "over DXGI budget"))
+            );
+            cur_t += Duration::from_secs(1);
+        }
+        assert_eq!(gov.stage, MAX_DYNAMIC_STAGE);
+    }
+
+    #[test]
+    fn dynamic_governor_holds_neutral_band_and_recovers_only_after_15s_headroom() {
+        let mut gov = DynamicGovernor::new();
+        let t0 = Instant::now();
+        let budget = 8 * GB;
+        let target = figures(budget, 0).unwrap().target();
+        // On 8 GiB: target = 7680 MiB, recovery_margin = 1024 MiB -> recovery <= 7168 MiB.
+        let neutral = figures(budget, target - 128 * MB);
+        let recovered = figures(budget, budget - 1100 * MB);
+
+        // Drive governor to stage 4.
+        let mut t = t0;
+        for expected in [(0, 1), (1, 2), (2, 3), (3, 4)] {
+            assert_eq!(gov.step(figures(budget, budget + MB), t), None);
+            t += Duration::from_secs(4);
+            assert_eq!(
+                gov.step(figures(budget, budget + MB), t),
+                Some((expected.0, expected.1, "over DXGI budget"))
+            );
+        }
+
+        // Neutral band holds steady with zero oscillation even over 60 seconds.
+        let t1 = t + Duration::from_secs(1);
+        assert_eq!(gov.step(neutral, t1), None);
+        assert_eq!(gov.step(neutral, t1 + Duration::from_secs(60)), None);
+        assert_eq!(gov.stage, 4);
+
+        // Interruption by neutral band resets the 15s recovery timer.
+        let t2 = t1 + Duration::from_secs(61);
+        assert_eq!(gov.step(recovered, t2), None);
+        assert_eq!(gov.step(recovered, t2 + Duration::from_secs(14)), None);
+        assert_eq!(gov.step(neutral, t2 + Duration::from_secs(14) + Duration::from_millis(500)), None);
+
+        // Continuous 15s recovery steps 4 -> 3 -> 2 -> 1 -> 0 cleanly.
+        let mut rec_t = t2 + Duration::from_secs(15);
+        for expected in [(4, 3), (3, 2), (2, 1), (1, 0)] {
+            assert_eq!(gov.step(recovered, rec_t), None);
+            assert_eq!(gov.step(recovered, rec_t + Duration::from_secs(14)), None);
+            assert_eq!(
+                gov.step(recovered, rec_t + Duration::from_secs(15)),
+                Some((expected.0, expected.1, "VRAM headroom recovered"))
+            );
+            rec_t += Duration::from_secs(15);
+        }
+        assert_eq!(gov.stage, 0);
+
+        // Zero or missing figures clear sustained timers and do nothing.
+        assert_eq!(gov.step(None, rec_t + Duration::from_secs(1)), None);
+        assert_eq!(gov.step(figures(0, 0), rec_t + Duration::from_secs(2)), None);
+    }
 }

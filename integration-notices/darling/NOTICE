@@ -1,0 +1,37 @@
+DarlingLucia — Third-Party Open-Source Notices
+==============================================
+
+DarlingLucia is distributed under the GNU General Public License v3.0 or later
+(see `LICENSE`). This project builds on open-source community contributions and
+incorporates or links against the following third-party open-source libraries:
+
+1. SDL3 (Simple DirectMedia Layer)
+   - Repository: https://github.com/libsdl-org/SDL
+   - License: zlib License
+   - Usage: DualShock 4 / DualSense gamepad HID, rumble, and adaptive triggers.
+
+2. D3D12 Memory Allocator (D3D12MA)
+   - Repository: https://github.com/GPUOpen-LibrariesAndSDKs/D3D12MemoryAllocator
+   - License: MIT License
+   - Usage: Direct3D 12 GPU resource and heap allocation.
+
+3. mimalloc
+   - Repository: https://github.com/microsoft/mimalloc
+   - License: MIT License
+   - Usage: Thread-local sharded host heap allocator with fast OS decommit.
+
+4. Tauri
+   - Repository: https://github.com/tauri-apps/tauri
+   - License: Apache-2.0 OR MIT
+   - Usage: Desktop launcher shell and Windows NSIS installer packaging.
+
+5. Rust Ecosystem Dependencies
+   - `iced-x86` (MIT), `zlib-rs` (Zlib), `opus-pure` (BSD-3-Clause),
+     `blake3` (CC0-1.0 OR Apache-2.0), `windows-rs` / `windows-sys` (MIT OR Apache-2.0),
+     and additional crates listed in `Cargo.lock`.
+
+6. Vendored Codecs & Libraries
+   - libdeflate 1.27 (Eric Biggers, MIT License; `third-party/libdeflate-1.27/COPYING`)
+   - libopus 1.5.2 (Xiph.Org Foundation, BSD-3-Clause; `third-party/opus-1.5.2/COPYING`)
+   - fast-bcpack 0.2.0 (MIT OR Apache-2.0)
+   - NVIDIA Image Scaling / NIS (`crates/larp-gpu/src/nis/`, MIT License)

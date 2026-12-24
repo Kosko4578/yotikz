@@ -864,34 +864,59 @@ pub(crate) fn long_ago(moment: u64, ms: u64, frames: u64) -> bool {
     (now >> 32).saturating_sub(moment >> 32) >= frames && tenths * 100 >= ms
 }
 
-/// Available physical RAM on the host in bytes, from `GlobalMemoryStatusEx`.
+use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+const GIB: u64 = 1 << 30;
+static PRESSURED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(crate) fn memory_status() -> Option<MEMORYSTATUSEX> {
+    // SAFETY: the API initializes the fields of a correctly sized structure.
+    let mut status: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+    status.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+    (unsafe { GlobalMemoryStatusEx(&mut status) } != 0).then_some(status)
+}
+
+fn next_pressure(was: bool, physical: u64, commit: u64) -> bool {
+    if was {
+        physical < 5 * GIB || commit < 6 * GIB
+    } else {
+        physical <= 3 * GIB || commit <= 4 * GIB
+    }
+}
+
+#[test]
+fn either_constraint_enters_pressure_and_both_must_recover() {
+    assert!(next_pressure(false, 12 * GIB, 4 * GIB));
+    assert!(next_pressure(false, 3 * GIB, 16 * GIB));
+    assert!(next_pressure(true, 4 * GIB, 7 * GIB));
+    assert!(next_pressure(true, 6 * GIB, 5 * GIB));
+    assert!(!next_pressure(true, 5 * GIB, 6 * GIB));
+    assert!(!next_pressure(false, 4 * GIB, 5 * GIB));
+}
+
 pub(crate) fn available_physical_ram() -> Option<u64> {
-    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
-    // SAFETY: plain data the call fills in.
-    let mut m: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
-    m.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
-    // SAFETY: a sized structure.
-    let ok = unsafe { GlobalMemoryStatusEx(&mut m) } != 0;
-    ok.then_some(m.ullAvailPhys)
+    memory_status().map(|m| m.ullAvailPhys)
 }
 
 /// Effective idle timeout (in milliseconds) for system-RAM caches (loose
 /// shadows), scaled down
 /// when free physical RAM is low. Never returns less than 2,000 ms.
 pub(crate) fn ram_idle_ms(avail_phys: Option<u64>) -> u64 {
+    ram_idle_ms_for(avail_phys, crate::native30() && avail_phys.is_some_and(|n| n < 4 << 30))
+}
+
+// Hyperport cbec8e2 memory saver.
+fn ram_idle_ms_for(avail_phys: Option<u64>, saver: bool) -> u64 {
     const GIB: u64 = 1024 * 1024 * 1024;
-    const NORMAL_MS: u64 = 10_000;
-    const MODERATE_MS: u64 = 5_000;
+    let (normal_ms, moderate_ms) = if saver { (5_000, 3_000) } else { (10_000, 5_000) };
     const HIGH_MS: u64 = 2_000;
     let Some(avail) = avail_phys else {
-        return NORMAL_MS;
+        return normal_ms;
     };
     if avail < 2 * GIB {
         HIGH_MS
     } else if avail < 4 * GIB {
-        MODERATE_MS
+        moderate_ms
     } else {
-        NORMAL_MS
+        normal_ms
     }
 }
 
@@ -929,6 +954,13 @@ fn sweep() {
         return;
     }
     crate::pipeline::save_lists_soon();
+    if crate::native30() && available_physical_ram().is_some_and(|n| n < 4 << 30) {
+        crate::mips::trim_read_pool();
+    }
+    if crate::native30() {
+        trim_idle_bind_spares();
+        crate::heaps::trim_idle();
+    }
     crate::shadow::let_go_idle();
 }
 
@@ -3209,6 +3241,98 @@ impl<T> Spare<T> {
         self.kept.push((thing, size));
         None
     }
+
+    /// Evicts oldest kept chunks until total retained bytes fits within `max_bytes`,
+    /// returning each evicted chunk with its byte size.
+    fn trim_to(&mut self, max_bytes: u64) -> Vec<(T, u64)> {
+        let mut evicted = Vec::new();
+        while self.bytes > max_bytes && !self.kept.is_empty() {
+            let (thing, size) = self.kept.remove(0);
+            self.bytes = self.bytes.saturating_sub(size);
+            evicted.push((thing, size));
+        }
+        evicted
+    }
+}
+
+/// Evicts excess spare chunks from `spare` down to `max_bytes` and decrements
+/// live and spare scratch counters (`alive[1..=4]`) while returning the evicted
+/// chunks to drop outside the mutex lock.
+fn trim_spare_from<T>(
+    spare: &Mutex<Spare<T>>,
+    max_bytes: u64,
+    alive: &[std::sync::atomic::AtomicU64; 8],
+) -> Vec<(T, u64)> {
+    let mut guard = spare.lock().unwrap_or_else(|e| e.into_inner());
+    let evicted = guard.trim_to(max_bytes);
+    if !evicted.is_empty() {
+        let count = evicted.len() as u64;
+        let bytes: u64 = evicted.iter().map(|&(_, size)| size).sum();
+        alive[1].fetch_sub(count, Ordering::Relaxed);
+        alive[2].fetch_sub(bytes, Ordering::Relaxed);
+        alive[3].fetch_sub(count, Ordering::Relaxed);
+        alive[4].fetch_sub(bytes, Ordering::Relaxed);
+    }
+    evicted
+}
+
+/// Trims pooled scratch buffers in [`SPARE`] when physical RAM gets tight.
+fn trim_spare(pressure: TrimPressure) {
+    let status = memory_status();
+    if let Some(m) = &status {
+        let was = PRESSURED.load(Ordering::Relaxed);
+        PRESSURED.store(next_pressure(was, m.ullAvailPhys, m.ullAvailPageFile), Ordering::Relaxed);
+    }
+    let max_bytes = match status.map(|m| m.ullAvailPhys) {
+        Some(avail) if avail < (2 << 30) => 0,
+        Some(avail) if avail < (4 << 30) => 32 << 20,
+        _ if pressure != TrimPressure::Calm || PRESSURED.load(Ordering::Relaxed) => SPARE_MOST_TIGHT,
+        _ => SPARE_MOST,
+    };
+    let evicted = trim_spare_from(&SPARE, max_bytes, &ALIVE);
+    drop(evicted);
+}
+
+const SPARE_MOST_TIGHT: u64 = 32 << 20;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TrimPressure {
+    Calm,
+    Target,
+    OverBudget,
+}
+
+fn trim_idle_bind_spares() {
+    static PRESSURE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let figures = crate::cardmem::figures();
+    let over = figures.is_some_and(|f| f.budget != 0 && f.used > f.target());
+    let pressure = if !PRESSURE.swap(over, Ordering::Relaxed) || !over {
+        TrimPressure::Calm
+    } else if figures.is_some_and(|f| f.budget != 0 && f.used > f.budget) {
+        TrimPressure::OverBudget
+    } else {
+        TrimPressure::Target
+    };
+    // Send only a pressure sample. If the worker is unavailable or busy,
+    // skip the sweep, never fall back to releasing COM objects on Submit.
+    static WORKER: OnceLock<Option<std::sync::mpsc::SyncSender<TrimPressure>>> = OnceLock::new();
+    if let Some(worker) = WORKER.get_or_init(|| bind_trim_worker(trim_spare)) {
+        let _ = worker.try_send(pressure);
+    }
+}
+
+fn bind_trim_worker(mut trim: impl FnMut(TrimPressure) + Send + 'static) -> Option<std::sync::mpsc::SyncSender<TrimPressure>> {
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    std::thread::Builder::new()
+        .name("yotikz-bind-trim".into())
+        .spawn(move || {
+            while let Ok(pressure) = rx.recv() {
+                trim(pressure);
+            }
+        })
+        .inspect_err(|e| tracing::warn!(error = %e, "could not start Bind trim worker"))
+        .ok()?;
+    Some(tx)
 }
 
 /// Scratch chunks no list holds.
@@ -14710,5 +14834,76 @@ mod tests {
     fn a_copy_all_later_ones_write_is_left_out_and_an_overlap_begins_a_run() {
         let c = [(1, 0, 10), (1, 0, 4), (1, 4, 6), (1, 20, 5), (1, 22, 5), (2, 22, 5)];
         assert_eq!(copy_runs(&c), vec![vec![1, 2, 3], vec![4, 5]]);
+    }
+}
+
+#[cfg(test)]
+mod trim_tests {
+    use super::*;
+    use std::sync::atomic::AtomicU64;
+    #[test]
+    fn spare_trim_to_evicts_oldest_until_budget() {
+        let mut spare = Spare::new();
+        assert!(spare.give(1u32, 4 << 20, 128 << 20).is_none());
+        assert!(spare.give(2u32, 4 << 20, 128 << 20).is_none());
+        assert!(spare.give(3u32, 4 << 20, 128 << 20).is_none());
+        let evicted = spare.trim_to(4 << 20);
+        assert_eq!(evicted, vec![(1, 4 << 20), (2, 4 << 20)]);
+        assert_eq!(spare.bytes, 4 << 20);
+        assert_eq!(spare.take(4 << 20), Some(3));
+        assert_eq!(spare.bytes, 0);
+    }
+
+    #[test]
+    fn trim_spare_from_decrements_alive_and_spare_counters() {
+        let spare = Mutex::new(Spare::new());
+        {
+            let mut guard = spare.lock().unwrap();
+            assert!(guard.give(1u32, 4 << 20, 128 << 20).is_none());
+            assert!(guard.give(2u32, 8 << 20, 128 << 20).is_none());
+            assert!(guard.give(3u32, 4 << 20, 128 << 20).is_none());
+        }
+        // 3 spare chunks (16 MiB) + 1 active non-spare chunk (4 MiB) = 4 live chunks (20 MiB).
+        let alive: [AtomicU64; 8] = [
+            AtomicU64::new(0),
+            AtomicU64::new(4),
+            AtomicU64::new(20 << 20),
+            AtomicU64::new(3),
+            AtomicU64::new(16 << 20),
+            AtomicU64::new(0),
+            AtomicU64::new(0),
+            AtomicU64::new(0),
+        ];
+        let evicted = trim_spare_from(&spare, 4 << 20, &alive);
+        assert_eq!(evicted, vec![(1, 4 << 20), (2, 8 << 20)]);
+        assert_eq!(alive[1].load(Ordering::Relaxed), 2);
+        assert_eq!(alive[2].load(Ordering::Relaxed), 8 << 20);
+        assert_eq!(alive[3].load(Ordering::Relaxed), 1);
+        assert_eq!(alive[4].load(Ordering::Relaxed), 4 << 20);
+    }
+
+    #[test]
+    fn pressure_trim_drops_resources_on_worker() {
+        use std::sync::mpsc;
+        struct Probe(mpsc::Sender<std::thread::ThreadId>);
+        impl Drop for Probe {
+            fn drop(&mut self) {
+                let _ = self.0.send(std::thread::current().id());
+            }
+        }
+        let (tx, rx) = mpsc::channel();
+        let mut pool = Spare::new();
+        for _ in 0..5 {
+            assert!(pool.give(Probe(tx.clone()), SCRATCH_CHUNK, SPARE_MOST).is_none());
+        }
+        let worker = bind_trim_worker(move |_| {
+            let removed = pool.trim_to(4 * SCRATCH_CHUNK);
+            assert_eq!(removed.len(), 1);
+            drop(removed);
+        }).unwrap();
+        worker.try_send(TrimPressure::Target).unwrap();
+        let dropper = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        assert_ne!(dropper, std::thread::current().id());
+        drop(worker);
     }
 }
