@@ -1,4 +1,5 @@
-//! Host pipelines are made by workers, from the start on: every pipeline
+//! Native30 can select only previous draws and compute pipelines on repeat launches.
+//! In full mode host pipelines are made by workers, from the start on: every pipeline
 //! the list of an earlier run names ([`listed`], `super::created`) and
 //! every one the title creates is queued at once, and the title is kept at
 //! its menu until the queue is empty ([`holding_input`]), with the count
@@ -40,7 +41,7 @@ use super::host::{GraphicsState, HostPipeline};
 /// What a host pipeline is made from, and the host pipeline once made.
 pub(crate) struct Pending {
     shaders: Vec<Arc<Shader>>,
-    pub(crate) graphics: Option<Box<GraphicsState>>,
+    pub(crate) graphics: Option<Arc<GraphicsState>>,
     queue_state: AtomicU8,
     made: OnceLock<Option<HostPipeline>>,
     /// What identifies it across runs (shader containers and state).
@@ -77,8 +78,17 @@ unsafe impl Send for Pending {}
 unsafe impl Sync for Pending {}
 
 impl Pending {
-    pub(crate) fn new(shaders: Vec<Arc<Shader>>, graphics: Option<Box<GraphicsState>>) -> Pending {
-        let key = key_of(shaders.iter().map(|s| (s.stage, s.hash.as_str())), graphics.as_deref());
+    pub(crate) fn new(shaders: Vec<Arc<Shader>>, graphics: Option<Arc<GraphicsState>>) -> Pending {
+        let described = graphics.as_deref().map(GraphicsState::describe);
+        Self::new_described(shaders, graphics, described.as_deref().unwrap_or(""))
+    }
+
+    pub(crate) fn new_described(
+        shaders: Vec<Arc<Shader>>,
+        graphics: Option<Arc<GraphicsState>>,
+        described: &str,
+    ) -> Pending {
+        let key = key_of_described(shaders.iter().map(|s| (s.stage, s.hash.as_str())), described);
         Pending {
             shaders,
             graphics,
@@ -284,14 +294,25 @@ impl Pending {
 
 /// What identifies a title pipeline across runs: its shaders, by stage and
 /// container hash, and all its graphics state holds.
-pub(crate) fn key_of<'a>(shaders: impl Iterator<Item = (&'a str, &'a str)>, graphics: Option<&GraphicsState>) -> String {
+pub(crate) fn key_of_described<'a>(
+    shaders: impl Iterator<Item = (&'a str, &'a str)>,
+    described: &str,
+) -> String {
     let mut key = blake3::Hasher::new();
     for (stage, hash) in shaders {
         key.update(stage.as_bytes());
         key.update(hash.as_bytes());
     }
-    key.update(graphics.map(|g| g.describe()).unwrap_or_default().as_bytes());
+    key.update(described.as_bytes());
     key.finalize().to_hex()[..32].to_owned()
+}
+
+/// What identifies a title pipeline across runs: its shaders, by stage and
+/// container hash, and all its graphics state holds.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn key_of<'a>(shaders: impl Iterator<Item = (&'a str, &'a str)>, graphics: Option<&GraphicsState>) -> String {
+    let described = graphics.map(GraphicsState::describe);
+    key_of_described(shaders, described.as_deref().unwrap_or(""))
 }
 
 /// The title's name of a shader (`PS_<name>_<hash>_Wrapped`), as its
@@ -385,24 +406,22 @@ static WANTED_FINISHED: AtomicU64 = AtomicU64::new(0);
 /// ([`waits_for_all`]): a draw whose pipeline is not made yet has it made on
 /// its own thread, never dropped, so the picture is the same and a pipeline
 /// late costs a pause.
-fn quick_start() -> bool {
+fn needed_start() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         let needed = std::env::var("YOTIKZ_SHADER_WAIT").is_ok_and(|v| v.trim().eq_ignore_ascii_case("needed"));
-        let quick = needed && waits_for_all();
-        tracing::info!(
-            quick,
-            "pipelines: the title is held until {} are made",
-            if quick { "those draws of earlier runs asked for (the rest are made beside it)" } else { "all queued" }
-        );
-        quick
+        needed && waits_for_all()
     })
 }
 
-/// What the title is held for now: the wanted pipelines waiting on a quick
-/// start, else every one waiting.
-fn held_for() -> u64 {
-    if quick_start() { WANTED_WAITING.load(Ordering::Relaxed) } else { WAITING.load(Ordering::Relaxed) }
+/// Only an unfiltered queue has work that may be left to the background at startup.
+/// Native30 selective replay already limits the queue to likely draws and compute.
+fn quick_start() -> bool {
+    needed_start() && !lazy_pipelines()
+}
+
+fn still_preparing() -> bool {
+    phases_pending(&LISTING, if quick_start() { &WANTED_WAITING } else { &WAITING })
 }
 
 /// Pipelines queued and not made yet (for the frame line).
@@ -926,6 +945,142 @@ fn queue(p: &Arc<Pending>) {
     }
 }
 
+const SIBLING_LIMIT: usize = 128;
+const PRELOAD_UNSEEN_FLOOR_BYTES: u64 = 4 << 30;
+
+fn prediction_room(memory: Option<(u64, u64)>, card: Option<crate::cardmem::Figures>) -> bool {
+    memory.is_some_and(|(commit, ram)| commit.min(ram) >= PRELOAD_UNSEEN_FLOOR_BYTES)
+        && card.is_some_and(|f| f.target().saturating_sub(f.used) >= f.reserve())
+}
+
+fn memory_status() -> Option<windows_sys::Win32::System::SystemInformation::MEMORYSTATUSEX> {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    // SAFETY: the API initializes the fields of a correctly sized structure.
+    let mut status: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+    status.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+    (unsafe { GlobalMemoryStatusEx(&mut status) } != 0).then_some(status)
+}
+
+fn prediction_allowed() -> bool {
+    let memory = memory_status().map(|m| (m.ullAvailPageFile, m.ullAvailPhys));
+    prediction_room(memory, crate::cardmem::figures())
+}
+
+#[test]
+fn predictions_need_both_ram_limits_and_the_cards_streaming_reserve() {
+    const GIB: u64 = 1 << 30;
+    let floor = PRELOAD_UNSEEN_FLOOR_BYTES;
+    let ram = Some((floor, floor));
+    let mut card = crate::cardmem::Figures { budget: 8 * GIB, system: 8 * GIB, used: 0 };
+    card.used = card.target() - card.reserve();
+    assert!(prediction_room(ram, Some(card)));
+    assert!(!prediction_room(None, Some(card)));
+    assert!(!prediction_room(ram, None));
+    assert!(!prediction_room(Some((floor - 1, floor)), Some(card)));
+    assert!(!prediction_room(Some((floor, floor - 1)), Some(card)));
+    card.used += 1;
+    assert!(!prediction_room(ram, Some(card)));
+}
+
+fn lazy_pipelines() -> bool {
+    static LAZY: OnceLock<bool> = OnceLock::new();
+    *LAZY.get_or_init(|| {
+        let on = crate::native30() && needed_start() && known().local_draws && match std::env::var("YOTIKZ_LAZY_PIPELINES").ok().as_deref().map(str::trim) {
+            Some(v) if v.eq_ignore_ascii_case("1") || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("on") => true,
+            Some(v) if v.eq_ignore_ascii_case("0") || v.eq_ignore_ascii_case("false") || v.eq_ignore_ascii_case("off") => false,
+            _ => true,
+        };
+        if on {
+            tracing::info!("pipelines: selective replay of compute and prior draws enabled, waiting for the entire selected queue");
+        }
+        on
+    })
+}
+
+/// A quad draw also uses the base pipeline. Older histories may contain
+/// just the base in quad-pipelines.txt or just the variant's drawn key.
+fn drawn_history(key: &str, drawn: &HashSet<String>, quads: &HashSet<String>) -> (bool, bool) {
+    let variant = quads.contains(key) || drawn.contains(&quad_key(key));
+    (variant || drawn.contains(key), variant)
+}
+
+#[test]
+fn selective_history_replays_only_exact_prior_bases_and_masks() {
+    let drawn = HashSet::from(["base".to_owned(), quad_key("masked")]);
+    let quads = HashSet::from(["legacy".to_owned()]);
+    assert_eq!(drawn_history("base", &drawn, &quads), (true, false));
+    assert_eq!(drawn_history("masked", &drawn, &quads), (true, true));
+    assert_eq!(drawn_history("legacy", &drawn, &quads), (true, true));
+    assert_eq!(drawn_history("other", &drawn, &quads), (false, false));
+}
+
+// Mandy 17ed6d0. Use the existing simulation tick even with Reflex disabled.
+/// When the title's last tick in play began (host ms, [`ingame_tick`]); 0 before the first.
+static LAST_TICK_MS: AtomicU64 = AtomicU64::new(0);
+const IN_PLAY_WITHIN_MS: u64 = 1_500;
+
+pub(crate) fn ingame_tick() {
+    let now = crate::host::now_ms().max(1);
+    LAST_TICK_MS.store(now, Ordering::Relaxed);
+}
+
+fn in_play() -> bool {
+    !HOLD.load(Ordering::Relaxed) && !AT_PHASES.load(Ordering::Relaxed)
+        && in_play_at(LAST_TICK_MS.load(Ordering::Relaxed), crate::host::now_ms())
+}
+
+/// Whether `now` is within [`IN_PLAY_WITHIN_MS`] of `last` (0: never).
+fn in_play_at(last: u64, now: u64) -> bool {
+    last != 0 && now.saturating_sub(last) < IN_PLAY_WITHIN_MS
+}
+
+/// Whether the title's creation of a pipeline not started early ([`want`]) queues it: a graphics one
+/// (not `compute`: a compute pipeline is kept once made, [`Pending::make`], and one never dispatched would be
+/// held for nothing) in play (`in_play`, [`in_play`]), unless `YOTIKZ_PIPELINE_QUEUE_IN_PLAY=0` (`on`).
+/// Outside play the ordinary creation and history rules apply.
+///
+/// Adapted from skuza-oss/vodka `created` (GPL-3.0-or-later, `6ac2444` and later): its creations are queued as
+/// made. Here only in-play graphics pipelines are admitted under the retention cap.
+fn queues_at_creation(in_play: bool, on: bool, compute: bool) -> bool {
+    in_play && on && !compute
+}
+
+/// `YOTIKZ_PIPELINE_QUEUE_IN_PLAY=0`: the title's creations in play are not queued ([`queues_at_creation`]).
+fn queue_in_play() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = !matches!(
+            std::env::var("YOTIKZ_PIPELINE_QUEUE_IN_PLAY").ok().as_deref().map(str::trim),
+            Some("0" | "off" | "false")
+        );
+        if !on {
+            tracing::info!("pipelines: the title's creations in play wait for their first draw (YOTIKZ_PIPELINE_QUEUE_IN_PLAY=0)");
+        }
+        on
+    })
+}
+
+// Mandy's world-load retention cap applied to newly created in-play graphics PSOs.
+// The Native30 prediction check covers physical RAM, commit and the card's reserve.
+const WORLD_LOAD_MAX: u64 = 256;
+static PLAY_MARKED: AtomicU64 = AtomicU64::new(0);
+
+fn play_admits() -> bool {
+    let marked = PLAY_MARKED.load(Ordering::Relaxed);
+    if marked >= WORLD_LOAD_MAX || !world_load_may_mark(marked, !prediction_allowed()) {
+        return false;
+    }
+    PLAY_MARKED.fetch_add(1, Ordering::Relaxed) < WORLD_LOAD_MAX
+}
+
+fn world_load_may_mark(marked: u64, commit_low: bool) -> bool {
+    kept_under_commit_guard(marked < WORLD_LOAD_MAX, commit_low)
+}
+
+fn kept_under_commit_guard(wanted: bool, commit_low: bool) -> bool {
+    wanted && !commit_low
+}
+
 /// At the title's creation of a pipeline: the one with its key, queued for
 /// the workers. The first creation starts the listed ones ([`listed`]).
 pub(crate) fn created(p: Pending) -> Arc<Pending> {
@@ -935,9 +1090,26 @@ pub(crate) fn created(p: Pending) -> Arc<Pending> {
     let p = shared(p);
     // A first start has no list of creations: the title's own are what the
     // lists of draws are matched against, as [`listed`] matches the list's.
-    want(&p);
-    queue(&p);
-    if !p.computes() && p.base.is_none() && known().quads.contains(&p.key) {
+    let wanted = want(&p);
+    let lazy = lazy_pipelines();
+    let variant = !p.computes() && p.base.is_none() && if lazy {
+        drawn_history(&p.key, &known().drawn, &known().quads).1
+    } else {
+        known().quads.contains(&p.key)
+    };
+    if !lazy || p.computes() || wanted || variant {
+        queue(&p);
+    } else if queues_at_creation(in_play(), queue_in_play(), p.computes())
+        && p.queue_state.load(Ordering::Relaxed) == NOT_QUEUED
+        && !p.wanted.load(Ordering::Relaxed)
+        && p.made.get().is_none()
+        && play_admits()
+    {
+        // Keep the admitted PSO for its first draw, including when a blob exists.
+        want_or_predict(&p, true);
+        queue(&p);
+    }
+    if variant {
         let quad = shared(Pending::quad_of(&p));
         want(&quad);
         queue(&quad);
@@ -952,14 +1124,15 @@ pub(crate) fn created(p: Pending) -> Arc<Pending> {
 struct Known {
     drawn: HashSet<String>,
     drawn_listed: usize,
+    local_draws: bool,
     quads: HashSet<String>,
 }
 
 fn known() -> &'static Known {
     static KNOWN: OnceLock<Known> = OnceLock::new();
     KNOWN.get_or_init(|| {
-        let (drawn, drawn_listed) = super::created::drawn();
-        Known { drawn, drawn_listed, quads: super::created::quads() }
+        let (drawn, drawn_listed, local_draws) = super::created::drawn();
+        Known { drawn, drawn_listed, local_draws, quads: super::created::quads() }
     })
 }
 
@@ -968,7 +1141,11 @@ fn known() -> &'static Known {
 /// chooses to release it: one released before is queued again ([`queue`]),
 /// one released after is not.
 fn want(p: &Pending) -> bool {
-    if !known().drawn.contains(&p.key) {
+    want_or_predict(p, false)
+}
+
+fn want_or_predict(p: &Pending, predicted: bool) -> bool {
+    if !predicted && !known().drawn.contains(&p.key) {
         return false;
     }
     let _queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
@@ -993,15 +1170,46 @@ fn want(p: &Pending) -> bool {
 /// variant drew to the two six-target sets, which 6,924 of the listed
 /// creations do.
 fn listed() {
+    let listing = Listing::begin(&LISTING);
     HOLD.store(true, Ordering::Relaxed);
-    let spawned = std::thread::Builder::new().name("yotikz-pipelines-listed".into()).spawn(|| {
+    let spawned = std::thread::Builder::new().name("yotikz-pipelines-listed".into()).spawn(move || {
+        let _listing = listing;
         let began = Instant::now();
-        let list = super::created::list();
-        let containers = super::created::containers();
+        let records = super::created::list();
+        let mut list: Vec<_> = records.iter().collect();
+        let mut states = super::created::GraphicsStates::default();
+        let lazy = lazy_pipelines();
+        let mut predicted = HashSet::new();
+        if lazy {
+            let history = known();
+            let names: Vec<_> = records.iter().map(|record| record.key_cached(&mut states)).collect();
+            let predict = prediction_allowed();
+            let enabled = |name| std::env::var_os(name).is_none_or(|v| v != "0");
+            let siblings = if predict && enabled("YOTIKZ_WARM_SIBLINGS") {
+                super::created::sibling_keys(&records, &names, &history.drawn, SIBLING_LIMIT)
+            } else {
+                HashSet::new()
+            };
+            let mut keys = names.into_iter();
+            list.retain(|record| {
+                let key = keys.next().expect("one key per listed pipeline");
+                if matches!(record.shaders.as_slice(), [only] if only.0 == "compute")
+                    || drawn_history(&key, &history.drawn, &history.quads).0 {
+                    return true;
+                }
+                if siblings.contains(&key) {
+                    predicted.insert(key);
+                    return true;
+                }
+                false
+            });
+        }
+        let hashes = list.iter().flat_map(|record| record.shaders.iter().map(|(_, h)| h.as_str())).collect();
+        let mut containers = super::created::selected_containers(&hashes);
         let with_variant = &known().quads;
         let target_sets: HashSet<String> = list
             .iter()
-            .filter(|listed| with_variant.contains(&listed.key()))
+            .filter(|listed| !lazy && with_variant.contains(&listed.key_cached(&mut states)))
             .filter_map(|listed| Some(listed.graphics()?.target_set()))
             .collect();
         let [mut queued, mut variants, mut without_shader, mut wanted] = [0u64; 4];
@@ -1020,15 +1228,19 @@ fn listed() {
             let shaders: Option<Vec<Arc<Shader>>> = listed
                 .shaders
                 .iter()
-                .map(|(stage, hash)| containers.get(hash).map(|container| super::shader(stage, container)))
+                .map(|(stage, hash)| containers.get_mut(hash).map(|stored| stored.resolve(stage)))
                 .collect();
             let Some(shaders) = shaders else {
                 without_shader += 1;
                 continue;
             };
-            let graphics = listed.graphics();
-            let variant = graphics.as_ref().is_some_and(|g| target_sets.contains(&g.target_set()));
-            let p = shared(Pending::new(shaders, graphics));
+            let (graphics, described) = listed.graphics_cached(&mut states);
+            let p = shared(Pending::new_described(shaders, graphics, described));
+            let variant = if lazy {
+                drawn_history(&p.key, &known().drawn, with_variant).1
+            } else {
+                p.graphics.as_ref().is_some_and(|g| target_sets.contains(&g.target_set()))
+            };
             queued += 1;
             if variant {
                 put(shared(Pending::quad_of(&p)));
@@ -1037,11 +1249,21 @@ fn listed() {
             put(p);
         }
         drop(put);
+        let mut preloaded = 0;
         for p in &later {
+            if predicted.contains(&p.key) {
+                if !prediction_allowed() { continue; }
+                want_or_predict(p, true);
+                preloaded += 1;
+            }
             queue(p);
         }
         tracing::info!(
-            listed = list.len(),
+            listed = records.len(),
+            selected = list.len(),
+            predicted = predicted.len(),
+            preloaded,
+            lazy,
             queued,
             quad_mask_variants = variants,
             their_target_sets = target_sets.len(),
@@ -1051,17 +1273,38 @@ fn listed() {
             ms = began.elapsed().as_millis() as u64,
             "pipelines: those of the title's creations in earlier runs are queued"
         );
-        LISTED_QUEUED.store(true, Ordering::Relaxed);
     });
     if let Err(e) = spawned {
         tracing::warn!(error = %e, "pipelines: no thread to queue the listed ones");
-        LISTED_QUEUED.store(true, Ordering::Relaxed);
     }
     progress();
 }
 
-/// Whether [`listed`] has queued all it had.
-static LISTED_QUEUED: AtomicBool = AtomicBool::new(false);
+// Vodka b97d1a9. Hold until the reader and its last submissions finish.
+/// The once-only reader can still be resolving its first job when the
+/// live creation queue empties. Register before spawning. Dropping the
+/// closure on spawn failure or unwinding the reader also clears the gate.
+static LISTING: AtomicBool = AtomicBool::new(false);
+
+struct Listing<'a>(&'a AtomicBool);
+
+impl<'a> Listing<'a> {
+    fn begin(active: &'a AtomicBool) -> Self {
+        active.store(true, Ordering::Release);
+        Self(active)
+    }
+}
+
+impl Drop for Listing<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+fn phases_pending(listing: &AtomicBool, waiting: &AtomicU64) -> bool {
+    // Observe the reader's final submissions before sampling the counter.
+    listing.load(Ordering::Acquire) || waiting.load(Ordering::Relaxed) != 0
+}
 
 /// Whether the title is kept at its menu ([`holding_input`]).
 static HOLD: AtomicBool = AtomicBool::new(false);
@@ -1075,7 +1318,7 @@ static HOLD: AtomicBool = AtomicBool::new(false);
 /// more coming before a button is pressed. Held once: the pipelines the title creates
 /// later (the second batch of a first run, with no list; tens in play)
 /// are made beside the title. On a quick start ([`quick_start`]) "empty" is
-/// of the pipelines draws of earlier runs asked for ([`held_for`]).
+/// of the pipelines draws of earlier runs asked for ([`still_preparing`]).
 pub fn holding_input() -> bool {
     HOLD.load(Ordering::Relaxed)
 }
@@ -1100,14 +1343,14 @@ static AT_PHASES: AtomicBool = AtomicBool::new(false);
 /// until the batch is made, the count at the top ([`progress`]).
 ///
 /// On a quick start ([`quick_start`]) it returns once the pipelines draws of
-/// earlier runs asked for are made ([`held_for`]); the rest of the batch is
+/// earlier runs asked for are made ([`still_preparing`]); the rest of the batch is
 /// made beside the world.
 pub fn wait_until_all_made() {
     let began = Instant::now();
     let waiting = WAITING.load(Ordering::Relaxed);
     feeder();
     AT_PHASES.store(true, Ordering::Relaxed);
-    while held_for() > 0 {
+    while still_preparing() {
         std::thread::sleep(Duration::from_millis(50));
     }
     AT_PHASES.store(false, Ordering::Relaxed);
@@ -1172,7 +1415,8 @@ pub(crate) fn presented(since: Duration) {
     }
     let d = |i: usize| now[i].saturating_sub(before[i]);
     tracing::info!(
-        "hitch: {:.0} ms between presents; title threads meanwhile: {:.0} ms (summed over threads) on {} pipelines          not made yet, {} made by them; host pipelines made meanwhile: {} from their blobs, {} compiled; {} queued",
+        graphics_preloaded_in_play = PLAY_MARKED.load(Ordering::Relaxed).min(WORLD_LOAD_MAX),
+        "hitch: {:.0} ms between presents; title threads meanwhile: {:.0} ms (summed over threads) on {} pipelines not made yet, {} made by them; host pipelines made meanwhile: {} from their blobs, {} compiled; {} queued",
         since.as_secs_f64() * 1e3,
         d(0) as f64 / 1e3,
         d(1),
@@ -1209,7 +1453,7 @@ fn progress() {
     let spawned = std::thread::Builder::new().name("yotikz-pipelines-progress".into()).spawn(|| {
         // What was finished when the batch began (all, and the wanted ones
         // since the title last waited), and since when the title's pipelines
-        // are made ([`held_for`]).
+        // are made ([`still_preparing`]).
         let mut batch_from = FINISHED.load(Ordering::Relaxed);
         let mut wanted_from = WANTED_FINISHED.load(Ordering::Relaxed);
         let mut empty_since: Option<Instant> = None;
@@ -1219,9 +1463,9 @@ fn progress() {
             let waiting = WAITING.load(Ordering::Relaxed);
             let made = FINISHED.load(Ordering::Relaxed).saturating_sub(batch_from);
             let of = made + waiting;
-            if HOLD.load(Ordering::Relaxed) && held_for() == 0 {
+            if HOLD.load(Ordering::Relaxed) && !still_preparing() {
                 let since = *empty_since.get_or_insert_with(Instant::now);
-                if LISTED_QUEUED.load(Ordering::Relaxed) && since.elapsed() >= HOLD_EMPTY {
+                if since.elapsed() >= HOLD_EMPTY {
                     HOLD.store(false, Ordering::Relaxed);
                     let [containers, container_bytes, translations, code_bytes] = super::kept();
                     tracing::info!(
@@ -1474,6 +1718,7 @@ fn burst() -> bool {
 /// GB free); under that a compile more only pushes memory to the page file and
 /// slows every one of them.
 fn memory_room() -> bool {
+    if crate::native30(){return !memory_floor()}
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     const PHYSICAL: u64 = 1536 << 20;
     const COMMIT: u64 = 2 << 30;
@@ -1493,7 +1738,7 @@ fn memory_room() -> bool {
 /// (a compile takes a processor for its whole time, and on a first start the
 /// rest is most of the 100,000).
 fn takes_background(i: usize, steady: usize) -> bool {
-    HOLD.load(Ordering::Relaxed) || AT_PHASES.load(Ordering::Relaxed) || !quick_start() || i < steady.div_ceil(2)
+    HOLD.load(Ordering::Relaxed) || AT_PHASES.load(Ordering::Relaxed) || !needed_start() || i < steady.div_ceil(2)
 }
 
 /// How many workers make pipelines: three quarters of the logical
@@ -1516,7 +1761,7 @@ fn takes_background(i: usize, steady: usize) -> bool {
 /// 12-thread PC, 9 workers making them). Returns `(steady, in all)`.
 fn worker_count() -> (usize, usize) {
     let logical = std::thread::available_parallelism().map_or(4, |n| n.get());
-    let steady = (logical * 3 / 4).clamp(2, 24);
+    let steady = workers::steady(logical,24);
     let all = logical.clamp(2, 24).max(steady);
     tracing::info!(workers = steady, while_held = all, "host pipeline workers: started");
     (steady, all)
@@ -1599,5 +1844,97 @@ fn say_drained() {
                 super::TRANSLATION_NS[1].load(Ordering::Relaxed) / 1_000_000_000,
             "host pipelines: all made"
         );
+    }
+}
+
+mod workers;
+fn memory_floor() -> bool {
+    if !workers::floor_on() {
+        return false;
+    }
+    static FLOOR: Mutex<(bool, Option<Instant>)> = Mutex::new((false, None));
+    static SAID: AtomicU64 = AtomicU64::new(0);
+    let mut floor = FLOOR.lock().unwrap_or_else(|e| e.into_inner());
+    if floor.1.is_some_and(|at| at.elapsed() < FLOOR_EVERY) {
+        return floor.0;
+    }
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    // SAFETY: plain data the call fills in.
+    let mut m: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+    m.dwLength = size_of::<MEMORYSTATUSEX>() as u32;
+    // SAFETY: a sized structure.
+    let known = unsafe { GlobalMemoryStatusEx(&mut m) } != 0;
+    if !known { return true }
+    let available=m.ullAvailPhys >> 20;
+    let margin=m.ullAvailPageFile >> 20;
+    let held = workers::floor_holds(floor.0, available, margin);
+    if held != floor.0 && SAID.fetch_add(1, Ordering::Relaxed) < 32 {
+        if held {
+            tracing::warn!(
+                available_mb = available,
+                commit_margin_mb = margin,
+                "host pipeline workers: memory low; those past the least wait before taking a pipeline \
+                 (KELVAROQ_PIPELINE_MEMORY_FLOOR)"
+            );
+        } else {
+            tracing::info!(
+                available_mb = available,
+                commit_margin_mb = margin,
+                "host pipeline workers: memory back; the workers at work grow again by the free memory"
+            );
+        }
+    }
+    *floor = (held, Some(Instant::now()));
+    held
+}
+
+const FLOOR_EVERY: Duration = Duration::from_millis(250);
+
+#[cfg(test)]
+mod native30_preload_tests {
+    use super::*;
+
+    #[test]
+    fn phase_wait_includes_listing_and_its_final_submission() {
+        let active = AtomicBool::new(false);
+        let waiting = AtomicU64::new(0);
+        assert!(!phases_pending(&active, &waiting));
+        let reader = Listing::begin(&active);
+        assert!(phases_pending(&active, &waiting));
+        waiting.store(1, Ordering::Relaxed);
+        drop(reader);
+        assert!(phases_pending(&active, &waiting));
+        waiting.store(0, Ordering::Relaxed);
+        assert!(!phases_pending(&active, &waiting));
+        let reader = Listing::begin(&active);
+        let unstarted = move || drop(reader);
+        drop(unstarted);
+        assert!(!phases_pending(&active, &waiting));
+    }
+
+    #[test]
+    fn in_play_is_a_tick_within_the_last_one_and_a_half_seconds() {
+        assert!(!in_play_at(0, 10_000), "no tick yet");
+        assert!(in_play_at(10_000, 10_000));
+        assert!(in_play_at(10_000, 11_499), "a held frame");
+        assert!(!in_play_at(10_000, 11_500), "a loading screen");
+        assert!(!in_play_at(10_000, 60_000));
+        assert!(in_play_at(10_000, 9_000), "a clock read before the tick's store");
+    }
+
+    #[test]
+    fn only_graphics_creations_in_play_are_added() {
+        assert!(queues_at_creation(true, true, false));
+        assert!(!queues_at_creation(false, true, false));
+        assert!(!queues_at_creation(true, false, false));
+        assert!(!queues_at_creation(true, true, true), "compute");
+    }
+
+    #[test]
+    fn the_world_load_marks_at_most_its_cap_and_none_when_commit_is_low() {
+        assert!(world_load_may_mark(0, false));
+        assert!(world_load_may_mark(WORLD_LOAD_MAX - 1, false));
+        assert!(!world_load_may_mark(WORLD_LOAD_MAX, false));
+        assert!(!world_load_may_mark(0, true));
     }
 }

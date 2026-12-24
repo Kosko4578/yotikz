@@ -1,3 +1,4 @@
+//! Native30 uses the Project ReVIve packed index and LZ4 codec with legacy loose reads.
 //! Compiled host pipelines kept on disk, one cached blob each.
 //!
 //! Each host pipeline's own cache, `GetCachedBlob`, is kept in a file of
@@ -292,7 +293,15 @@ fn path_of(dir: &Path, name: &str) -> PathBuf {
 /// An entry's header: [`TAG`], the blob's length (u64, little-endian) and
 /// the first 16 bytes of its blake3 hash; the blob follows.
 const TAG: &[u8; 8] = b"VICBLOB1";
+/// LZ4-block-compressed entry header (`VICBLOB2`): [`TAG_V2`], the uncompressed
+/// blob's length (u64, little-endian), and the first 16 bytes of
+/// `blake3(uncompressed_len_le || compressed)`; the LZ4 block payload follows.
+const TAG_V2: &[u8; 8] = b"VICBLOB2";
 const HEADER: usize = 8 + 8 + 16;
+/// Blobs smaller than this are stored raw (`VICBLOB1`) without compression.
+const COMPRESS_MIN_BYTES: usize = 128;
+/// Upper bound on decoded `VICBLOB2` size to guard against corrupt headers.
+const MAX_DECOMPRESSED_BYTES: usize = 512 << 20;
 
 fn header(blob: &[u8]) -> [u8; HEADER] {
     let mut header = [0u8; HEADER];
@@ -300,6 +309,80 @@ fn header(blob: &[u8]) -> [u8; HEADER] {
     header[8..16].copy_from_slice(&(blob.len() as u64).to_le_bytes());
     header[16..].copy_from_slice(&blake3::hash(blob).as_bytes()[..16]);
     header
+}
+
+fn header_v2(uncompressed_len: usize, compressed: &[u8]) -> [u8; HEADER] {
+    let mut header = [0u8; HEADER];
+    header[..8].copy_from_slice(TAG_V2);
+    header[8..16].copy_from_slice(&(uncompressed_len as u64).to_le_bytes());
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(&header[8..16]);
+    hasher.update(compressed);
+    header[16..].copy_from_slice(&hasher.finalize().as_bytes()[..16]);
+    header
+}
+
+/// Encodes `blob` as `VICBLOB2` (LZ4 block) when it shrinks the payload, or
+/// falls back to raw `VICBLOB1` for tiny or incompressible blobs.
+fn encode(blob: &[u8]) -> ([u8; HEADER], std::borrow::Cow<'_, [u8]>) {
+    if blob.len() >= COMPRESS_MIN_BYTES {
+        let compressed = lz4_flex::block::compress(blob);
+        if compressed.len() < blob.len() {
+            let hdr = header_v2(blob.len(), &compressed);
+            return (hdr, std::borrow::Cow::Owned(compressed));
+        }
+    }
+    (header(blob), std::borrow::Cow::Borrowed(blob))
+}
+
+/// Decodes either a legacy raw `VICBLOB1` entry or an LZ4 `VICBLOB2` entry.
+fn decode(bytes: &[u8]) -> Found {
+    if bytes.len() <= HEADER {
+        return Found::Damaged;
+    }
+    let payload = &bytes[HEADER..];
+    match &bytes[..8] {
+        tag if tag == TAG => {
+            let raw_len = u64::from_le_bytes(bytes[8..16].try_into().unwrap_or_default());
+            if raw_len == payload.len() as u64
+                && bytes[16..HEADER] == blake3::hash(payload).as_bytes()[..16]
+            {
+                Found::Blob(Arc::from(payload))
+            } else {
+                Found::Damaged
+            }
+        }
+        tag if tag == TAG_V2 => {
+            let raw_len = u64::from_le_bytes(bytes[8..16].try_into().unwrap_or_default());
+            let Ok(raw_len) = usize::try_from(raw_len) else {
+                return Found::Damaged;
+            };
+            if raw_len == 0 || raw_len > MAX_DECOMPRESSED_BYTES {
+                return Found::Damaged;
+            }
+            let mut hasher = blake3::Hasher::new();
+            hasher.update(&bytes[8..16]);
+            hasher.update(payload);
+            if bytes[16..HEADER] != hasher.finalize().as_bytes()[..16] {
+                return Found::Damaged;
+            }
+            match lz4_flex::block::decompress(payload, raw_len) {
+                Ok(raw) if raw.len() == raw_len => Found::Blob(Arc::from(raw)),
+                _ => Found::Damaged,
+            }
+        }
+        _ => Found::Damaged,
+    }
+}
+
+// Project ReVIve 629f4dd pack, adapted to the single Yotikz cache directory.
+mod pack;
+fn packed() -> Option<&'static pack::Pack> {
+    static PACK: OnceLock<pack::Pack> = OnceLock::new();
+    if !crate::native30(){return None}
+    if let Some(pack)=PACK.get(){return Some(pack)}
+    let path=entries()?;
+    Some(PACK.get_or_init(|| { let pack=pack::Pack::open(path); tracing::info!(path=%pack.dir().display(),"native30: packed pipeline cache"); pack }))
 }
 
 thread_local! {
@@ -356,6 +439,7 @@ fn on_disk(name: &str) -> bool {
     if QUEUED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|q| q.contains_key(name)) {
         return true;
     }
+    if let Some(pack)=packed(){return pack.on_disk(name)}
     entries().is_some_and(|dir| std::fs::metadata(path_of(&dir, name)).is_ok_and(|m| m.len() > HEADER as u64))
 }
 
@@ -377,16 +461,11 @@ fn read(name: &str) -> Found {
     let Some(dir) = entries() else { return Found::Absent };
     let _zone = yotikz_tracy::zone!("pipeline blob: read");
     let began = Instant::now();
-    let bytes = std::fs::read(path_of(&dir, name));
-    let found = match bytes {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Found::Absent,
-        Err(_) => Found::Damaged,
-        Ok(bytes) => {
-            let whole = bytes.len() >= HEADER
-                && &bytes[..8] == TAG
-                && u64::from_le_bytes(bytes[8..16].try_into().unwrap_or_default()) == (bytes.len() - HEADER) as u64
-                && bytes[16..HEADER] == blake3::hash(&bytes[HEADER..]).as_bytes()[..16];
-            if whole { Found::Blob(Arc::from(&bytes[HEADER..])) } else { Found::Damaged }
+    let found = if let Some(pack)=packed(){pack.read(name)} else {
+        match std::fs::read(path_of(&dir,name)) {
+            Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Found::Absent,
+            Err(_)=>Found::Damaged,
+            Ok(bytes)=>decode(&bytes),
         }
     };
     COUNTS.read.add(began.elapsed());
@@ -680,6 +759,7 @@ fn parse_names(text: &str, build: &str) -> (HashMap<u128, u128>, bool) {
 pub(crate) fn named_on_disk(key: &str) -> bool {
     let Ok(key) = u128::from_str_radix(key, 16) else { return false };
     let name = names(&mut NAMES.lock().unwrap_or_else(|e| e.into_inner())).known.get(&key).copied();
+    if let (Some(id),Some(pack))=(name,packed()) && pack.on_disk_bytes(&id.to_be_bytes()) {return true}
     name.is_some_and(|name| on_disk(&format!("{name:032x}")))
 }
 
@@ -775,17 +855,41 @@ fn send(job: Job) -> bool {
                 use windows::Win32::System::Threading::*;
                 let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
             }
-            for job in jobs {
+    const MAX_BATCH_ENTRIES: usize = 64;
+    const MAX_BATCH_BYTES: usize = 4 << 20;
+            let mut bufs = pack::WriteBuffers::new();
+            let mut next_job = jobs.recv().ok();
+            while let Some(job) = next_job.take() {
                 match job {
                     Job::Entry { name, blob, replace } => {
-                        write(&name, &blob, replace);
-                        forget(&name);
+                        if let Some(pack)=packed() {
+                        let mut batch = vec![(name, blob, replace)];
+                        let mut batch_bytes = batch[0].1.len();
+                        while batch.len() < MAX_BATCH_ENTRIES && batch_bytes < MAX_BATCH_BYTES {
+                            match jobs.try_recv() {
+                                Ok(Job::Entry {name,blob,replace}) => {
+                                    batch_bytes += blob.len();
+                                    batch.push((name, blob, replace));
+                                }
+                                Ok(other) => {
+                                    next_job = Some(other);
+                                    break;
+                                }
+                                Err(_) => break,
+                            }
+                        }
+                        write_batch(pack, &batch, &mut bufs);
+                        for (key,_,_) in batch {forget(&key);}
+                        } else {write(&name,&blob,replace); forget(&name);}
                     }
                     Job::Created => {
                         save_created();
                         save_names();
                         say("a save of the list");
                     }
+                }
+                if next_job.is_none() {
+                    next_job = jobs.recv().ok();
                 }
             }
         });
@@ -936,5 +1040,199 @@ mod tests {
         let (known, ours) = parse_names(text, "def");
         assert!(!ours && known.is_empty());
         assert!(!parse_names("", "abc").1);
+    }
+}
+
+#[cfg(test)]
+mod port_tests {
+use super::*;
+use std::fs;
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> Self {
+        // The clock alone is not enough: tests that start on other threads
+        // in the same tick got one folder, and the first to end deleted it
+        // under the others (a blob read back as compiled). The count makes
+        // each name this process's own.
+        static MADE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let seq = MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target")
+            .join(format!("vx-pso-test-{}-{nonce}-{seq}", std::process::id()));
+        fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+fn synthetic_pipeline_blob(len: usize) -> Vec<u8> {
+    // Mimics compiled shader/PSO binary structure: structured tables, zero
+    // padding, repeated instruction patterns, and moderate-entropy constants.
+    let mut out = Vec::with_capacity(len);
+    let mut x = 0x9e37_79b9_7f4a_7c15_u64;
+    for i in 0..len {
+        let b = match i & 0x3f {
+            0..=15 => 0,
+            16..=31 => ((i >> 6) & 0xff) as u8,
+            32..=47 => [0x44, 0x58, 0x42, 0x43, 0x01, 0x00, 0x00, 0x00][i & 7],
+            _ => {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                x as u8
+            }
+        };
+        out.push(b);
+    }
+    out
+}
+#[test]
+fn packed_container_recovers_from_torn_index_and_unindexed_data_tails() {
+    use std::io::Write;
+    let scratch = Scratch::new();
+    let dir = scratch.0.join("pack-torn");
+    let pack = pack::Pack::open(dir.clone());
+    let mut bufs = pack::WriteBuffers::new();
+    let b1 = synthetic_pipeline_blob(4096);
+    let b2 = synthetic_pipeline_blob(8192);
+    let k1 = "11111111111111111111111111111111";
+    let k2 = "22222222222222222222222222222222";
+    let k3 = "33333333333333333333333333333333";
+
+    pack.append_batch(
+        &[
+            pack::PendingWrite { name: k1, blob: &b1, pre_encoded: None, replace: false },
+            pack::PendingWrite { name: k2, blob: &b2, pre_encoded: None, replace: false },
+        ],
+        &mut bufs,
+    )
+    .unwrap();
+    drop(pack);
+
+    // Append torn junk to both pack.data and pack.index (simulating crash mid-write).
+    let data_path = dir.join(pack::DATA_FILE);
+    let index_path = dir.join(pack::INDEX_FILE);
+    let valid_data_len = fs::metadata(&data_path).unwrap().len();
+    let valid_index_len = fs::metadata(&index_path).unwrap().len();
+    fs::OpenOptions::new().append(true).open(&data_path).unwrap().write_all(&[0xDE; 137]).unwrap();
+    fs::OpenOptions::new().append(true).open(&index_path).unwrap().write_all(&[0xAD; 19]).unwrap();
+
+    // Reopen read-only: both committed blobs survive, torn tail ignored.
+    let reopened = pack::Pack::open(dir.clone());
+    assert!(matches!(reopened.read(k1), Found::Blob(ref v) if v.as_ref() == b1.as_slice()));
+    assert!(matches!(reopened.read(k2), Found::Blob(ref v) if v.as_ref() == b2.as_slice()));
+
+    // Appending a third entry truncates torn tails cleanly and commits k3.
+    let b3 = synthetic_pipeline_blob(2048);
+    reopened
+        .append_batch(&[pack::PendingWrite { name: k3, blob: &b3, pre_encoded: None, replace: false }], &mut bufs)
+        .unwrap();
+    drop(reopened);
+
+    assert!(fs::metadata(&data_path).unwrap().len() > valid_data_len);
+    assert_eq!(fs::metadata(&index_path).unwrap().len(), valid_index_len + 32);
+
+    let final_pack = pack::Pack::open(dir);
+    assert!(matches!(final_pack.read(k1), Found::Blob(ref v) if v.as_ref() == b1.as_slice()));
+    assert!(matches!(final_pack.read(k2), Found::Blob(ref v) if v.as_ref() == b2.as_slice()));
+    assert!(matches!(final_pack.read(k3), Found::Blob(ref v) if v.as_ref() == b3.as_slice()));
+}
+
+#[test]
+fn packed_container_concurrent_readers_and_writer() {
+    let scratch = Scratch::new();
+    let dir = scratch.0.join("pack-mt");
+    let pack = Arc::new(pack::Pack::open(dir.clone()));
+    let count = 128usize;
+    let keys: Vec<String> = (0..count).map(|i| format!("{i:032x}")).collect();
+    let blobs: Vec<Vec<u8>> = (0..count).map(|i| synthetic_pipeline_blob(2048 + (i * 67) % 8192)).collect();
+
+    // Seed half before starting concurrent readers + writer.
+    let mut bufs = pack::WriteBuffers::new();
+    let first_half: Vec<_> = (0..count / 2)
+        .map(|i| pack::PendingWrite { name: &keys[i], blob: &blobs[i], pre_encoded: None, replace: false })
+        .collect();
+    pack.append_batch(&first_half, &mut bufs).unwrap();
+
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            let p = pack.clone();
+            let keys = &keys;
+            let blobs = &blobs;
+            s.spawn(move || {
+                for _ in 0..4 {
+                    for i in 0..count / 2 {
+                        match p.read(&keys[i]) {
+                            Found::Blob(got) => assert_eq!(got.as_ref(), blobs[i].as_slice()),
+                            _ => panic!("expected seeded key {i} to be readable concurrently"),
+                        }
+                    }
+                }
+            });
+        }
+        let p = pack.clone();
+        let keys = &keys;
+        let blobs = &blobs;
+        s.spawn(move || {
+            let mut bufs = pack::WriteBuffers::new();
+            for chunk in (count / 2..count).collect::<Vec<_>>().chunks(8) {
+                let batch: Vec<_> = chunk
+                    .iter()
+                    .map(|&i| pack::PendingWrite { name: &keys[i], blob: &blobs[i], pre_encoded: None, replace: false })
+                    .collect();
+                p.append_batch(&batch, &mut bufs).unwrap();
+            }
+        });
+    });
+
+    for i in 0..count {
+        match pack.read(&keys[i]) {
+            Found::Blob(got) => assert_eq!(got.as_ref(), blobs[i].as_slice()),
+            _ => panic!("expected key {i} after concurrent write"),
+        }
+    }
+}
+}
+
+// Project ReVIve 629f4dd. Compression remains on the writer thread.
+/// Appends a batch of queued entries to `pack` on the writer thread.
+fn write_batch(
+    pack: &pack::Pack,
+    batch: &[(String, Arc<[u8]>, bool)],
+    bufs: &mut pack::WriteBuffers,
+) {
+    let _zone = yotikz_tracy::zone!("pipeline blob: write");
+    let began = Instant::now();
+    let entries: Vec<pack::PendingWrite<'_>> = batch
+        .iter()
+        .map(|(name, blob, replace)| pack::PendingWrite {
+            name: name.as_str(),
+            blob: blob.as_ref(),
+            pre_encoded: None,
+            replace: *replace,
+        })
+        .collect();
+    match pack.append_batch(&entries, bufs) {
+        Ok((written, bytes)) if written > 0 => {
+            COUNTS.write.add(began.elapsed());
+            COUNTS.written.fetch_add(written, Relaxed);
+            COUNTS.written_bytes.fetch_add(bytes, Relaxed);
+        }
+        Ok(_) => {}
+        Err(e) => {
+            COUNTS.write.add(began.elapsed());
+            if COUNTS.write_failed.fetch_add(batch.len() as u64, Relaxed) == 0 {
+                tracing::warn!(error = %e, dir = %pack.dir().display(), "pipeline blobs: an entry was not written");
+            }
+        }
     }
 }

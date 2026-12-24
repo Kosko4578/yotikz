@@ -1,0 +1,27 @@
+HYPERPORT | POWERED BY ZETRA
+Version 0.1.5
+License: GNU General Public License v3.0 or later (GPL-3.0-or-later)
+
+Hyperport is a unified Windows compatibility runtime (Hyperport.exe) and
+Tauri v2 desktop launcher (HyperportLauncher.exe) engineered by Zetra
+(mr-zetra) incorporating open-source GPL-3.0-or-later and MIT components:
+
+1. VODKA & VODKA RDNA (skuza-oss/vodka and contributors)
+   Primary performance, NVIDIA/AMD/Intel optimization, replacement shader
+   pipeline, Anti-Lag/FG cadence, and Streamline/DLSS/FSR/XeSS integration.
+
+2. MiniXS & MiniXS-Launcher (Androtim/MiniXS & Androtim/MiniXS-Launcher)
+   Discrete adapter heuristics, TDR diagnostics, background shader cache
+   pruning, JIT parachute exception guards, SMBIOS RAM advisor, and
+   sanitized diagnostic ZIP bundler.
+
+3. Larp & Larp-AMD (larpcity/larp)
+   Foundational Xbox/Scarlett loader, PE/HLE/D3D12 translation architecture,
+   RDNA detection, fog/water shader fixes, and Win11 IoRing DirectStorage I/O.
+
+4. Revive, Tequila, OceanDrive, MFG-Unlocker & VI-Ultrawide
+   InsertQ compatibility thunks, ultrawide HUD/FOV scaling (v0.1.11), and
+   multi-frame-generation unlock integration.
+
+Upstream copyright notices and third-party license texts are preserved in
+LICENSE, THIRD_PARTY_NOTICES.md, and third-party/.
