@@ -64,6 +64,31 @@ pub(crate) struct Shader {
     translated: OnceLock<Option<Translated>>,
     /// A pixel program's quad mask variant ([`Shader::quad_translated`]).
     quad: OnceLock<Option<Translated>>,
+    /// A vertex or mesh program's translation with the 16-bit pairs unpacked
+    /// ([`Shader::unpacked_translated`]).
+    unpacked: OnceLock<Option<Translated>>,
+    /// A pixel program's quad mask variant with the 16-bit pairs unpacked
+    /// ([`Shader::translation`] of [`Form::QuadMaskedUnpacked`]).
+    quad_unpacked: OnceLock<Option<Translated>>,
+}
+
+/// Which translation of its program a pipeline's stage runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Form {
+    /// The translation ([`Shader::translated`]).
+    Plain,
+    /// A pixel program's quad mask variant ([`Shader::quad_translated`]).
+    QuadMasked,
+    /// Its translation with the 16-bit pairs unpacked ([`Shader::unpacked_translated`]): a
+    /// vertex or mesh program's whose pipeline's pixel program is a replacement, both stages' of
+    /// a pipeline that draws rectangle lists, lines or points (`host::stage_forms`).
+    Unpacked,
+    /// A pixel program's quad mask variant with the 16-bit pairs unpacked: the quad mask variant
+    /// of a pipeline whose stages run unpacked (rectangle lists, lines or points, `host::stage_forms`).
+    /// Reached through the draw-time quad variants (`draw.rs` `quad_pipeline`: any graphics
+    /// pipeline drawn with a quad sample mask that leaves pixels out); only the creation-time
+    /// prewarm wants triangles (`GraphicsState::takes_quad_mask`).
+    QuadMaskedUnpacked,
 }
 
 impl std::fmt::Debug for Shader {
@@ -107,6 +132,8 @@ fn shader(stage: &'static str, bytes: &[u8]) -> Arc<Shader> {
                 container: bytes.to_vec(),
                 translated: OnceLock::new(),
                 quad: OnceLock::new(),
+                unpacked: OnceLock::new(),
+                quad_unpacked: OnceLock::new(),
             })
         })
         .clone()
@@ -160,6 +187,8 @@ impl Shader {
             container: self.container.clone(),
             translated,
             quad: OnceLock::new(),
+            unpacked: OnceLock::new(),
+            quad_unpacked: OnceLock::new(),
         }))
     }
 
@@ -167,10 +196,10 @@ impl Shader {
     /// translate is logged once.
     pub(crate) fn translated(&self) -> Option<&Translated> {
         timed(
-            &self.translated,
+            self.cell(Form::Plain),
             || {
                 let zone = yotikz_tracy::zone!("shader translation", "{} {}", self.stage, self.hash);
-                let mut done = translate(&self.container, false);
+                let mut done = translate(&self.container, Form::Plain);
                 drop(zone);
                 // A program that does not translate, with a replacement whose interface is made
                 // from the console layout (`shader_replace::without_translation`).
@@ -288,8 +317,14 @@ impl Shader {
     /// replacement's (a replacement has no variant): its draws with a quad
     /// sample mask are drawn whole. Each is said once.
     pub(crate) fn quad_translated(&self) -> Option<&Translated> {
+        self.quad_translated_as(Form::QuadMasked)
+    }
+
+    /// [`Shader::quad_translated`] in the form `form` ([`Form::QuadMasked`], or
+    /// [`Form::QuadMaskedUnpacked`]).
+    fn quad_translated_as(&self, form: Form) -> Option<&Translated> {
         timed(
-            &self.quad,
+            self.cell(form),
             || {
                 if self.stage != "pixel" || self.translated()?.replaced {
                     if self.stage == "pixel" {
@@ -302,7 +337,7 @@ impl Shader {
                     return None;
                 }
                 let zone = yotikz_tracy::zone!("shader translation (quad mask variant)", "{}", self.hash);
-                let done = translate(&self.container, true);
+                let done = translate(&self.container, form);
                 drop(zone);
                 match done {
                     Ok(t) => {
@@ -329,6 +364,61 @@ impl Shader {
                 }
             },
         )
+    }
+
+    /// Its translation with the 16-bit pairs unpacked (`yotikz_shader::emit::translate_unpacked`),
+    /// made on first use: what a stage runs where packed pairs would not hold (`host::stage_forms`:
+    /// the first stage beside a replaced pixel program, both stages of a rectangle list, a line or
+    /// a point list). One that does not translate is said once; such pipelines then get no host
+    /// pipeline.
+    pub(crate) fn unpacked_translated(&self) -> Option<&Translated> {
+        timed(self.cell(Form::Unpacked), || {
+            let zone = yotikz_tracy::zone!("shader translation (16-bit pairs unpacked)", "{} {}", self.stage, self.hash);
+            let done = translate(&self.container, Form::Unpacked);
+            drop(zone);
+            match done {
+                Ok(t) => {
+                    tracing::debug!(
+                        stage = self.stage,
+                        hash = %self.hash,
+                        "16-bit pairs unpacked: translated, for a pipeline whose pixel program is a replacement or \
+                         that draws rectangle lists, lines or points"
+                    );
+                    Some(t)
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        stage = self.stage,
+                        hash = %self.hash,
+                        error = %e,
+                        "16-bit pairs unpacked: does not translate, its pipelines with a replaced pixel program or of \
+                         rectangle lists, lines or points get no host pipeline"
+                    );
+                    None
+                }
+            }
+        })
+    }
+
+    /// Its program's translation in the form `form`.
+    pub(crate) fn translation(&self, form: Form) -> Option<&Translated> {
+        match form {
+            Form::Plain => self.translated(),
+            Form::QuadMasked => self.quad_translated(),
+            Form::QuadMaskedUnpacked => self.quad_translated_as(form),
+            Form::Unpacked => self.unpacked_translated(),
+        }
+    }
+
+    /// Where its translation in the form `form` is kept, made on first use: a cell of each form's
+    /// own, so a program two pipelines run in two forms gives each its own.
+    fn cell(&self, form: Form) -> &OnceLock<Option<Translated>> {
+        match form {
+            Form::Plain => &self.translated,
+            Form::QuadMasked => &self.quad,
+            Form::Unpacked => &self.unpacked,
+            Form::QuadMaskedUnpacked => &self.quad_unpacked,
+        }
     }
 }
 
@@ -405,6 +495,8 @@ pub(crate) fn quad_mask_stage(first: &Shader) -> Option<Arc<Shader>> {
         container: Vec::new(),
         translated,
         quad: OnceLock::new(),
+        unpacked: OnceLock::new(),
+        quad_unpacked: OnceLock::new(),
     }))
 }
 
@@ -421,22 +513,31 @@ fn untranslated(container: &[u8], hash: &str, stage: &str) -> Option<Translated>
     Some(native_half(host, programs))
 }
 
-/// The translation of `container`, or with `quad_masked` its quad mask variant
-/// (`yotikz_shader::emit::translate_quad_masked`).
-fn translate(container: &[u8], quad_masked: bool) -> Result<Translated, String> {
+#[cfg(test)]
+thread_local! {
+    /// For tests on this thread: [`translate`] without the probe of the host's view limit, which
+    /// makes the host (a D3D12 device); the translation takes the limit as with no device.
+    static NO_PROBE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The translation of `container` in the form `form` (`crate::shader_cache::host_shader_as`).
+fn translate(container: &[u8], form: Form) -> Result<Translated, String> {
     use yotikz_shader::{Container, FourCC};
-    // The translation depends on it (a view index past a capped heap).
-    crate::descriptor::host::probe_view_limit();
+    // The translation depends on it (a view index past a capped heap). (It makes the host: a test
+    // on a thread that says so translates without it, as with no device.)
+    #[cfg(test)]
+    let probe = !NO_PROBE.get();
+    #[cfg(not(test))]
+    let probe = true;
+    if probe {
+        crate::descriptor::host::probe_view_limit();
+    }
     let c = Container::parse(container).map_err(|e| e.to_string())?;
     let programs = match c.part(FourCC::DXIL) {
         Some(part) => yotikz_shader::native_programs(part.data).map_err(|e| e.to_string())?,
         None => Vec::new(),
     };
-    let host = if quad_masked {
-        crate::shader_cache::host_shader_quad_masked(container)?
-    } else {
-        crate::shader_cache::host_shader(container)?
-    };
+    let host = crate::shader_cache::host_shader_as(form, container)?;
     Ok(native_half(host, programs))
 }
 

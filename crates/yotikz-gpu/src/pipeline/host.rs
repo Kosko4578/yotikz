@@ -14,7 +14,8 @@ use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::core::PCSTR;
 
-use super::{Shader, Translated};
+use super::{Form, Shader, Translated};
+use yotikz_shader::emit::hpairs::Primitive;
 use crate::host::host;
 
 /// A stream's graphics state, owned (the title's stream lives only for the
@@ -352,8 +353,9 @@ pub(crate) struct Stage {
     /// (`crate::shader_replace::heap_structures`): each bind keeps what the
     /// heap's structure slots show (`crate::rt::heap_structures`).
     pub(crate) heap_structures: bool,
-    /// The stage runs its program's quad mask variant (`Shader::quad_translated`).
-    pub(crate) quad: bool,
+    /// The translation of its program it runs: its quad mask variant (`Shader::quad_translated`),
+    /// either with the 16-bit pairs unpacked ([`stage_forms`]).
+    pub(crate) form: Form,
     /// What a bind reads of the stage's program ([`Plan`]).
     pub(crate) plan: Plan,
 }
@@ -507,10 +509,67 @@ impl Plan {
     }
 }
 
+/// [`stage_forms`] for a pipeline of the graphics state `g`, by its topology type ([`primitive`]).
+pub(crate) fn forms_for(
+    first: &Translated,
+    pixel: Option<&Translated>,
+    g: Option<&GraphicsState>,
+    quad: bool,
+) -> (Form, Option<Form>) {
+    stage_forms(first, pixel, quad, primitive(g))
+}
+
+/// What a pipeline of the graphics state `g` draws, by its topology type: points (1) and lines (2)
+/// as D3D12 names them, the console's rectangle lists (19, [`RECTANGLES`]); triangles otherwise
+/// (the console's quads, 32, are drawn as triangles; without a state, none is known). A mesh
+/// pipeline draws the triangles its mesh program declares (the translator makes no other kind:
+/// `yotikz_shader` `lower.rs` `mesh_prologue`), whatever its stream names: a mesh pipeline whose
+/// state names lines or points runs both stages unpacked all the same, which costs and does not
+/// break.
+fn primitive(g: Option<&GraphicsState>) -> Primitive {
+    match g.map(|g| g.topology) {
+        Some(t) if t == D3D12_PRIMITIVE_TOPOLOGY_TYPE_POINT => Primitive::Points,
+        Some(t) if t == D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE => Primitive::Lines,
+        Some(t) if t.0 == RECTANGLES => Primitive::Rectangles,
+        _ => Primitive::Triangles,
+    }
+}
+
+/// The translation each stage of a graphics pipeline runs: (its first stage's form, its pixel
+/// stage's if it has a pixel program), from their programs' translations (the plain ones),
+/// whether the pipeline is a quad mask variant (`quad`) and what it draws (`primitive`). The
+/// 16-bit pairs run unpacked where packed ones would not hold
+/// (`yotikz_shader::emit::hpairs::unpacked_stages`): the first stage's beside a pixel program
+/// replaced by hand-written code (`crate::shader_replace`, whose signature declares them
+/// unpacked); both stages' in a rectangle list (the geometry stage makes the fourth corner from
+/// three vertices' outputs), a line or a point list (a line's third vertex, a point's second and
+/// third, are not defined). A pipeline without a pixel program (the quad mask stage made for it
+/// reads only the position) runs its first stage's as it is.
+pub(crate) fn stage_forms(
+    first: &Translated,
+    pixel: Option<&Translated>,
+    quad: bool,
+    primitive: Primitive,
+) -> (Form, Option<Form>) {
+    let (first_unpacked, pixel_unpacked) = yotikz_shader::emit::hpairs::unpacked_stages(
+        first.host.packed_outputs,
+        first.replaced,
+        pixel.map(|p| p.replaced),
+        primitive,
+    );
+    let first_form = if first_unpacked { Form::Unpacked } else { Form::Plain };
+    let pixel_form = match (quad, pixel_unpacked) {
+        (false, false) => Form::Plain,
+        (false, true) => Form::Unpacked,
+        (true, false) => Form::QuadMasked,
+        (true, true) => Form::QuadMaskedUnpacked,
+    };
+    (first_form, pixel.map(|_| pixel_form))
+}
+
 impl Stage {
     pub(crate) fn translated(&self) -> &Translated {
-        if self.quad { self.shader.quad_translated() } else { self.shader.translated() }
-            .expect("host pipelines are made from translated shaders")
+        self.shader.translation(self.form).expect("host pipelines are made from translated shaders")
     }
 }
 
@@ -593,28 +652,38 @@ impl HostPipeline {
             (true, None, Some(first)) => Some(super::quad_mask_stage(first)?),
             _ => None,
         };
-        // Each stage, and whether it runs its program's quad mask variant.
-        let stages = if let Some(cs) = compute {
-            vec![(cs, D3D12_SHADER_VISIBILITY_ALL, false)]
-        } else {
-            let first = match (mesh, find("vertex")) {
-                (Some(ms), _) => (ms, D3D12_SHADER_VISIBILITY_MESH, false),
-                (None, Some(vs)) => (vs, D3D12_SHADER_VISIBILITY_VERTEX, false),
-                (None, None) => return refuse("no vertex or mesh shader", shaders),
-            };
-            let mut stages = vec![first];
-            stages.extend(find("pixel").map(|ps| (ps, D3D12_SHADER_VISIBILITY_PIXEL, quad)));
-            stages.extend(quad_stage.as_ref().map(|ps| (ps, D3D12_SHADER_VISIBILITY_PIXEL, false)));
-            stages
-        };
         if mesh.is_some() && !host()?.mesh_shaders() {
             return refuse("the host GPU has no mesh shaders (or no shader model 6.6)", shaders);
         }
-        fn translation(s: &Shader, quad: bool) -> Option<&Translated> {
-            if quad { s.quad_translated() } else { s.translated() }
+        // Each stage, and the translation of its program it runs (`stage_forms`: unpacked 16-bit
+        // pairs for a replaced pixel program, rectangle lists, lines or points).
+        let stages = if let Some(cs) = compute {
+            vec![(cs, D3D12_SHADER_VISIBILITY_ALL, Form::Plain)]
+        } else {
+            let (first, visibility) = match (mesh, find("vertex")) {
+                (Some(ms), _) => (ms, D3D12_SHADER_VISIBILITY_MESH),
+                (None, Some(vs)) => (vs, D3D12_SHADER_VISIBILITY_VERTEX),
+                (None, None) => return refuse("no vertex or mesh shader", shaders),
+            };
+            // (the first stage's translation first, as before the forms: a pipeline whose first stage
+            // does not translate does not translate its pixel program)
+            let first_translated = first.translated()?;
+            let pixel = find("pixel");
+            let pixel_translated = match pixel {
+                Some(ps) => Some(ps.translated()?),
+                None => None,
+            };
+            let (first_form, pixel_form) = forms_for(first_translated, pixel_translated, g, quad);
+            let mut stages = vec![(first, visibility, first_form)];
+            stages.extend(pixel.zip(pixel_form).map(|(ps, form)| (ps, D3D12_SHADER_VISIBILITY_PIXEL, form)));
+            stages.extend(quad_stage.as_ref().map(|ps| (ps, D3D12_SHADER_VISIBILITY_PIXEL, Form::Plain)));
+            stages
+        };
+        fn translation(s: &Shader, form: Form) -> Option<&Translated> {
+            s.translation(form)
         }
-        for &(s, _, quad) in &stages {
-            translation(s, quad)?;
+        for &(s, _, form) in &stages {
+            translation(s, form)?;
         }
         let host = host()?;
 
@@ -625,8 +694,8 @@ impl HostPipeline {
         let mut ranges: Vec<Box<D3D12_DESCRIPTOR_RANGE1>> = Vec::new();
         let mut samplers = Vec::new();
         let mut bound = Vec::new();
-        for &(shader, visibility, quad) in &stages {
-            let translated = translation(shader, quad)?;
+        for &(shader, visibility, form) in &stages {
+            let translated = translation(shader, form)?;
             let t = &translated.host;
             let mut stage = Stage {
                 shader: shader.clone(),
@@ -637,7 +706,7 @@ impl HostPipeline {
                 walks_listed: !t.root_srvs.iter().any(|&s| yotikz_shader::emit::sites::is_rtas_slot(s))
                     && u64::from_str_radix(&shader.hash, 16).is_ok_and(yotikz_shader::emit::sites::listed),
                 heap_structures: crate::shader_replace::heap_structures(&shader.hash),
-                quad,
+                form,
                 plan: Plan::of(translated),
             };
             let dwords = t.user_data_dwords();
@@ -768,7 +837,7 @@ impl HostPipeline {
             None => Some(super::blobs::without_blob()),
         };
         let code = |i: usize| {
-            stages.get(i).and_then(|&(s, _, quad)| translation(s, quad)).map_or(
+            stages.get(i).and_then(|&(s, _, form)| translation(s, form)).map_or(
                 D3D12_SHADER_BYTECODE::default(),
                 |t| D3D12_SHADER_BYTECODE {
                     pShaderBytecode: t.host.dxil.as_ptr().cast(),
@@ -892,8 +961,8 @@ impl HostPipeline {
         // fall back on what `draw` does for rectangles.
         let mut rect_gs = None;
         if g.topology.0 == RECTANGLES {
-            let ps = stages.get(1).and_then(|&(s, _, quad)| translation(s, quad));
-            let vs = &stages[0].0.translated()?.host.dxil;
+            let ps = stages.get(1).and_then(|&(s, _, form)| translation(s, form));
+            let vs = &translation(stages[0].0, stages[0].2)?.host.dxil;
             match yotikz_shader::emit::rect_list_gs(vs, ps.map(|t| &t.host.dxil[..])) {
                 Ok(gs) => rect_gs = Some(gs),
                 Err(e) => tracing::warn!(error = %e, ?shaders, "rectangle geometry stage: not made, the draws fall back"),
@@ -1303,5 +1372,266 @@ pub(super) fn root_signature(
         let bytes =
             std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize());
         Ok((device.CreateRootSignature(0, bytes)?, bytes.to_vec()))
+    }
+}
+
+#[cfg(test)]
+mod pairs_tests {
+    use super::*;
+
+    /// A translated vertex program for [`each_stage_runs_the_form_its_pipeline_needs`]: whether its
+    /// translation exports 16-bit pairs packed, and whether its code is a replacement's.
+    fn translated(packed_outputs: bool, replaced: bool) -> super::Translated {
+        translated_as(yotikz_shader::HwStage::Vs, packed_outputs, replaced)
+    }
+
+    /// [`translated`], a program of stage `stage` (a vertex or a mesh program).
+    fn translated_as(
+        stage: yotikz_shader::HwStage,
+        packed_outputs: bool,
+        replaced: bool,
+    ) -> super::Translated {
+        super::Translated {
+            host: yotikz_shader::emit::HostShader {
+                stage,
+                dxil: Vec::new(),
+                user_data: Vec::new(),
+                samplers: Vec::new(),
+                static_samplers: Vec::new(),
+                root_cbvs: Vec::new(),
+                root_srvs: Vec::new(),
+                root_uavs: Vec::new(),
+                root_indexed_views: Vec::new(),
+                half_views: Vec::new(),
+                half_accesses: 0,
+                lds_meetings: [0; 2],
+                constant_reads: Vec::new(),
+                slot_views: Vec::new(),
+                packed_outputs,
+            },
+            used: Vec::new(),
+            stores: false,
+            stores_by_address: false,
+            stores_images: false,
+            threads: None,
+            replaced,
+        }
+    }
+
+    /// The translation each stage of a graphics pipeline runs, from its first stage's and its pixel
+    /// stage's translations (the plain ones), whether it is a quad mask variant and what it draws: the
+    /// first stage unpacked where the pixel is a replacement (its signature declares the pairs
+    /// unpacked) and the first stage packs; both unpacked (the pixel's quad mask variant too) for
+    /// rectangle lists, lines and points whose first stage packs (the geometry stage's fourth corner
+    /// would copy a packed dword; a line's third vertex and a point's second and third are not
+    /// defined); else each as it is. A pipeline without a pixel program (the quad mask stage made for
+    /// it reads only the position) runs its first stage's as it is; a replaced first stage runs its
+    /// own code, and a translated pixel beside it runs unpacked (the quad mask variant too), whether
+    /// the first stage's translation packs or not, and whether it is a vertex or a mesh program.
+    #[test]
+    fn each_stage_runs_the_form_its_pipeline_needs() {
+        use super::super::Form::{Plain, QuadMasked, QuadMaskedUnpacked, Unpacked};
+        use super::stage_forms;
+        use yotikz_shader::emit::hpairs::Primitive::{self, Lines, Points, Rectangles, Triangles};
+        let t = translated;
+        let (packs, plain, replaced, both) = (
+            t(true, false),
+            t(false, false),
+            t(false, true),
+            t(true, true),
+        );
+        // Mesh programs as first stages: one that packs, and replaced ones (packing or not).
+        let ms = |packs, replaced| translated_as(yotikz_shader::HwStage::Ms, packs, replaced);
+        let (mesh_packs, mesh_replaced, mesh_both) = (ms(true, false), ms(false, true), ms(true, true));
+        type Case<'a> = (
+            (
+                &'a super::Translated,
+                Option<&'a super::Translated>,
+                bool,
+                Primitive,
+            ),
+            (super::super::Form, Option<super::super::Form>),
+        );
+        // (first, pixel, quad, primitive) -> (first's form, pixel's form)
+        let mut cases: Vec<Case> = Vec::new();
+        for primitive in [Triangles, Rectangles, Lines, Points] {
+            let whole = primitive != Triangles;
+            let unpacked = if whole { Unpacked } else { Plain };
+            let quad_unpacked = if whole {
+                QuadMaskedUnpacked
+            } else {
+                QuadMasked
+            };
+            cases.extend([
+                (
+                    (&packs, Some(&replaced), false, primitive),
+                    (Unpacked, Some(Plain)),
+                ),
+                (
+                    (&packs, Some(&replaced), true, primitive),
+                    (Unpacked, Some(QuadMasked)),
+                ),
+                (
+                    (&packs, Some(&plain), false, primitive),
+                    (unpacked, Some(unpacked)),
+                ),
+                (
+                    (&packs, Some(&plain), true, primitive),
+                    (unpacked, Some(quad_unpacked)),
+                ),
+                ((&packs, None, false, primitive), (Plain, None)),
+                ((&packs, None, true, primitive), (Plain, None)),
+                (
+                    (&plain, Some(&replaced), false, primitive),
+                    (Plain, Some(Plain)),
+                ),
+                (
+                    (&plain, Some(&plain), false, primitive),
+                    (Plain, Some(Plain)),
+                ),
+                (
+                    (&plain, Some(&plain), true, primitive),
+                    (Plain, Some(QuadMasked)),
+                ),
+                (
+                    (&both, Some(&replaced), false, primitive),
+                    (Plain, Some(Plain)),
+                ),
+                (
+                    (&both, Some(&plain), false, primitive),
+                    (Plain, Some(Unpacked)),
+                ),
+                (
+                    (&both, Some(&plain), true, primitive),
+                    (Plain, Some(QuadMaskedUnpacked)),
+                ),
+                (
+                    (&replaced, Some(&plain), false, primitive),
+                    (Plain, Some(Unpacked)),
+                ),
+                (
+                    (&replaced, Some(&plain), true, primitive),
+                    (Plain, Some(QuadMaskedUnpacked)),
+                ),
+                (
+                    (&replaced, Some(&replaced), false, primitive),
+                    (Plain, Some(Plain)),
+                ),
+                ((&replaced, None, false, primitive), (Plain, None)),
+                (
+                    (&mesh_packs, Some(&replaced), false, primitive),
+                    (Unpacked, Some(Plain)),
+                ),
+                (
+                    (&mesh_packs, Some(&plain), false, primitive),
+                    (unpacked, Some(unpacked)),
+                ),
+                (
+                    (&mesh_replaced, Some(&plain), false, primitive),
+                    (Plain, Some(Unpacked)),
+                ),
+                (
+                    (&mesh_replaced, Some(&plain), true, primitive),
+                    (Plain, Some(QuadMaskedUnpacked)),
+                ),
+                (
+                    (&mesh_both, Some(&plain), false, primitive),
+                    (Plain, Some(Unpacked)),
+                ),
+                (
+                    (&mesh_replaced, Some(&replaced), false, primitive),
+                    (Plain, Some(Plain)),
+                ),
+            ]);
+        }
+        for ((first, pixel, quad, primitive), want) in cases {
+            let what = (
+                first.host.stage,
+                first.host.packed_outputs,
+                first.replaced,
+                pixel.map(|p| p.replaced),
+                quad,
+                primitive,
+            );
+            assert_eq!(stage_forms(first, pixel, quad, primitive), want, "{what:?}");
+        }
+    }
+
+    /// A graphics state whose topology type is `topology` (D3D12's: 1 points, 2 lines, 3 triangles, 4
+    /// patches; the console's: 19 rectangle lists, 32 quads).
+    fn state_of(topology: i32) -> GraphicsState {
+        GraphicsState {
+            topology: windows::Win32::Graphics::Direct3D12::D3D12_PRIMITIVE_TOPOLOGY_TYPE(topology),
+            ..Default::default()
+        }
+    }
+
+    /// A pipeline's stages take their forms from its graphics state's topology type: one of
+    /// rectangle lists (19), lines (2) or points (1) whose first stage packs runs both stages unpacked
+    /// (the quad mask variant's pixel too), and so does none of the others (undefined, triangles,
+    /// patches, the console's quads, which the host draws as triangles) or one without a graphics
+    /// state, which run as the quad flag alone says; beside a replaced pixel the first stage runs
+    /// unpacked whatever the type, and beside a replaced first stage the pixel; a first stage that
+    /// packs nothing runs as it is.
+    #[test]
+    fn each_topology_type_picks_the_forms_of_its_stages() {
+        use super::super::Form::{Plain, QuadMasked, QuadMaskedUnpacked, Unpacked};
+        use super::forms_for;
+        let (packs, plain, replaced) = (
+            translated(true, false),
+            translated(false, false),
+            translated(false, true),
+        );
+        for (topology, whole) in [
+            (0, false),
+            (1, true),
+            (2, true),
+            (3, false),
+            (4, false),
+            (19, true),
+            (32, false),
+        ] {
+            let g = state_of(topology);
+            let (unpacked, quad_unpacked) = if whole {
+                (Unpacked, QuadMaskedUnpacked)
+            } else {
+                (Plain, QuadMasked)
+            };
+            assert_eq!(
+                forms_for(&packs, Some(&plain), Some(&g), false),
+                (unpacked, Some(unpacked)),
+                "type {topology}"
+            );
+            assert_eq!(
+                forms_for(&packs, Some(&plain), Some(&g), true),
+                (unpacked, Some(quad_unpacked)),
+                "type {topology}, quad"
+            );
+            assert_eq!(
+                forms_for(&packs, Some(&replaced), Some(&g), false),
+                (Unpacked, Some(Plain)),
+                "type {topology}, replaced pixel"
+            );
+            assert_eq!(
+                forms_for(&replaced, Some(&plain), Some(&g), false),
+                (Plain, Some(Unpacked)),
+                "type {topology}, replaced first stage"
+            );
+            assert_eq!(
+                forms_for(&packs, None, Some(&g), false),
+                (Plain, None),
+                "type {topology}, no pixel"
+            );
+            assert_eq!(
+                forms_for(&plain, Some(&plain), Some(&g), true),
+                (Plain, Some(QuadMasked)),
+                "type {topology}, nothing packed"
+            );
+        }
+        assert_eq!(
+            forms_for(&packs, Some(&plain), None, true),
+            (Plain, Some(QuadMasked)),
+            "no graphics state"
+        );
     }
 }

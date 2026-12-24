@@ -2165,6 +2165,10 @@ fn create() -> windows::core::Result<Host> {
         crate::aftermath::initialize(&device);
         enhanced_barriers(&device)?;
         // Before any pipeline is made or loaded.
+        let nvidia = crate::native30() && crate::pipeline::sampler_order::nvidia(&device);
+        yotikz_shader::emit::set_host_nvidia(nvidia);
+        yotikz_shader::emit::hpairs::set_wine(on_wine());
+        say_half_pairs(yotikz_shader::emit::hpairs::summary());
         background_work(&device);
         // the widest wave the GPU runs: 32 (NVIDIA) gets console wave64 compute programs whose
         // cross-lane code stays in 32-lane halves translated for waves of 32. `YOTIKZ_HOST_MAX_WAVE`
@@ -12591,6 +12595,17 @@ unsafe extern "system" {
         size: usize,
         written: *mut usize,
     ) -> i32;
+}
+
+/// Logs the 16-bit pairs' start line (`yotikz_shader::emit::hpairs::summary`): a value of
+/// `YOTIKZ_HALF_PAIRS` that is no setting at warn (it takes the default, which may not be what
+/// was meant), the others at info.
+fn say_half_pairs((warn, line): (bool, String)) {
+    if warn {
+        tracing::warn!("{line}");
+    } else {
+        tracing::info!("{line}");
+    }
 }
 
 /// Whether we run under Wine (ntdll exports `wine_get_version`).

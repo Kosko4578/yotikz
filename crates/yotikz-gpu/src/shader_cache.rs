@@ -22,6 +22,8 @@ use yotikz_shader::emit::{HostShader, StaticSampler, UserData};
 use yotikz_shader::resource::RootIndexedView;
 use yotikz_shader::{HwStage, RootType};
 
+use crate::pipeline::Form;
+
 static CACHE: OnceLock<Cache> = OnceLock::new();
 static HITS: AtomicU64 = AtomicU64::new(0);
 static MISSES: AtomicU64 = AtomicU64::new(0);
@@ -85,33 +87,47 @@ pub(crate) fn build() -> &'static [u8; 32] {
         // So are the switches a translation reads: without them here a
         // run with a translator switch set is served the translations an
         // earlier run of the same executable cached with the switch unset.
-        for name in yotikz_shader::SWITCHES {
-            hash.update(name.as_bytes());
-            hash.update(b"=");
-            if let Some(value) = std::env::var_os(name) {
-                hash.update(value.as_encoded_bytes());
-            }
-            hash.update(&[0]);
-        }
+        // (`YOTIKZ_HALF_PAIRS` by the level it gives on this host: its default follows the host's card
+        // and whether it runs under Wine, known once the host is made)
+        hash.update(&switches(|name| std::env::var_os(name), yotikz_shader::emit::hpairs::default_on()));
         // And which clean-up passes ran over the translated code.
         hash.update(&yotikz_shader::emit::shader_opt().to_le_bytes());
         *hash.finalize().as_bytes()
     })
 }
 
-/// The translation of a console shader container, from the cache when
-/// there is one.
-pub(crate) fn host_shader(container: &[u8]) -> Result<HostShader, String> {
-    let translate = |c: &[u8]| yotikz_shader::emit::translate(c).map_err(|e| e.to_string());
-    translation(container, "shader.dxil", translate)
+/// The translator's switches (`yotikz_shader::SWITCHES`) as [`build`] takes them, each read by
+/// `var`, on a host where the 16-bit pairs are on by default or not (`half_pairs_on`): `NAME=` and
+/// what the key takes of its value (`yotikz_shader::switch_key`), then a 0.
+fn switches(var: impl Fn(&str) -> Option<std::ffi::OsString>, half_pairs_on: bool) -> Vec<u8> {
+    let mut out = Vec::new();
+    for name in yotikz_shader::SWITCHES {
+        out.extend(name.as_bytes());
+        out.push(b'=');
+        if let Some(value) = yotikz_shader::switch_key(name, var(name).as_deref(), half_pairs_on) {
+            out.extend(value);
+        }
+        out.push(0);
+    }
+    out
 }
 
-/// The quad mask variant of a pixel program's translation
-/// (`yotikz_shader::emit::translate_quad_masked`), from the cache when there
-/// is one: an entry of its own, beside the program's translation.
-pub(crate) fn host_shader_quad_masked(container: &[u8]) -> Result<HostShader, String> {
-    let translate = |c: &[u8]| yotikz_shader::emit::translate_quad_masked(c).map_err(|e| e.to_string());
-    translation(container, "shader-quad-mask.dxil", translate)
+type Translator = fn(&[u8]) -> Result<HostShader, yotikz_shader::ShaderError>;
+
+/// A form's cache entry name (its converter's) and its translation.
+fn converter(form: Form) -> (&'static str, Translator) {
+    use yotikz_shader::emit;
+    match form {
+        Form::Plain => ("shader.dxil", emit::translate),
+        Form::QuadMasked => ("shader-quad-mask.dxil", emit::translate_quad_masked),
+        Form::Unpacked => ("shader-unpacked.dxil", emit::translate_unpacked),
+        Form::QuadMaskedUnpacked => ("shader-quad-mask-unpacked.dxil", emit::translate_quad_masked_unpacked),
+    }
+}
+
+pub(crate) fn host_shader_as(form: Form, container: &[u8]) -> Result<HostShader, String> {
+    let (id, translate) = converter(form);
+    translation(container, id, |c| translate(c).map_err(|e| e.to_string()))
 }
 
 fn translation(
@@ -323,6 +339,7 @@ fn encode(s: &HostShader) -> Vec<u8> {
         word(&mut out, u32::from(slot));
         word(&mut out, entry);
     }
+    word(&mut out, u32::from(s.packed_outputs));
     out
 }
 
@@ -408,6 +425,11 @@ fn decode(bytes: &[u8]) -> Option<HostShader> {
     for _ in 0..n {
         slot_views.push((u8::try_from(r.word()?).ok()?, r.word()?));
     }
+    let packed_outputs = match r.word()? {
+        0 => false,
+        1 => true,
+        _ => return None,
+    };
     r.0.is_empty().then_some(HostShader {
         stage,
         dxil,
@@ -423,5 +445,113 @@ fn decode(bytes: &[u8]) -> Option<HostShader> {
         lds_meetings,
         constant_reads,
         slot_views,
+        packed_outputs,
     })
+}
+
+#[cfg(test)]
+pub(crate) fn stub_translation(tag: u8) -> HostShader {
+    HostShader {
+        stage: HwStage::Vs,
+        dxil: vec![0x44, 0x58, 0x42, 0x43, tag],
+        user_data: Vec::new(),
+        samplers: Vec::new(),
+        static_samplers: Vec::new(),
+        root_cbvs: Vec::new(),
+        root_srvs: Vec::new(),
+        root_uavs: Vec::new(),
+        root_indexed_views: Vec::new(),
+        half_views: Vec::new(),
+        half_accesses: 0,
+        lds_meetings: [0, 0],
+        constant_reads: Vec::new(),
+        slot_views: Vec::new(),
+        packed_outputs: false,
+    }
+}
+
+/// A vertex or mesh program's translation with the 16-bit pairs unpacked (for a pipeline whose
+/// pixel program is a replacement) is an entry of its own beside the program's translation and its
+/// quad mask variant: the same container, translator and rules give three entries, each served
+/// back as it was put, so a pipeline is never given the other form.
+#[cfg(test)]
+#[test]
+fn a_translation_unpacked_is_an_entry_of_its_own() {
+    let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let dir = std::env::temp_dir().join(format!("yotikz-shader-unpacked-{}-{unique}", std::process::id()));
+    let cache = Cache::open(&dir).expect("open the cache");
+    let ids = [Form::Plain, Form::QuadMasked, Form::Unpacked, Form::QuadMaskedUnpacked].map(|f| converter(f).0);
+    let look = |id: &'static str, translate: &(dyn Fn() -> HostShader + Sync)| {
+        cached(&cache, id, &[7; 32], true, false, &[0; 32], b"one producer", |_| Ok(translate())).expect("cached").dxil[4]
+    };
+    for (n, id) in ids.into_iter().enumerate() {
+        assert_eq!(look(id, &|| stub_translation(n as u8)), n as u8, "{id}: another form's entry served");
+    }
+    for (n, id) in ids.into_iter().enumerate() {
+        assert_eq!(look(id, &|| panic!("{id}: translated again")), n as u8, "{id}");
+    }
+    std::fs::remove_dir_all(dir).expect("remove the test cache");
+}
+
+/// Whether a translation exports its 16-bit pairs packed reads back from its entry as it was; an
+/// entry whose flag is neither is not read.
+#[cfg(test)]
+#[test]
+fn whether_the_outputs_are_packed_reads_back_from_an_entry() {
+    for packed in [false, true] {
+        let mut s = stub_translation(1);
+        s.packed_outputs = packed;
+        assert_eq!(decode(&encode(&s)).map(|d| d.packed_outputs), Some(packed));
+    }
+    let mut bytes = encode(&stub_translation(1));
+    let flag = bytes.len() - 4;
+    bytes[flag..].copy_from_slice(&2u32.to_le_bytes());
+    assert!(decode(&bytes).is_none(), "a flag of 2 read");
+}
+
+/// The translator's switches as the translator's identity takes them ([`switches`]): each as it is
+/// set, but `YOTIKZ_HALF_PAIRS` by the level it gives on the host (`yotikz_shader::switch_key`):
+/// `1` on and `0` off on any host; unset, a value that is no setting and one that is no UTF-8 the
+/// host's default (`half_pairs_on`, `hpairs::default_on`: on for an NVIDIA card outside Wine or
+/// Proton, off elsewhere), here taken on and off. So
+/// translations are shared by the settings that give one level, and never by two levels.
+#[cfg(test)]
+#[test]
+fn the_half_pairs_switch_keys_translations_by_its_level() {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+    let with = |name: &str, value: Option<OsString>, default_on: bool| {
+        switches(|n: &str| if n == name { value.clone() } else { None }, default_on)
+    };
+    let half = |value: Option<&str>, default_on: bool| {
+        with("YOTIKZ_HALF_PAIRS", value.map(OsString::from), default_on)
+    };
+    let on = half(Some("1"), true);
+    let off = half(Some("0"), true);
+    assert_ne!(on, off, "1 and 0");
+    for (value, default_on, want, what) in [
+        (Some("1"), false, &on, "1, default off"),
+        (Some("0"), false, &off, "0, default off"),
+        (Some(" 0 "), true, &off, "0 with spaces, default on"),
+        (None, true, &on, "unset, default on"),
+        (None, false, &off, "unset, default off"),
+        (Some("maybe"), true, &on, "no setting, default on"),
+        (Some("maybe"), false, &off, "no setting, default off"),
+        (Some("Off"), true, &off, "off, default on"),
+        (Some(" no "), true, &off, "no, default on"),
+        (Some("yes"), false, &on, "yes, default off"),
+        (Some("TRUE"), false, &on, "true, default off"),
+    ] {
+        assert_eq!(&half(value, default_on), want, "{what}");
+    }
+    // (a lone surrogate: no UTF-8, as `std::env::var` sees it, so the default)
+    let not_utf8 = || Some(OsString::from_wide(&[0xD800]));
+    assert_eq!(with("YOTIKZ_HALF_PAIRS", not_utf8(), true), on, "no UTF-8, default on");
+    assert_eq!(with("YOTIKZ_HALF_PAIRS", not_utf8(), false), off, "no UTF-8, default off");
+    // Every other switch as it is set (unset and `1` apart), whatever the default.
+    for name in yotikz_shader::SWITCHES.iter().filter(|n| **n != "YOTIKZ_HALF_PAIRS") {
+        for default_on in [true, false] {
+            assert_ne!(with(name, None, default_on), with(name, Some("1".into()), default_on), "{name}");
+        }
+    }
 }

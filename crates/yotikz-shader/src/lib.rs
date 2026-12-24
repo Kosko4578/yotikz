@@ -59,6 +59,7 @@ pub fn sources() -> &'static [&'static str] {
         include_str!("emit/counted.rs"),
         include_str!("emit/halves.rs"),
         include_str!("emit/host.rs"),
+        include_str!("emit/hpairs.rs"),
         include_str!("emit/intersect.rs"),
         include_str!("emit/lower.rs"),
         include_str!("emit/made.rs"),
@@ -97,4 +98,18 @@ pub const SWITCHES: &[&str] = &[
     "YOTIKZ_SHADER_LOOP_LIMIT",
     "YOTIKZ_SHADER_OPT",
     "YOTIKZ_TABLE_CBV",
+    "YOTIKZ_HALF_PAIRS",
 ];
+
+/// What a kept translation's key takes of switch `name` (one of [`SWITCHES`]) set to `value`, on a
+/// host where the 16-bit pairs are on by default or not (`half_pairs_on`: `emit::hpairs::default_on`):
+/// the value as it is set, but for `YOTIKZ_HALF_PAIRS` the level it gives there (`emit::hpairs`),
+/// so the values that give one level share their translations.
+pub fn switch_key(name: &str, value: Option<&std::ffi::OsStr>, half_pairs_on: bool) -> Option<Vec<u8>> {
+    if name == "YOTIKZ_HALF_PAIRS" {
+        // (a value that is no UTF-8 reads as unset, as `std::env::var` gives a run none)
+        let level = emit::hpairs::level_of(value.and_then(|v| v.to_str()), half_pairs_on);
+        return Some(format!("{level:?}").into_bytes());
+    }
+    value.map(|v| v.as_encoded_bytes().to_vec())
+}
