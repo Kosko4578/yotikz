@@ -1155,12 +1155,21 @@ fn paint_saves(c: &mut Canvas, a: &App) {
     page_heading(c, a, t("Saves"), t("Your progress, where it comes from, and the picture behind these pages."));
     let [import, folder, background] = saves_page(a.size.0);
     card(c, &th, import);
-    card_text(c, &th, import,
-        t("Bring your saves"),
-        t("From an earlier Yotikz (everything it kept: options, saves, key bindings, DLSS and FSR, caches) or from another launcher on this PC."),
-        200,
-    );
-    let label = if a.looking_for_saves { t("Looking...") } else { t("Import") };
+    let library = a.layout.here.join("save-library.enabled").is_file();
+    if library {
+        card_text(c, &th, import,
+            t("Save library"),
+            t("Switch between local save sets, copy progress from other launchers or export your active saves."),
+            200,
+        );
+    } else {
+        card_text(c, &th, import,
+            t("Bring your saves"),
+            t("From an earlier Yotikz (everything it kept: options, saves, key bindings, DLSS and FSR, caches) or from another launcher on this PC."),
+            200,
+        );
+    }
+    let label = if a.looking_for_saves { t("Looking...") } else if library { t("Manage") } else { t("Import") };
     button(c, &th, card_button(import, 0, None), label, hover == Some(Hit::ImportSaves), true);
 
     card(c, &th, folder);

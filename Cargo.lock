@@ -847,6 +847,7 @@ dependencies = [
 name = "yotikz-launcher"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "windows",
  "windows-numerics",
  "windows-sys",

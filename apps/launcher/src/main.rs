@@ -649,6 +649,22 @@ fn set_driver() {
 /// Looks for an earlier Yotikz and for other launchers' saves on a thread of its own; the window
 /// offers what it found ([`offer_saves`]).
 fn import_saves() {
+    if app(|a| a.layout.here.join("save-library.enabled").is_file()) {
+        let hwnd=WINDOW.load(Ordering::Relaxed) as HWND;
+        if app(|a| a.running || a.looking_for_saves) {
+            message(hwnd,"Close the game or wait for the save search to finish.",MB_ICONINFORMATION);
+            return;
+        }
+        let (here,id)=app(|a|(a.layout.here.clone(),a.title()));
+        let library=saves::library(&here,id);
+        let text=format!("Save library  •  {} local sets\n\nLibrary selects a copied set or restores an earlier profile. Scan PC finds other launchers and can copy them all. Export sends your active saves to another installation.\n\nClose all games first. Press Esc to cancel.",library.len());
+        match dialog(hwnd,&text,vec![("Library",IDYES),("Scan PC",IDNO),("Export",IDOK)],IDCANCEL) {
+            Some(IDYES)=>{choose_profile(hwnd,&library);return},
+            Some(IDOK)=>{export_saves(hwnd);return},
+            Some(IDNO)=>{},
+            _=>return,
+        }
+    }
     let search = app(|a| {
         if a.running {
             a.tell(Note::Warn, t("Close the game first: its saves are in use while it runs."));
@@ -665,7 +681,7 @@ fn import_saves() {
     repaint();
     let Some((here, ours, configuration)) = search else { return };
     std::thread::spawn(move || {
-        let earlier = transfer::find(&here);
+        let earlier = if here.join("save-library.enabled").is_file(){Vec::new()}else{transfer::find(&here)};
         let found = saves::find(&here, &ours, &configuration);
         app(|a| {
             a.looking_for_saves = false;
@@ -679,6 +695,33 @@ fn import_saves() {
 /// Offers to bring everything from the earlier Yotikz last used, if one was found; else, or if
 /// declined, the newest saves the search found or a folder to pick, and imports the ones chosen.
 fn offer_saves(hwnd: HWND) {
+    if app(|a| a.layout.here.join("save-library.enabled").is_file()) {
+        let (here,id,sets,running)=app(|a|(a.layout.here.clone(),a.title(),a.saves_found.take().unwrap_or_default(),a.running));
+        if running {message(hwnd,"Close the game before switching saves.",MB_ICONERROR);return}
+        let mut text=format!("{} save sets found. Copy all keeps each one separate and leaves your active profile in place.\n",sets.len());
+        for f in sets.iter().take(8) {
+            let folder=f.install();
+            text.push_str(&format!("\n{}  •  {} containers",folder.file_name().unwrap_or_default().to_string_lossy(),f.containers));
+        }
+        if sets.len()>8 {text.push_str("\nUse Review for the full list.")}
+        text.push_str("\n\nEsc cancels.");
+        match dialog(hwnd,&text,vec![("Copy all",IDYES),("Review",IDNO),("Browse",IDOK)],IDCANCEL){
+            Some(IDYES)=>match saves::collect_all(&here,&sets,id){
+                Ok((n,errors))=>{
+                    let note=format!("Copied {n} sets to Save-Library. {} skipped. {}\n\nOpen the library now?", errors.len(),errors.first().cloned().unwrap_or_default());
+                    if message(hwnd,&note,MB_ICONQUESTION)==IDYES {choose_profile(hwnd,&saves::library(&here,id));}
+                }
+                Err(e)=>{message(hwnd,&format!("{e:#}"),MB_ICONERROR);}
+            },
+            Some(IDNO)=>choose_profile(hwnd,&sets),
+            Some(IDOK)=>if let Some(dir)=pick_folder(hwnd,"Choose a save folder"){
+                if let Some(from)=saves::in_folder(&dir,&saves::configuration(id)){choose_profile(hwnd,&[from]);}
+                else {message(hwnd,"No compatible save set found.",MB_ICONERROR);}
+            },
+            _=>{}
+        }
+        return;
+    }
     let earlier = app(|a| a.earlier_found.take().unwrap_or_default());
     match offer_transfer(hwnd, &earlier, true) {
         Some(true) | None => return,
@@ -1923,5 +1966,49 @@ mod tests {
                 assert_eq!(Options::parse(&v.write_into("")).as_ref(), Ok(v));
             }
         }
+    }
+}
+
+// Reverse the existing Yotikz import routine, keeping its per-container matching and backup.
+fn export_saves(hwnd: HWND) {
+    let (ours,configuration)=app(|a|(saves::ours(&a.layout.data(),a.title()),saves::configuration(a.title())));
+    let Some(from)=saves::found(&ours) else {
+        message(hwnd,"No local saves to export.",MB_ICONERROR);
+        return;
+    };
+    let Some(picked)=pick_folder(hwnd,"Choose the destination launcher's data folder") else {return};
+    let Some(to)=saves::in_folder(&picked,&configuration) else {
+        message(hwnd,"No compatible save set found. Select a folder with existing saves.",MB_ICONERROR);
+        return;
+    };
+    let ask=format!("Copy {} containers from {} to {}? Matching saves will be replaced after backup. Close both games first.",from.containers,ours.display(),to.dir.display());
+    if message(hwnd,&ask,MB_ICONQUESTION)!=IDYES{return}
+    let (kind,note)=match saves::import(&from,&to.dir,&saves::stamp()){
+        Ok(done)=>(Note::Done,format!("Exported {} containers. Backup {}",done.containers,done.aside.map_or_else(String::new,|p|p.display().to_string()))),
+        Err(e)=>(Note::Warn,e),
+    };
+    app(|a|a.tell(kind,note));
+}
+
+fn choose_profile(hwnd:HWND,sets:&[saves::Found]){
+    if sets.is_empty(){message(hwnd,"No save sets yet. Choose Scan PC or Browse.",MB_ICONINFORMATION);return}
+    let mut i=0;
+    loop{
+        let f=&sets[i];
+        let msg=format!("Save set {} of {}  •  {} containers  •  {}\n\n{}\n\nUse set replaces this profile as a whole after backing it up. Your other launchers stay untouched. Esc cancels.",i+1,sets.len(),f.containers,saves::age(f.newest),f.dir.display());
+        match dialog(hwnd,&msg,vec![("Use set",IDYES),("Next",IDNO),("Cancel",IDCANCEL)],IDCANCEL){
+            Some(IDNO)=>{i=(i+1)%sets.len();continue}
+            Some(IDYES)=>{
+                if app(|a|a.running){return}
+                let ours=app(|a|saves::ours(&a.layout.data(),a.title()));
+                if message(hwnd,"Switch saves now? Your previous profile will appear in Library.",MB_ICONQUESTION)!=IDYES{return}
+                match saves::activate(f,&ours){
+                    Ok(n)=>{message(hwnd,&format!("Activated {n} save containers."),MB_ICONINFORMATION);}
+                    Err(e)=>{message(hwnd,&format!("Could not switch saves. {e:#}"),MB_ICONERROR);}
+                }
+            }
+            _=>{}
+        }
+        return
     }
 }

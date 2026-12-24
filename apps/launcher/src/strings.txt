@@ -3951,3 +3951,48 @@ nl framerate, upscaler, framegeneratie en geheugen in één oogopslag
 ja フレームレート、アップスケーラー、フレーム生成、メモリをひと目で
 ko 프레임 속도, 업스케일러, 프레임 생성, 메모리를 한눈에
 zh 帧率、超分、帧生成和内存一目了然
+
+= Save library
+fr Bibliothèque de sauvegardes
+de Spielstandbibliothek
+es Biblioteca de partidas
+it Raccolta di salvataggi
+pt Biblioteca de jogos salvos
+pl Biblioteka zapisów
+ru Библиотека сохранений
+uk Бібліотека збережень
+tr Kayıt kitaplığı
+nl Bibliotheek met opgeslagen spellen
+ja セーブライブラリ
+ko 저장 데이터 보관함
+zh 存档库
+
+= Switch between local save sets, copy progress from other launchers or export your active saves.
+fr Changez de jeu de sauvegardes locales, copiez votre progression depuis d’autres lanceurs ou exportez vos sauvegardes actives.
+de Wechsle zwischen lokalen Spielständen, kopiere deinen Fortschritt aus anderen Launchern oder exportiere deine aktiven Spielstände.
+es Alterna entre grupos de partidas locales, copia tu progreso desde otros lanzadores o exporta tus partidas activas.
+it Passa da un gruppo di salvataggi locali a un altro, copia i progressi da altri launcher o esporta i salvataggi attivi.
+pt Alterne entre conjuntos de jogos salvos locais, copie o progresso de outros inicializadores ou exporte os jogos salvos ativos.
+pl Przełączaj zestawy zapisów lokalnych, kopiuj postępy z innych programów uruchamiających lub eksportuj bieżące zapisy.
+ru Переключайтесь между наборами локальных сохранений, копируйте прогресс из других лаунчеров или экспортируйте текущие сохранения.
+uk Перемикайтеся між наборами локальних збережень, копіюйте прогрес з інших лаунчерів або експортуйте активні збереження.
+tr Yerel kayıt grupları arasında geçiş yapın, diğer başlatıcılardan ilerlemenizi kopyalayın veya etkin kayıtlarınızı dışa aktarın.
+nl Wissel tussen lokale sets opgeslagen spellen, kopieer voortgang uit andere launchers of exporteer je actieve opgeslagen spellen.
+ja ローカルのセーブデータの切り替え、他のランチャーからの進行状況のコピー、使用中のセーブデータの書き出しができます。
+ko 로컬 저장 데이터 세트를 전환하거나 다른 런처에서 진행 상황을 복사하거나 현재 저장 데이터를 내보냅니다.
+zh 切换本地存档组，从其他启动器复制游戏进度，或导出当前存档。
+
+= Manage
+fr Gérer
+de Verwalten
+es Gestionar
+it Gestisci
+pt Gerenciar
+pl Zarządzaj
+ru Управление
+uk Керувати
+tr Yönet
+nl Beheren
+ja 管理
+ko 관리
+zh 管理
