@@ -355,7 +355,7 @@ pub(crate) fn save() -> Option<std::io::Result<(usize, usize)>> {
 
 /// The stored containers of a file's bytes by their hash as logged, and
 /// the length up to the last whole one.
-fn parse_shaders(bytes: &[u8]) -> (HashMap<String, Vec<u8>>, u64) {
+pub(crate) fn parse_shaders(bytes: &[u8]) -> (HashMap<String, Vec<u8>>, u64) {
     let mut stored = HashMap::new();
     if !bytes.starts_with(SHADERS_TAG) {
         return (stored, 0);

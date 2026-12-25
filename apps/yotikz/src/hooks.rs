@@ -237,7 +237,7 @@ fn camera_turns(c: &yotikz_game::hooks::Capacities, base: usize) {
 }
 
 /// The budget of the block the title's back buffers are carved from, sized
-/// for this run's output where it is not 4K. `tex_backbuffers_create_q`
+/// for this run's output. `tex_backbuffers_create_q`
 /// (title+0x247AD10; once, from the render thread's device init) hands a
 /// budget by console class to an allocation hook, which takes one block of
 /// that size and carves every back buffer from it; the title then breaks
@@ -250,7 +250,8 @@ fn camera_turns(c: &yotikz_game::hooks::Capacities, base: usize) {
 /// output but 4K, at `ui_plane_size` (the display's, 4K); each is this layer's
 /// own footprint of an RGBA8 target (`yotikz_gpu` `resource.rs`
 /// `footprint`: 64 KiB tiles of 128x128). With the plane at 4K: 1920x1080
-/// 0x5200000, 2560x1440 0x5E00000, 1664x936 0x4E00000, 1280x720 0x4800000.
+/// 0x5200000, 2560x1440 0x5E00000, 1664x936 0x4E00000, 1280x720 0x4800000;
+/// 3840x2160, without one, 0x4000000.
 /// Patched now where the run's size is known (the environment), else at
 /// the title's first settings apply, which names it and comes before the
 /// device is made. A size the title does not list (the wide ones) is put in
@@ -336,11 +337,16 @@ fn patch_display_modes(modes: usize, w: u32, h: u32) {
     }
 }
 
-/// The budget for a `w` x `h` output, or `None` at 4K (the stock).
+/// The budget for a `w` x `h` output (`None` for no size). At 4K, which has no UI plane, it is the
+/// stock Series X one: a Series S's own, for 1920x1080 and its plane, is too large there, and the
+/// title broke as it started.
 fn backbuffer_budget_for(w: u32, h: u32) -> Option<u32> {
-    let (uw, uh) = yotikz_hle::settings::ui_plane_size((w, h))?;
-    let surface = |w: u32, h: u32| u64::from(w.div_ceil(128)) * u64::from(h.div_ceil(128)) * 0x10000;
-    u32::try_from((2 * surface(uw, uh) + 2 * surface(w, h)).next_multiple_of(0x20_0000)).ok()
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let surface = |(w, h): (u32, u32)| u64::from(w.div_ceil(128)) * u64::from(h.div_ceil(128)) * 0x10000;
+    let plane = yotikz_hle::settings::ui_plane_size((w, h)).map_or(0, surface);
+    u32::try_from((2 * plane + 2 * surface((w, h))).next_multiple_of(0x20_0000)).ok()
 }
 
 /// The back-buffer block's budget patched for a `w` x `h` output, once a run.
@@ -1872,6 +1878,92 @@ pub fn stream_band_choice(blake3_hex: &str, base: usize) {
     }
 }
 
+/// The title's rule for fast driving, its offsets taken to addresses.
+static SPEED_RULE: std::sync::OnceLock<yotikz_game::hooks::SpeedRule> = std::sync::OnceLock::new();
+
+/// In place of `tex_stream_band_motion_demote_q(new, old, entity)`: the
+/// band a streamed texture is asked for, given the one its distance chose
+/// and the one it has (`yotikz_game::hooks` `SpeedRule` has the title's
+/// rule).
+///
+/// The title gives up detail for speed: from 28 m/s in a road vehicle no
+/// small thing's texture, nor the ground's, becomes any finer, so all that
+/// comes into view is at its coarsest until the player slows down. That
+/// spares the console's reads; here every texture below that speed is
+/// asked for at its distance's band as it is, and what is asked for grows
+/// with the speed alone. So the band stays the distance's unless the
+/// player's settings say otherwise (`yotikz_hle::cardmem::speed_band`).
+extern "system" fn band_at_speed(new: u8, old: u8, entity: *const u8) -> u32 {
+    if new <= old {
+        return u32::from(new);
+    }
+    let Some(rule) = SPEED_RULE.get() else { return u32::from(new) };
+    // SAFETY: the title's globals, which it writes on its update thread and
+    // reads here without a lock itself.
+    let (driving, speed, least) = unsafe {
+        (
+            (rule.driving as *const u8).read_volatile(),
+            (rule.speed as *const f32).read_volatile(),
+            (rule.least as *const f32).read_volatile(),
+        )
+    };
+    if driving != 1 || !matches!(speed.partial_cmp(&least), Some(std::cmp::Ordering::Greater | std::cmp::Ordering::Equal)) {
+        return u32::from(new);
+    }
+    let titles = || {
+        // SAFETY: the title's entity, alive through its call, of which its
+        // own function reads the same field.
+        let small = entity.is_null() || unsafe { entity.add(rule.radius_at).cast::<f32>().read_unaligned() } < 7.0;
+        if small {
+            0
+        // SAFETY: as the globals above.
+        } else if unsafe { (rule.aside as *const u8).read_volatile() } != 0 {
+            1
+        } else {
+            new.min(2)
+        }
+    };
+    u32::from(yotikz_hle::cardmem::speed_band(new, speed, least, titles))
+}
+
+/// Tells the layer where the title of this build keeps its samplers' global
+/// mip bias, for its log.
+pub fn mip_bias(blake3_hex: &str, base: usize) {
+    if let Some(m) = yotikz_game::hooks::hooks(blake3_hex).and_then(|h| h.mip_counts) {
+        yotikz_hle::cardmem::mip_bias_at(base + m.mip_bias);
+    }
+}
+
+/// Replaces the title's rule for streamed textures at speed in the image at
+/// `base` ([`band_at_speed`]), if it is a build we have it for. Call before
+/// the title runs.
+pub fn speed_rule(blake3_hex: &str, base: usize) {
+    const WITHOUT: &str = "textures stay coarse while the player drives fast, as in the title";
+    let Some(rule) = yotikz_game::hooks::hooks(blake3_hex).and_then(|h| h.speed_rule) else {
+        tracing::warn!("hook: none for this build (tex_stream_band_motion_demote_q): {WITHOUT}");
+        return;
+    };
+    let f = rule.band;
+    let _ = SPEED_RULE.set(yotikz_game::hooks::SpeedRule {
+        speed: base + rule.speed,
+        least: base + rule.least,
+        driving: base + rule.driving,
+        aside: base + rule.aside,
+        ..rule
+    });
+    // SAFETY: the table is for this exact image (its hash), mapped at `base`, its entry compared by
+    // the call; the replacement has the function's signature and no title code runs yet.
+    match unsafe { yotikz_loader::replace(base + f.rva, f.entry, band_at_speed as *const () as usize) } {
+        Ok(()) => {
+            yotikz_hle::cardmem::speed_rule_placed();
+            tracing::debug!("hook: tex_stream_band_motion_demote_q at title+{:#x} replaced (textures at speed)", f.rva);
+        }
+        Err(e) => {
+            tracing::warn!("hook: tex_stream_band_motion_demote_q at title+{:#x} not replaced: {e}; {WITHOUT}", f.rva)
+        }
+    }
+}
+
 /// `frame_settings_mgr_apply` and `frame_settings_mgr_update` as they were.
 static SETTINGS_APPLY: AtomicUsize = AtomicUsize::new(0);
 #[cfg(feature = "diagnostics")]
@@ -1917,6 +2009,114 @@ extern "system" fn settings_asked(manager: usize) -> u64 {
     // SAFETY: the function as it was, with its argument.
     let original: extern "system" fn(usize) -> u64 = unsafe { std::mem::transmute(SETTINGS_ASK.load(Ordering::Acquire)) };
     original(manager)
+}
+
+/// `veh_place_take_low_q` and `veh_place_take_high_q` as they were, and where
+/// `veh_place_give_back_q` and the pointer to the nodes are.
+static PLACE_LOW: AtomicUsize = AtomicUsize::new(0);
+static PLACE_HIGH: AtomicUsize = AtomicUsize::new(0);
+static PLACE_GIVE_BACK: AtomicUsize = AtomicUsize::new(0);
+static PLACE_NODES: AtomicUsize = AtomicUsize::new(0);
+/// Times a node was asked to take a place while it held one.
+static PLACES_AGAIN: AtomicUsize = AtomicUsize::new(0);
+
+/// A node of the title's list of vehicle places
+/// (`yotikz_game::hooks::VehiclePlaces::nodes`).
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct PlaceNode {
+    /// Next and previous by address, next and previous free.
+    links: [i16; 4],
+    first: u32,
+    count: u32,
+    flags: [u8; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<PlaceNode>() == 20);
+
+/// What a node asked to take a place needs first.
+#[derive(Debug, PartialEq)]
+enum Place {
+    /// It holds none: the title's own way.
+    Take,
+    /// It holds one of the size asked, which stays: a thread that took it a
+    /// moment ago may have used its address already.
+    Keep,
+    /// It holds one of another size, given back before it takes the next.
+    GiveBack,
+}
+
+impl PlaceNode {
+    fn asked(&self, count: u32) -> Place {
+        match self.count {
+            0 if self.links[..2] == [-1, -1] => Place::Take,
+            held if held != 0 && held == count => Place::Keep,
+            _ => Place::GiveBack,
+        }
+    }
+}
+
+/// In place of `veh_place_take_low_q(node, count)`, and of
+/// `veh_place_take_high_q` with `HIGH`: a node that holds a place already
+/// keeps it, or gives it back first, so that the title's list of places
+/// stays whole ([`yotikz_game::hooks::VehiclePlaces`]).
+extern "system" fn place_taken<const HIGH: bool>(node: u16, count: u32) -> u8 {
+    // SAFETY: the title's own array, made before anything takes a place; its
+    // lock is held by both callers of either function.
+    let held = unsafe {
+        let nodes = *(PLACE_NODES.load(Ordering::Acquire) as *const *const PlaceNode);
+        nodes.add(usize::from(node)).read_unaligned()
+    };
+    let place = held.asked(count);
+    if place != Place::Take {
+        let times = PLACES_AGAIN.fetch_add(1, Ordering::Relaxed) + 1;
+        if times.is_power_of_two() {
+            tracing::info!(
+                "the title's vehicles: two of its threads prepared one at once, which now {} (time {times}; \
+                 the title's list of places would have closed on itself, and the game stood still)",
+                if place == Place::Keep { "keeps its one place" } else { "gives its first place back" }
+            );
+        }
+    }
+    match place {
+        Place::Keep => return 1,
+        Place::GiveBack => {
+            // SAFETY: the title's function, with a node of its list, under the lock.
+            let give_back: extern "system" fn(u16) = unsafe { std::mem::transmute(PLACE_GIVE_BACK.load(Ordering::Acquire)) };
+            give_back(node);
+        }
+        Place::Take => {}
+    }
+    let original = if HIGH { &PLACE_HIGH } else { &PLACE_LOW };
+    // SAFETY: the function as it was, with its arguments; its `al` is passed back.
+    let original: extern "system" fn(u16, u32) -> u8 = unsafe { std::mem::transmute(original.load(Ordering::Acquire)) };
+    original(node, count)
+}
+
+/// Keeps the title's list of vehicle places whole in the image at `base`, if
+/// it is a build we have its functions for: without this the game can stand
+/// still, most of all as the town appears and many vehicles come at once
+/// ([`yotikz_game::hooks::VehiclePlaces`]). Call before the title runs.
+pub fn vehicle_places(blake3_hex: &str, base: usize) {
+    const WITHOUT: &str = "a vehicle prepared by two threads at once can stop the game";
+    let Some(v) = yotikz_game::hooks::hooks(blake3_hex).and_then(|h| h.vehicle_places.as_ref()) else {
+        tracing::warn!("hook: none for this build (vehicle places): {WITHOUT}");
+        return;
+    };
+    PLACE_GIVE_BACK.store(base + v.give_back, Ordering::Release);
+    PLACE_NODES.store(base + v.nodes, Ordering::Release);
+    let hooks: [(&str, &yotikz_game::hooks::Function, usize, &AtomicUsize); 2] = [
+        ("veh_place_take_low_q", &v.take_low, place_taken::<false> as *const () as usize, &PLACE_LOW),
+        ("veh_place_take_high_q", &v.take_high, place_taken::<true> as *const () as usize, &PLACE_HIGH),
+    ];
+    for (name, f, hook, original) in hooks {
+        // SAFETY: the table is for this exact image (its hash), mapped at `base`, and no title
+        // code runs yet.
+        match unsafe { yotikz_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, original) } {
+            Ok(()) => tracing::debug!("hook: {name} at title+{:#x} (a vehicle holds one place)", f.rva),
+            Err(e) => tracing::warn!("hook: {name} at title+{:#x} not placed: {e}; {WITHOUT}", f.rva),
+        }
+    }
 }
 
 /// `pass_rain_collision_render_prepare_q` as it was.
@@ -2457,5 +2657,35 @@ pub fn speech(blake3_hex: &str, base: usize) {
             Ok(()) => tracing::debug!("hook: {name} at title+{:#x} (speech lines)", f.rva),
             Err(e) => tracing::warn!("hook: {name} at title+{:#x} not placed: {e} (speech lines)", f.rva),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Place, PlaceNode, backbuffer_budget_for};
+
+    /// A vehicle's node takes a place only when it holds none.
+    #[test]
+    fn a_vehicle_holds_one_place() {
+        let node = |links, count| PlaceNode { links, first: 0, count, flags: [0; 4] };
+        let none = node([-1; 4], 0);
+        assert_eq!(none.asked(88), Place::Take);
+        assert_eq!(none.asked(0), Place::Take);
+        let held = node([2801, 670, -1, -1], 88);
+        assert_eq!(held.asked(88), Place::Keep, "two threads ask the same of one vehicle");
+        assert_eq!(held.asked(120), Place::GiveBack);
+        assert_eq!(held.asked(0), Place::GiveBack);
+        let empty = node([2801, 670, -1, -1], 0);
+        assert_eq!(empty.asked(88), Place::GiveBack, "a place of no size is in the list too");
+        assert_eq!(empty.asked(0), Place::GiveBack);
+    }
+
+    /// The title breaks unless its back buffers leave under 2 MiB of their block.
+    #[test]
+    fn the_back_buffers_fill_their_block_at_every_output() {
+        let sizes = [(1280, 720), (1664, 936), (1920, 1080), (2560, 1440), (3840, 2160)];
+        let budgets = sizes.map(|(w, h)| backbuffer_budget_for(w, h).unwrap());
+        assert_eq!(budgets, [0x480_0000, 0x4E0_0000, 0x520_0000, 0x5E0_0000, 0x400_0000]);
+        assert_eq!(backbuffer_budget_for(0, 0), None, "the title's size not known yet");
     }
 }

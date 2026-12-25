@@ -22,6 +22,8 @@ use yotikz_shader::emit::{HostShader, StaticSampler, UserData};
 use yotikz_shader::resource::RootIndexedView;
 use yotikz_shader::{HwStage, RootType};
 
+mod kept;
+
 static CACHE: OnceLock<Cache> = OnceLock::new();
 static HITS: AtomicU64 = AtomicU64::new(0);
 static MISSES: AtomicU64 = AtomicU64::new(0);
@@ -41,12 +43,68 @@ pub(crate) fn counts() -> (u64, u64) {
     (HITS.load(Ordering::Relaxed), MISSES.load(Ordering::Relaxed))
 }
 
-/// What identifies this translator: the BLAKE3 of its sources
-/// (`yotikz_shader::sources`: the rules by hash are not among them, each
-/// program's key takes its own, [`cached`]), of this file (the entries' encoding), of
-/// the package version, and of the translation settings it runs with (the loop limit, the view heap's null slot and the
-/// end of the title's slots there, the clean-up passes, and every
-/// `YOTIKZ_` switch a translation reads, `yotikz_shader::SWITCHES`).
+/// What a translation is made with, but for the rules by hash (each
+/// program's key takes its own, [`cached`]): what a translator is named by
+/// ([`Made::identity`]).
+struct Made<'a> {
+    /// The translator's sources (`yotikz_shader::sources`), then this file
+    /// (the entries' encoding).
+    sources: Vec<&'a str>,
+    /// The loop limit.
+    limit: u32,
+    /// The view heap's null slot (it differs by host GPU) and the null slot
+    /// that ends the title's slots there (it follows from the host's own
+    /// regions, `descriptor/host.rs`): a translation cached with another
+    /// clamp must not be served.
+    views: [u32; 2],
+    /// Whether the host runs waves of 32 (wave64 programs are made for them
+    /// then).
+    wave32: bool,
+    /// On an AMD card only, its generation and what the translation does for
+    /// AMD (`yotikz_shader::emit::amd`, kept out of `sources`): a change
+    /// there translates again on AMD cards and nowhere else.
+    amd: Option<(u8, &'a str)>,
+    /// Every `YOTIKZ_` switch a translation reads
+    /// (`yotikz_shader::SWITCHES`): without them here a run with a
+    /// translator switch set is served the translations an earlier run of
+    /// the same executable cached with the switch unset.
+    switches: Vec<(&'a str, Option<std::ffi::OsString>)>,
+    /// Which clean-up passes ran over the translated code.
+    opt: u32,
+}
+
+impl Made<'_> {
+    /// The BLAKE3 of it all, and of the package version.
+    fn identity(&self) -> [u8; 32] {
+        let mut hash = blake3::Hasher::new();
+        for source in &self.sources {
+            hash.update(&(source.len() as u64).to_le_bytes());
+            hash.update(source.as_bytes());
+        }
+        hash.update(env!("CARGO_PKG_VERSION").as_bytes());
+        hash.update(&self.limit.to_le_bytes());
+        hash.update(&self.views[0].to_le_bytes());
+        hash.update(&self.views[1].to_le_bytes());
+        hash.update(&[u8::from(self.wave32)]);
+        if let Some((generation, source)) = self.amd {
+            hash.update(&[generation]);
+            hash.update(source.as_bytes());
+        }
+        for (name, value) in &self.switches {
+            hash.update(name.as_bytes());
+            hash.update(b"=");
+            if let Some(value) = value {
+                hash.update(value.as_encoded_bytes());
+            }
+            hash.update(&[0]);
+        }
+        hash.update(&self.opt.to_le_bytes());
+        *hash.finalize().as_bytes()
+    }
+}
+
+/// What identifies this translator ([`Made`]), or the earlier one whose code
+/// it is known to give ([`kept`]).
 pub(crate) fn build() -> &'static [u8; 32] {
     static BUILD: OnceLock<[u8; 32]> = OnceLock::new();
     BUILD.get_or_init(|| {
@@ -57,45 +115,20 @@ pub(crate) fn build() -> &'static [u8; 32] {
                 "YOTIKZ_SHADER_LOOP_LIMIT: translated loops stop sooner"
             );
         }
-        let mut hash = blake3::Hasher::new();
-        for source in yotikz_shader::sources().iter().copied().chain([include_str!("shader_cache.rs")]) {
-            hash.update(&(source.len() as u64).to_le_bytes());
-            hash.update(source.as_bytes());
-        }
-        hash.update(env!("CARGO_PKG_VERSION").as_bytes());
-        hash.update(&limit.to_le_bytes());
-        // So are the view heap's null slot (it differs by host GPU) and the
-        // null slot that ends the title's slots there (it follows from the
-        // host's own regions, `descriptor/host.rs`): a translation cached
-        // with another clamp must not be served.
+        // (The host is made by now: its view heap and its waves are known.)
         crate::descriptor::host::probe_view_limit();
-        hash.update(&yotikz_shader::emit::view_heap_limit().to_le_bytes());
-        hash.update(&yotikz_shader::emit::view_title_limit().to_le_bytes());
-        // And whether the host runs waves of 32 (wave64 programs are made
-        // for them then): known once the host is made, as it is now.
-        hash.update(&[u8::from(yotikz_shader::emit::host_uses_wave32())]);
-        // And, on an AMD card only, its generation and what the translation does for AMD
-        // (`yotikz_shader::emit::amd`, kept out of `sources`): a change there translates again
-        // on AMD cards and nowhere else.
         let amd = yotikz_shader::emit::amd::host();
-        if amd != yotikz_shader::emit::amd::Generation::NotAmd {
-            hash.update(&[amd as u8]);
-            hash.update(yotikz_shader::emit::amd::source().as_bytes());
-        }
-        // So are the switches a translation reads: without them here a
-        // run with a translator switch set is served the translations an
-        // earlier run of the same executable cached with the switch unset.
-        for name in yotikz_shader::SWITCHES {
-            hash.update(name.as_bytes());
-            hash.update(b"=");
-            if let Some(value) = std::env::var_os(name) {
-                hash.update(value.as_encoded_bytes());
-            }
-            hash.update(&[0]);
-        }
-        // And which clean-up passes ran over the translated code.
-        hash.update(&yotikz_shader::emit::shader_opt().to_le_bytes());
-        *hash.finalize().as_bytes()
+        let made = Made {
+            sources: yotikz_shader::sources().iter().copied().chain([include_str!("shader_cache.rs")]).collect(),
+            limit,
+            views: [yotikz_shader::emit::view_heap_limit(), yotikz_shader::emit::view_title_limit()],
+            wave32: yotikz_shader::emit::host_uses_wave32(),
+            amd: (amd != yotikz_shader::emit::amd::Generation::NotAmd)
+                .then(|| (amd as u8, yotikz_shader::emit::amd::source())),
+            switches: yotikz_shader::SWITCHES.iter().map(|&name| (name, std::env::var_os(name))).collect(),
+            opt: yotikz_shader::emit::shader_opt(),
+        };
+        kept::earlier(made.identity())
     })
 }
 

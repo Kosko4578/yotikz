@@ -2013,12 +2013,13 @@ pub fn on_report(report: fn()) {
 }
 
 /// What the runtime prints with each report in every build, release too
-/// (`yotikz-hle` gameinput's line).
-static ON_EVERY_REPORT: OnceLock<fn()> = OnceLock::new();
+/// (`yotikz-hle`: gameinput's line, the storage module's), in the order
+/// they were added.
+static ON_EVERY_REPORT: Mutex<Vec<fn()>> = Mutex::new(Vec::new());
 
-/// Sets what the runtime prints with each report, in every build.
+/// Adds to what the runtime prints with each report, in every build.
 pub fn on_every_report(report: fn()) {
-    let _ = ON_EVERY_REPORT.set(report);
+    ON_EVERY_REPORT.lock().unwrap_or_else(|e| e.into_inner()).push(report);
 }
 
 /// What each of the layer's threads that does a frame's work beside the
@@ -2222,6 +2223,7 @@ fn create() -> windows::core::Result<Host> {
         // for AMD's cards follows their generation (`yotikz_shader::emit::amd`).
         if let Some(desc) = adapter.as_ref().and_then(|a| a.GetDesc1().ok()) {
             yotikz_shader::emit::amd::set_host_gpu(desc.VendorId, desc.DeviceId);
+            crate::dlss::set_card(desc.VendorId, desc.DeviceId);
             tracing::info!(
                 vendor = format_args!("{:#06x}", desc.VendorId),
                 device = format_args!("{:#06x}", desc.DeviceId),
@@ -13302,7 +13304,10 @@ impl Meter {
             crate::bus::report(frames);
             crate::switches::report(frames);
             crate::cardzones::report();
-            if let Some(report) = ON_EVERY_REPORT.get() {
+            crate::cardmem::speed_report();
+            crate::cardmem::mip_bias_report();
+            let reports = ON_EVERY_REPORT.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            for report in reports {
                 report();
             }
             #[cfg(feature = "diagnostics")]

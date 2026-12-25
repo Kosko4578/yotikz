@@ -11,8 +11,8 @@
 //!
 //! An import puts each container the other install has in place of this one's of the same name,
 //! whole (the versions of two installs do not mix: the layer keeps the highest and drops the
-//! rest), and keeps the containers it does not have. This install's saves as they were are first
-//! copied aside, beside them (`saves-before-import-<date>`).
+//! rest), and keeps the containers it does not have. It is made on a copy of this install's saves,
+//! which then takes their place, those before kept ([`crate::library::change`]).
 
 use crate::find::{Limits, SKIPPED, fixed_drives};
 use std::collections::{HashMap, VecDeque};
@@ -34,9 +34,14 @@ pub fn configuration(id: u32) -> String {
     format!("00000000-0000-0000-0000-0000{id:08x}")
 }
 
+/// The folder of the containers of the title `id` in a folder of saves.
+pub fn inside(saves: &Path, id: u32) -> PathBuf {
+    saves.join(PLAYER).join(configuration(id))
+}
+
 /// This install's folder for the saves of the title `id`, in its data folder `data`.
 pub fn ours(data: &Path, id: u32) -> PathBuf {
-    data.join(format!("{id:08X}")).join("saves").join(PLAYER).join(configuration(id))
+    inside(&crate::library::in_use(data, id), id)
 }
 
 /// Saves of another install: its configuration folder.
@@ -168,7 +173,7 @@ fn walk(root: &Path, depth: u32, configuration: &str, opened: &mut usize, starte
 /// The name of the container in folder `dir`: its newest version's manifest's (the versioned
 /// layout, a folder named `<name>~<hash>`), else its folder's name decoded (the older layout);
 /// none for a folder of neither, or one the layer is deleting (`.gone`).
-fn container_name(dir: &Path) -> Option<String> {
+pub fn container_name(dir: &Path) -> Option<String> {
     let folder = dir.file_name()?.to_str()?;
     if !dir.is_dir() || folder.ends_with(".gone") {
         return None;
@@ -209,28 +214,26 @@ fn decode(file: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-/// What an import did: the containers copied, and where this install's saves were put aside.
-pub struct Imported {
-    pub containers: usize,
-    pub aside: Option<PathBuf>,
-}
-
-/// Copies the containers of `from` into `ours` (this install's configuration folder), each in
-/// place of this one's of the same name; this install's whole `saves` folder first copied aside,
-/// stamped `stamp`.
-pub fn import(from: &Found, ours: &Path, stamp: &str) -> Result<Imported, String> {
+/// Puts the containers of `from` in place of this install's of the same name (the title `id`'s, in
+/// the install at `here`), its saves as they were kept first, dated `stamp`: how many.
+pub fn import(from: &Found, here: &Path, id: u32, stamp: &str) -> Result<usize, String> {
     let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-    if real(&from.dir) == real(ours) {
+    let data = here.join("data");
+    if real(&from.dir) == real(&ours(&data, id)) {
         return Err("those are this install's own saves".to_owned());
     }
-    let saves = ours.ancestors().nth(2).ok_or("this install's saves folder is not known")?;
-    let aside = if newest(saves) > SystemTime::UNIX_EPOCH {
-        let aside = saves.with_file_name(format!("saves-before-import-{stamp}"));
-        copy(saves, &aside).map_err(|e| format!("this install's saves could not be copied aside to {}: {e}", aside.display()))?;
-        Some(aside)
-    } else {
-        None
-    };
+    let mut containers = 0;
+    crate::library::change(here, id, stamp, |next| {
+        crate::library::copy(&crate::library::in_use(&data, id), next)?;
+        containers = import_into(from, &inside(next, id))?;
+        Ok(())
+    })?;
+    Ok(containers)
+}
+
+/// Copies the containers of `from` into `ours`, each in place of the one there of the same name:
+/// how many.
+fn import_into(from: &Found, ours: &Path) -> Result<usize, String> {
     std::fs::create_dir_all(ours).map_err(|e| format!("{} could not be made: {e}", ours.display()))?;
     let mut mine: HashMap<String, PathBuf> = HashMap::new();
     for entry in std::fs::read_dir(ours).map_err(|e| format!("{}: {e}", ours.display()))?.flatten() {
@@ -252,7 +255,7 @@ pub fn import(from: &Found, ours: &Path, stamp: &str) -> Result<Imported, String
         copy(&entry.path(), &to).map_err(|e| format!("{name} could not be copied: {e}"))?;
         containers += 1;
     }
-    Ok(Imported { containers, aside })
+    Ok(containers)
 }
 
 /// Copies folder `from` to `to` with all it holds, but a version the layer had not finished
@@ -270,6 +273,47 @@ fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// The day and the time `written` was, in this PC's own time: "today 10:43", "yesterday 21:05",
+/// then the date as Windows writes it.
+pub fn when(written: SystemTime) -> String {
+    use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
+    use windows_sys::Win32::Globalization::{DATE_SHORTDATE, GetDateFormatEx, GetTimeFormatEx, TIME_NOSECONDS};
+    use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
+    /// From 1601, where Windows counts from, to 1970, in its steps of 100 nanoseconds.
+    const TO_1970: u64 = 116_444_736_000_000_000;
+    let local = |at: SystemTime| -> SYSTEMTIME {
+        let steps = TO_1970 + at.duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64 / 100);
+        let file = FILETIME { dwLowDateTime: steps as u32, dwHighDateTime: (steps >> 32) as u32 };
+        // SAFETY: plain structures of ours, which the calls read and fill.
+        unsafe {
+            let (mut world, mut here) = (std::mem::zeroed(), std::mem::zeroed());
+            FileTimeToSystemTime(&file, &mut world);
+            SystemTimeToTzSpecificLocalTime(std::ptr::null(), &world, &mut here);
+            here
+        }
+    };
+    let day = |t: &SYSTEMTIME| (t.wYear, t.wMonth, t.wDay);
+    let at = local(written);
+    let mut text = [0u16; 64];
+    let read = |text: &[u16], len: i32| String::from_utf16_lossy(&text[..(len - 1).max(0) as usize]);
+    // SAFETY: a structure and a buffer of ours, its length given.
+    let time = unsafe { GetTimeFormatEx(std::ptr::null(), TIME_NOSECONDS, &at, std::ptr::null(), text.as_mut_ptr(), text.len() as i32) };
+    let time = read(&text, time);
+    let now = SystemTime::now();
+    let date = if day(&at) == day(&local(now)) {
+        crate::lang::t("today").to_owned()
+    } else if day(&at) == day(&local(now - Duration::from_secs(86_400))) {
+        crate::lang::t("yesterday").to_owned()
+    } else {
+        // SAFETY: as above.
+        let len = unsafe {
+            GetDateFormatEx(std::ptr::null(), DATE_SHORTDATE, &at, std::ptr::null(), text.as_mut_ptr(), text.len() as i32, std::ptr::null())
+        };
+        read(&text, len)
+    };
+    format!("{date} {time}")
 }
 
 /// How long ago `written` was, in words.
@@ -329,7 +373,8 @@ mod tests {
         // The older layout: a folder per container named by its name, a file per blob.
         std::fs::create_dir_all(other.join("Player")).unwrap();
         std::fs::write(other.join("Player").join("blob"), b"player").unwrap();
-        let mine = ours(&root.join("yotikz").join("data"), ID);
+        let here = root.join("yotikz");
+        let mine = ours(&here.join("data"), ID);
         container(&mine, "SARC0015~f3ad35e1a05a7da0", "SARC0015", 67, b"older");
         container(&mine, "Player~333dc56ddffd8ea0", "Player", 40, b"older player");
         container(&mine, "SARC0016~0000000000000000", "SARC0016", 3, b"a slot the other has not");
@@ -337,8 +382,7 @@ mod tests {
         let found = in_folder(&root.join("larp"), &configuration(ID)).expect("the other install's saves");
         assert_eq!(found.containers, 2);
         assert_eq!(found.install(), root.join("larp"));
-        let done = import(&found, &mine, "2026-12-11-0300").unwrap();
-        assert_eq!(done.containers, 2);
+        assert_eq!(import(&found, &here, ID, "2026-12-11-0300"), Ok(2));
 
         let sarc = mine.join("SARC0015~f3ad35e1a05a7da0");
         assert!(!sarc.join("v67").exists(), "this install's version goes, or the layer would keep the highest");
@@ -346,9 +390,10 @@ mod tests {
         assert!(!mine.join("Player~333dc56ddffd8ea0").exists(), "the same container in the older layout replaces it");
         assert_eq!(std::fs::read(mine.join("Player").join("blob")).unwrap(), b"player");
         assert!(mine.join("SARC0016~0000000000000000").join("v3").exists(), "a container the other has not stays");
-        let aside = done.aside.expect("this install's saves put aside");
-        assert!(aside.ends_with("saves-before-import-2026-12-11-0300"));
-        assert!(aside.join(PLAYER).join(configuration(ID)).join("SARC0015~f3ad35e1a05a7da0").join("v67").exists());
+        let kept = crate::library::list(&here, ID);
+        assert_eq!(kept.len(), 1, "this install's saves as they were");
+        assert!(kept[0].saves.ends_with("2026-12-11-0300-change"));
+        assert!(inside(&kept[0].saves, ID).join("SARC0015~f3ad35e1a05a7da0").join("v67").exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -358,7 +403,7 @@ mod tests {
         let mine = ours(&root.join("data"), ID);
         container(&mine, "SARC0015~f3ad35e1a05a7da0", "SARC0015", 1, b"mine");
         let found = in_folder(&root, &configuration(ID)).unwrap();
-        assert!(import(&found, &mine, "x").is_err());
+        assert!(import(&found, &root, ID, "x").is_err());
         assert!(mine.join("SARC0015~f3ad35e1a05a7da0").join("v1").exists());
         let _ = std::fs::remove_dir_all(&root);
     }

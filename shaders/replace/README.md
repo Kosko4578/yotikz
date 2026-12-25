@@ -87,6 +87,12 @@ A dword not in the list is not filled. Constant numbers: `yotikz_shader::emit::U
   606,783 in a heap of 1,000,000 views) at the byte offset `e << 4`; otherwise at byte 0 of the raw view at
   heap slot `e`. A constant view the program picks from the heap by an index it computes is a constant buffer
   view at that slot, as before.
+  A program in `by_hash::WINDOWS` (`crates/yotikz-shader/src/emit/by_hash/windows.rs`) may read them through the
+  card's constant cache instead, which is faster where a program reads many: the same heap is shown again as
+  constant buffers of 64 KiB, one each 32 KiB, from slot `windows_slot` on (606,785), so with the top bit set and
+  `u` the dword's low 31 bits, row `r` of the view is row `(u & 2047) + r` of the buffer at slot `606785 + (u >> 11)`;
+  otherwise the view's constants are a constant buffer view at slot `e + 1` (`constants()` in
+  `final_picture.hlsli`). For a program outside that list slot `e + 1` holds something else.
 - **A sampler table** keeps the title's descriptor order: the descriptor at byte `o` of the table is at
   index `o / 16`, so `ud[...]` divided by 16, plus the descriptor's place in the table.
 - **An index the program computes** into the view heap (a descriptor index read from memory, root type

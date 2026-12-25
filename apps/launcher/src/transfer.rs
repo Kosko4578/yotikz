@@ -1,12 +1,12 @@
 //! Transfer from an earlier Yotikz: what an older install of this launcher kept, brought into this
 //! one in one go, so a new version unpacked into a folder of its own starts where the old one
-//! was. Its options (`options.ini`), key bindings (`bindings.ini`) and background picture are
-//! copied, its mods too where this install has none by their name; its data (the saves, the game's
-//! settings, its storage) copied in place of this one's;
-//! the upscaling libraries it downloaded (`bin\dlss`, `bin\fsr`, `bin\streamline`) copied where
-//! this install has none, DLSS's and FSR's checked by their SHA-256; and its caches moved, not
-//! copied, where both folders are on one drive (gigabytes: the translated shaders, the compiled
-//! pipelines and the decompressed game files, which a first start otherwise makes again).
+//! was. Its options (`options.ini`), key bindings (`bindings.ini`, but where the player has set
+//! this install's) and background picture are copied, its mods too where this install has none by
+//! their name; its data (the saves, the game's settings, its storage) copied in place of this
+//! one's; the upscaling libraries it downloaded (`bin\dlss`, `bin\fsr`, `bin\streamline`) copied
+//! where this install has none, DLSS's and FSR's checked by their SHA-256; and its caches moved,
+//! not copied, where both folders are on one drive (gigabytes: the translated shaders, the
+//! compiled pipelines and the decompressed game files, which a first start otherwise makes again).
 //!
 //! An earlier install is a folder with the launcher's program (`Yotikz.exe`), the layer's
 //! (`bin\yotikz.exe`) and an `options.ini` or a `data` folder, other than this one. This
@@ -54,9 +54,19 @@ fn used(dir: &Path) -> SystemTime {
 
 /// The save files of a data folder (those under a title's `saves`), by their path in it.
 fn save_files(data: &Path) -> Vec<PathBuf> {
+    files_of_titles(data, |folder| folder == "saves")
+}
+
+/// The files of the folders of each title in `data` that `which` takes by their names, by their
+/// path in `data`.
+fn files_of_titles(data: &Path, which: impl Fn(&str) -> bool) -> Vec<PathBuf> {
     let mut all = Vec::new();
     for title in std::fs::read_dir(data).into_iter().flatten().flatten() {
-        files_below(&title.path().join("saves"), &mut all);
+        for folder in std::fs::read_dir(title.path()).into_iter().flatten().flatten() {
+            if which(&folder.file_name().to_string_lossy()) {
+                files_below(&folder.path(), &mut all);
+            }
+        }
     }
     all.into_iter().filter_map(|f| f.strip_prefix(data).ok().map(Path::to_path_buf)).collect()
 }
@@ -180,9 +190,18 @@ pub fn transfer(from: &Path, here: &Path, stamp: &str) -> Result<Done, String> {
             Err(why) => done.skipped.push(format!("options.ini ({why})")),
         }
     }
-    if from.join("bindings.ini").is_file() {
-        std::fs::copy(from.join("bindings.ini"), here.join("bindings.ini")).map_err(|e| format!("bindings.ini could not be copied: {e}"))?;
-        done.bindings = true;
+    // Key bindings: but the player's own here stay (an old copy of the folder found by an import
+    // took the place of keys just set).
+    let (old_keys, keys) = (from.join("bindings.ini"), here.join("bindings.ini"));
+    if old_keys.is_file() {
+        if keys.is_file() && !crate::play::untouched_bindings(&keys) {
+            if !same_file(&old_keys, &keys) {
+                done.skipped.push("bindings.ini (this one's own are kept)".to_owned());
+            }
+        } else {
+            std::fs::copy(&old_keys, &keys).map_err(|e| format!("bindings.ini could not be copied: {e}"))?;
+            done.bindings = true;
+        }
     }
     // The launcher's own preferences, with the options (an earlier launcher may have none).
     let prefs = crate::prefs::file(from);
@@ -316,9 +335,10 @@ pub fn may_retire(old: &Path, here: &Path) -> bool {
     is_install(old) && !link && !other_programs && !a.starts_with(&b) && !b.starts_with(&a) && !old.join(".git").exists()
 }
 
-/// Whether every save file of data folder `from` is in `to`, byte for byte.
+/// Whether every save file of data folder `from`, those kept beside the saves too
+/// ([`crate::library`]), is in `to`, byte for byte.
 fn saves_are_in(from: &Path, to: &Path) -> bool {
-    save_files(from).iter().all(|f| same_file(&from.join(f), &to.join(f)))
+    files_of_titles(from, |folder| folder.starts_with("saves")).iter().all(|f| same_file(&from.join(f), &to.join(f)))
 }
 
 fn same_file(a: &Path, b: &Path) -> bool {
@@ -477,6 +497,24 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    #[test]
+    fn keys_set_here_are_not_replaced() {
+        let root = scratch("keys");
+        let (old, new) = (root.join("copy"), root.join("Yotikz"));
+        install(&old);
+        install(&new);
+        write(&old.join("bindings.ini"), "A = Space\n");
+        write(&new.join("bindings.ini"), "A = Enter\n");
+        let done = transfer(&old, &new, "a").unwrap();
+        assert!(!done.bindings && done.skipped.len() == 1, "{done:?}");
+        assert_eq!(std::fs::read_to_string(new.join("bindings.ini")).unwrap(), "A = Enter\n");
+        std::fs::remove_file(new.join("bindings.ini")).unwrap();
+        crate::play::make_bindings(&new.join("bindings.ini")).unwrap();
+        assert!(transfer(&old, &new, "b").unwrap().bindings, "those the launcher wrote are");
+        assert_eq!(std::fs::read_to_string(new.join("bindings.ini")).unwrap(), "A = Space\n");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     const SAVE: [&str; 5] = ["7952987A", "saves", "u", "c", "0"];
 
     fn save(data: &Path) -> PathBuf {
@@ -519,6 +557,22 @@ mod tests {
         assert_eq!(std::fs::read_to_string(save(&new.join("data"))).unwrap(), "played in the new one");
         assert_eq!(std::fs::read_to_string(save(&new.join(OLD_SAVES).join("Yotikz-4.0").join("data"))).unwrap(), "played in the old one");
         assert!(old.join("notes.txt").is_file() && !old.join("Yotikz.exe").exists() && !old.join("data").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn copies_kept_that_were_not_brought_are_kept_aside() {
+        let root = scratch("copies");
+        let (old, new) = (root.join("Yotikz-4.3"), root.join("Yotikz-4.4"));
+        install(&old);
+        install(&new);
+        write(&save(&old.join("data")), "the same");
+        write(&save(&new.join("data")), "the same");
+        let copy = ["7952987A", "saves-kept", "2026-12-24-1000-asked", "u", "c", "0"].iter().fold(PathBuf::from("data"), |p, n| p.join(n));
+        write(&old.join(&copy), "kept there");
+        retire(&old, &new).unwrap();
+        assert!(!old.exists());
+        assert_eq!(std::fs::read_to_string(new.join(OLD_SAVES).join("Yotikz-4.3").join(&copy)).unwrap(), "kept there");
         let _ = std::fs::remove_dir_all(&root);
     }
 

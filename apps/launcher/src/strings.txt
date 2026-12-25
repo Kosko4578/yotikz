@@ -4,6 +4,66 @@
 
 # --- What is new (intro.rs) -----------------------------------------------------------------------
 
+= A sharper picture
+fr Une image plus nette
+de Ein schärferes Bild
+es Una imagen más nítida
+it Un'immagine più nitida
+pt Uma imagem mais nítida
+pl Ostrzejszy obraz
+ru Более чёткая картинка
+uk Чіткіша картинка
+tr Daha net görüntü
+nl Een scherper beeld
+ja より鮮明な映像
+ko 더 선명한 화면
+zh 更清晰的画面
+
+= rebuilt at your screen's own size, with less grain
+fr refaite à la taille de votre écran, avec moins de grain
+de in der Größe deines Bildschirms, mit weniger Rauschen
+es a la resolución de tu pantalla y con menos grano
+it alla risoluzione del tuo schermo, con meno grana
+pt na resolução da sua tela, com menos granulação
+pl w rozdzielczości twojego ekranu, z mniejszym ziarnem
+ru в разрешении вашего экрана, с меньшим зерном
+uk у роздільній здатності вашого екрана, з меншим зерном
+tr ekranınızın kendi boyutunda, daha az grenli
+nl op het formaat van je scherm, met minder ruis
+ja 画面と同じ解像度で、ざらつきも少なく
+ko 화면과 같은 해상도로, 노이즈는 더 적게
+zh 按屏幕原生分辨率重建，颗粒更少
+
+= Settings that fit your PC
+fr Des réglages adaptés à votre PC
+de Einstellungen, die zu deinem PC passen
+es Ajustes a la medida de tu PC
+it Impostazioni adatte al tuo PC
+pt Configurações na medida do seu PC
+pl Ustawienia dopasowane do twojego PC
+ru Настройки, подходящие вашему ПК
+uk Налаштування, що пасують вашому ПК
+tr Bilgisayarınıza uyan ayarlar
+nl Instellingen die bij je pc passen
+ja PC に合った設定
+ko PC에 맞는 설정
+zh 适合你电脑的设置
+
+= from its card's real speed, in the Settings tab
+fr d'après la vraie puissance de sa carte, onglet Paramètres
+de nach dem echten Tempo der Karte, im Reiter Einstellungen
+es según la potencia real de su tarjeta, en Ajustes
+it dalla vera potenza della scheda, nella scheda Impostazioni
+pt pela potência real da placa, na aba Configurações
+pl według prawdziwej szybkości karty, w zakładce Ustawienia
+ru по реальной скорости видеокарты, вкладка «Настройки»
+uk за реальною швидкістю відеокарти, вкладка «Налаштування»
+tr kartın gerçek hızına göre, Ayarlar sekmesinde
+nl naar de echte snelheid van de kaart, op het tabblad Instellingen
+ja カードの実際の速さから。設定タブで
+ko 그래픽 카드의 실제 성능에 맞춰, 설정 탭에서
+zh 依据显卡的实际性能，在“设置”标签页
+
 # --- Tabs and sidebar ---------------------------------------------------------------------------
 
 = Play
@@ -84,12 +144,12 @@ zh 多人游戏
 = Report an issue
 fr Signaler un problème
 de Problem melden
-es Informar de un problema
+es Reportar un problema
 it Segnala un problema
 pt Relatar um problema
 pl Zgłoś problem
-ru Сообщить о проблеме
-uk Повідомити про проблему
+ru Отчёт о проблеме
+uk Звіт про проблему
 tr Sorun bildir
 nl Probleem melden
 ja 問題を報告
@@ -563,6 +623,21 @@ ja NVIDIA カードではありません: 設定不要
 ko NVIDIA 카드가 아님: 설정할 것 없음
 zh 不是 NVIDIA 显卡：无需设置
 
+= LIGHT
+fr LÉGER
+de LEICHT
+es LIGERO
+it LEGGERO
+pt LEVE
+pl LEKKIE
+ru ЛЁГКИЕ
+uk ЛЕГКІ
+tr HAFİF
+nl LICHT
+ja 軽量
+ko 가벼움
+zh 轻量
+
 = MEDIUM
 fr MOYEN
 de MITTEL
@@ -593,7 +668,97 @@ ja 高
 ko 높음
 zh 高
 
+= ULTRA
+fr ULTRA
+de ULTRA
+es ULTRA
+it ULTRA
+pt ULTRA
+pl ULTRA
+ru УЛЬТРА
+uk УЛЬТРА
+tr ULTRA
+nl ULTRA
+ja 最高
+ko 울트라
+zh 极高
+
 # --- Settings -------------------------------------------------------------------------------------
+
+= Automatic settings
+fr Réglages automatiques
+de Automatische Einstellungen
+es Ajustes automáticos
+it Impostazioni automatiche
+pt Configurações automáticas
+pl Ustawienia automatyczne
+ru Автоматические настройки
+uk Автоматичні налаштування
+tr Otomatik ayarlar
+nl Automatische instellingen
+ja 自動設定
+ko 자동 설정
+zh 自动设置
+
+= Put the automatic settings in?\n\nThey are made for this PC ({0}): level {1}.\n\nThey replace the console, the frame rate, the output size and the graphics settings you chose. Those are kept beside the new ones, in settings-before-automatic.ini. Your saves and keys do not change.
+fr Mettre les réglages automatiques ?\n\nIls sont faits pour ce PC ({0}) : niveau {1}.\n\nIls remplacent la console, les images par seconde, la taille de sortie et les réglages graphiques que vous avez choisis. Ceux-ci sont gardés à côté des nouveaux, dans settings-before-automatic.ini. Vos sauvegardes et vos touches ne changent pas.
+de Automatische Einstellungen übernehmen?\n\nSie sind für diesen PC gemacht ({0}): Stufe {1}.\n\nSie ersetzen die Konsole, die Bildrate, die Ausgabegröße und die Grafikeinstellungen, die du gewählt hast. Diese bleiben neben den neuen in settings-before-automatic.ini erhalten. Deine Spielstände und Tasten ändern sich nicht.
+es ¿Poner los ajustes automáticos?\n\nEstán hechos para este PC ({0}): nivel {1}.\n\nSustituyen la consola, los fotogramas por segundo, la resolución de salida y los ajustes gráficos que elegiste. Esos se guardan junto a los nuevos, en settings-before-automatic.ini. Tus partidas y teclas no cambian.
+it Applicare le impostazioni automatiche?\n\nSono fatte per questo PC ({0}): livello {1}.\n\nSostituiscono la console, i fotogrammi al secondo, la risoluzione di uscita e le impostazioni grafiche che hai scelto. Queste restano accanto alle nuove, in settings-before-automatic.ini. I tuoi salvataggi e i tasti non cambiano.
+pt Usar as configurações automáticas?\n\nElas são feitas para este PC ({0}): nível {1}.\n\nElas substituem o console, os quadros por segundo, a resolução de saída e as configurações gráficas que você escolheu. Essas ficam guardadas ao lado das novas, em settings-before-automatic.ini. Seus saves e teclas não mudam.
+pl Wprowadzić ustawienia automatyczne?\n\nSą dobrane do tego PC ({0}): poziom {1}.\n\nZastępują konsolę, liczbę klatek na sekundę, rozdzielczość wyjściową i wybrane przez ciebie ustawienia grafiki. Te zostają zachowane obok nowych, w pliku settings-before-automatic.ini. Twoje zapisy i klawisze się nie zmienią.
+ru Включить автоматические настройки?\n\nОни подобраны для этого ПК ({0}): уровень {1}.\n\nОни заменят консоль, частоту кадров, разрешение вывода и выбранные вами настройки графики. Прежние останутся рядом с новыми, в settings-before-automatic.ini. Сохранения и клавиши не изменятся.
+uk Увімкнути автоматичні налаштування?\n\nВони підібрані для цього ПК ({0}): рівень {1}.\n\nВони замінять консоль, частоту кадрів, роздільну здатність виводу й вибрані вами налаштування графіки. Попередні залишаться поруч із новими, у settings-before-automatic.ini. Збереження й клавіші не зміняться.
+tr Otomatik ayarlar kullanılsın mı?\n\nBu bilgisayar için hazırlandılar ({0}): seviye {1}.\n\nKonsolun, kare hızının, çıkış boyutunun ve seçtiğiniz grafik ayarlarının yerine geçerler. Eskileri yenilerin yanında, settings-before-automatic.ini dosyasında saklanır. Kayıtlarınız ve tuşlarınız değişmez.
+nl De automatische instellingen gebruiken?\n\nZe zijn gemaakt voor deze pc ({0}): niveau {1}.\n\nZe vervangen de console, de beeldsnelheid, het uitvoerformaat en de grafische instellingen die je koos. Die worden naast de nieuwe bewaard, in settings-before-automatic.ini. Je opslagen en toetsen veranderen niet.
+ja 自動設定にしますか？\n\nこの PC（{0}）に合わせた設定です。レベル：{1}\n\nコンソール、フレームレート、出力解像度、選択したグラフィック設定が置き換わります。以前の設定は settings-before-automatic.ini として新しい設定の隣に残ります。セーブとキー設定は変わりません。
+ko 자동 설정을 적용할까요?\n\n이 PC({0})에 맞춘 설정입니다: 단계 {1}.\n\n콘솔, 프레임 속도, 출력 해상도, 직접 고른 그래픽 설정을 대신합니다. 이전 설정은 새 설정 옆에 settings-before-automatic.ini로 보관됩니다. 저장 데이터와 키는 바뀌지 않습니다.
+zh 使用自动设置吗？\n\n它是为这台电脑（{0}）定制的：档位 {1}。\n\n它会替换主机型号、帧率、输出分辨率以及你选择的画面设置。原来的设置会保留在新设置旁边的 settings-before-automatic.ini 中。你的存档和按键不会改变。
+
+= Automatic settings in place: they are used at the next PLAY.
+fr Réglages automatiques en place : ils servent dès le prochain lancement.
+de Automatische Einstellungen übernommen: Sie gelten beim nächsten Start.
+es Ajustes automáticos puestos: se usan en el próximo inicio.
+it Impostazioni automatiche applicate: valgono dal prossimo avvio.
+pt Configurações automáticas aplicadas: valem na próxima vez que jogar.
+pl Ustawienia automatyczne wprowadzone: zadziałają przy następnym uruchomieniu.
+ru Автоматические настройки включены: они действуют со следующего запуска.
+uk Автоматичні налаштування ввімкнено: вони діють з наступного запуску.
+tr Otomatik ayarlar uygulandı: bir sonraki başlatmada kullanılır.
+nl Automatische instellingen toegepast: ze gelden bij de volgende start.
+ja 自動設定にしました。次回の起動から使われます。
+ko 자동 설정을 적용했습니다. 다음 실행부터 사용됩니다.
+zh 已使用自动设置：下次启动时生效。
+
+= New automatic settings, made for this PC, are in place.
+fr De nouveaux réglages automatiques, faits pour ce PC, sont en place.
+de Neue automatische Einstellungen für diesen PC sind übernommen.
+es Hay nuevos ajustes automáticos, hechos para este PC.
+it Nuove impostazioni automatiche, fatte per questo PC, sono attive.
+pt Novas configurações automáticas, feitas para este PC, estão ativas.
+pl Wprowadzono nowe ustawienia automatyczne, dobrane do tego PC.
+ru Включены новые автоматические настройки, подобранные для этого ПК.
+uk Увімкнено нові автоматичні налаштування, підібрані для цього ПК.
+tr Bu bilgisayar için hazırlanan yeni otomatik ayarlar uygulandı.
+nl Nieuwe automatische instellingen voor deze pc zijn toegepast.
+ja この PC に合わせた新しい自動設定になりました。
+ko 이 PC에 맞춘 새 자동 설정을 적용했습니다.
+zh 已换成为这台电脑定制的新自动设置。
+
+= Close the game first: it keeps its settings while it runs.
+fr Fermez d'abord le jeu : il garde ses réglages tant qu'il tourne.
+de Schließe zuerst das Spiel: Es behält seine Einstellungen, solange es läuft.
+es Cierra primero el juego: conserva sus ajustes mientras se ejecuta.
+it Chiudi prima il gioco: mantiene le sue impostazioni mentre è in esecuzione.
+pt Feche o jogo primeiro: ele mantém as configurações enquanto roda.
+pl Najpierw zamknij grę: trzyma swoje ustawienia, gdy działa.
+ru Сначала закройте игру: пока она работает, её настройки не меняются.
+uk Спочатку закрийте гру: поки вона працює, її налаштування не змінюються.
+tr Önce oyunu kapatın: çalışırken ayarlarını korur.
+nl Sluit eerst het spel: het houdt zijn instellingen vast zolang het draait.
+ja 先にゲームを閉じてください。実行中は設定が変わりません。
+ko 먼저 게임을 닫으세요. 실행 중에는 설정이 유지됩니다.
+zh 请先关闭游戏：游戏运行时会保留自己的设置。
 
 = Saved at once, used at the next PLAY.
 fr Enregistré tout de suite, utilisé au prochain lancement.
@@ -655,20 +820,35 @@ ja 出力解像度
 ko 출력 해상도
 zh 输出分辨率
 
-= smaller costs the card less; the wide ones for ultrawide screens
-fr plus petit coûte moins à la carte ; les larges pour les écrans ultralarges
-de kleiner entlastet die Karte; die breiten für Ultrawide-Bildschirme
-es más pequeña cuesta menos a la tarjeta; las anchas, para pantallas ultrapanorámicas
-it più piccola pesa meno sulla scheda; quelle larghe per schermi ultrawide
-pt menor pesa menos na placa; as largas são para telas ultrawide
-pl mniejsza mniej obciąża kartę; szerokie dla ekranów ultrapanoramicznych
-ru меньше — легче для карты; широкие — для сверхшироких экранов
-uk менша — легше для карти; широкі — для надшироких екранів
-tr küçük olan kartı daha az yorar; geniş olanlar ultra geniş ekranlar için
-nl kleiner kost de kaart minder; de brede voor ultrawide-schermen
-ja 小さいほどカードの負荷が軽い。横長はウルトラワイド画面用
-ko 작을수록 카드 부담이 적고, 넓은 것은 울트라와이드 화면용입니다
-zh 越小显卡负担越轻；宽比例适用于超宽屏
+= DLSS or FSR makes the picture this size; your screen's is the sharpest
+fr DLSS ou FSR monte l'image à cette taille ; celle de votre écran est la plus nette
+de DLSS oder FSR bringt das Bild auf diese Größe; die deines Bildschirms ist am schärfsten
+es DLSS o FSR lleva la imagen a este tamaño; el de tu pantalla es el más nítido
+it DLSS o FSR porta l'immagine a questa dimensione; quella del tuo schermo è la più nitida
+pt DLSS ou FSR leva a imagem a este tamanho; o da sua tela é o mais nítido
+pl DLSS lub FSR tworzy obraz w tym rozmiarze; rozmiar twojego ekranu jest najostrzejszy
+ru DLSS или FSR доводит картинку до этого размера; размер вашего экрана — самый чёткий
+uk DLSS або FSR доводить картинку до цього розміру; розмір вашого екрана — найчіткіший
+tr DLSS veya FSR görüntüyü bu boyuta getirir; ekranınızın boyutu en keskin olanıdır
+nl DLSS of FSR brengt het beeld op dit formaat; dat van je scherm is het scherpst
+ja DLSS または FSR が画像をこのサイズにします。画面と同じサイズが最も鮮明です
+ko DLSS 또는 FSR이 화면을 이 크기로 만듭니다. 내 화면 크기가 가장 선명합니다
+zh DLSS 或 FSR 将画面提升到此尺寸；与屏幕相同时最清晰
+
+= Your screen ({0})
+fr Votre écran ({0})
+de Dein Bildschirm ({0})
+es Tu pantalla ({0})
+it Il tuo schermo ({0})
+pt Sua tela ({0})
+pl Twój ekran ({0})
+ru Ваш экран ({0})
+uk Ваш екран ({0})
+tr Ekranınız ({0})
+nl Je scherm ({0})
+ja お使いの画面 ({0})
+ko 내 화면 ({0})
+zh 你的屏幕 ({0})
 
 = Game's own
 fr Celle du jeu
@@ -1302,20 +1482,425 @@ zh 超分辨率、其模式、Reflex 以及其余画面设置都在游戏自己�
 
 # --- Saves --------------------------------------------------------------------------------------
 
-= Your progress, where it comes from, and the picture behind these pages.
-fr Votre progression, d'où elle vient, et l'image derrière ces pages.
-de Dein Fortschritt, woher er kommt, und das Bild hinter diesen Seiten.
-es Tu progreso, de dónde viene y la imagen detrás de estas páginas.
-it I tuoi progressi, da dove arrivano e l'immagine dietro queste pagine.
-pt Seu progresso, de onde ele vem e a imagem por trás destas páginas.
-pl Twoje postępy, skąd pochodzą, i obraz za tymi stronami.
-ru Ваш прогресс, откуда он, и картинка за этими страницами.
-uk Ваш прогрес, звідки він, і картинка за цими сторінками.
-tr İlerlemeniz, nereden geldiği ve bu sayfaların arkasındaki resim.
-nl Je voortgang, waar die vandaan komt, en de afbeelding achter deze pagina's.
-ja 進行状況、その出どころ、そしてこの画面の背景画像。
-ko 진행 상황, 그 출처, 그리고 이 화면의 배경 이미지.
-zh 你的进度、它的来源，以及这些页面背后的图片。
+= Keep copies of your game, go back to one, or play several games in turn.
+fr Gardez des copies de votre partie, revenez à l'une d'elles, ou jouez plusieurs parties tour à tour.
+de Behalte Kopien deines Spiels, kehre zu einer zurück oder spiele mehrere Spiele abwechselnd.
+es Guarda copias de tu partida, vuelve a una de ellas o juega varias partidas por turnos.
+it Conserva copie della tua partita, torna a una di esse o gioca più partite a turno.
+pt Guarde cópias do seu jogo, volte a uma delas ou jogue vários jogos em alternância.
+pl Zachowuj kopie swojej gry, wracaj do nich albo graj w kilka gier na zmianę.
+ru Храните копии своей игры, возвращайтесь к любой из них или ведите несколько игр по очереди.
+uk Зберігайте копії своєї гри, повертайтеся до будь-якої з них або ведіть кілька ігор по черзі.
+tr Oyununuzun kopyalarını saklayın, birine geri dönün ya da birkaç oyunu sırayla oynayın.
+nl Bewaar kopieën van je spel, ga terug naar een ervan of speel meerdere spellen om de beurt.
+ja ゲームのコピーを残し、好きな時点に戻ったり、複数のゲームを切り替えて遊べます。
+ko 게임의 사본을 보관하고, 원하는 시점으로 돌아가거나, 여러 게임을 번갈아 플레이하세요.
+zh 保留游戏的副本，随时回到其中一个，或轮流玩多个进度。
+
+= Keep a copy
+fr Garder une copie
+de Kopie behalten
+es Guardar una copia
+it Salva una copia
+pt Guardar cópia
+pl Zachowaj kopię
+ru Сохранить копию
+uk Зберегти копію
+tr Kopya sakla
+nl Kopie bewaren
+ja コピーを残す
+ko 사본 보관
+zh 保留副本
+
+= New game
+fr Nouvelle partie
+de Neues Spiel
+es Nueva partida
+it Nuova partita
+pt Novo jogo
+pl Nowa gra
+ru Новая игра
+uk Нова гра
+tr Yeni oyun
+nl Nieuw spel
+ja ニューゲーム
+ko 새 게임
+zh 新游戏
+
+= Game {0}
+fr Partie {0}
+de Spiel {0}
+es Partida {0}
+it Partita {0}
+pt Jogo {0}
+pl Gra {0}
+ru Игра {0}
+uk Гра {0}
+tr Oyun {0}
+nl Spel {0}
+ja ゲーム {0}
+ko 게임 {0}
+zh 游戏 {0}
+
+= In use, last saved {0}
+fr Partie en cours, sauvegardée {0}
+de In Gebrauch, zuletzt gespeichert {0}
+es En uso, guardada {0}
+it In uso, salvata {0}
+pt Em uso, salvo {0}
+pl W użyciu, ostatni zapis {0}
+ru Используется, сохранено {0}
+uk Використовується, збережено {0}
+tr Kullanımda, son kayıt {0}
+nl In gebruik, laatst opgeslagen {0}
+ja 使用中、最終セーブ {0}
+ko 사용 중, 마지막 저장 {0}
+zh 使用中，上次保存 {0}
+
+= No save yet
+fr Pas encore de sauvegarde
+de Noch kein Spielstand
+es Aún no hay partidas
+it Ancora nessun salvataggio
+pt Nenhum save ainda
+pl Brak zapisów
+ru Пока нет сохранений
+uk Поки немає збережень
+tr Henüz kayıt yok
+nl Nog geen opslag
+ja まだセーブがありません
+ko 아직 저장 데이터가 없습니다
+zh 还没有存档
+
+= The game's first save will show here.
+fr La première sauvegarde du jeu s'affichera ici.
+de Der erste Spielstand erscheint hier.
+es La primera partida guardada aparecerá aquí.
+it Il primo salvataggio del gioco apparirà qui.
+pt O primeiro save do jogo aparecerá aqui.
+pl Pierwszy zapis gry pojawi się tutaj.
+ru Здесь появится первое сохранение игры.
+uk Тут з'явиться перше збереження гри.
+tr Oyunun ilk kaydı burada görünecek.
+nl De eerste opslag van het spel verschijnt hier.
+ja ゲームの最初のセーブがここに表示されます。
+ko 게임의 첫 저장이 여기에 표시됩니다.
+zh 游戏的第一个存档会显示在这里。
+
+= The game starts from the beginning at the next PLAY.
+fr Le jeu commencera au début au prochain JOUER.
+de Das Spiel beginnt beim nächsten SPIELEN von vorn.
+es El juego empezará desde el principio en el próximo JUGAR.
+it Il gioco inizierà da capo al prossimo GIOCA.
+pt O jogo começará do início no próximo JOGAR.
+pl Gra zacznie się od początku przy następnym GRAJ.
+ru При следующем запуске игра начнётся с начала.
+uk Під час наступного запуску гра почнеться спочатку.
+tr Oyun bir sonraki OYNA'da baştan başlar.
+nl Het spel begint bij de volgende SPELEN vanaf het begin.
+ja 次に「プレイ」を押すと最初から始まります。
+ko 다음 플레이 때 게임이 처음부터 시작됩니다.
+zh 下次点击开始时，游戏从头开始。
+
+= Saved game
+fr Partie sauvegardée
+de Gespeichertes Spiel
+es Partida guardada
+it Partita salvata
+pt Jogo salvo
+pl Zapisana gra
+ru Сохранённая игра
+uk Збережена гра
+tr Kayıtlı oyun
+nl Opgeslagen spel
+ja セーブデータ
+ko 저장된 게임
+zh 已保存的游戏
+
+= Kept copies
+fr Copies gardées
+de Behaltene Kopien
+es Copias guardadas
+it Copie conservate
+pt Cópias guardadas
+pl Zachowane kopie
+ru Сохранённые копии
+uk Збережені копії
+tr Saklanan kopyalar
+nl Bewaarde kopieën
+ja 残したコピー
+ko 보관된 사본
+zh 保留的副本
+
+= Load
+fr Charger
+de Laden
+es Cargar
+it Carica
+pt Carregar
+pl Wczytaj
+ru Загрузить
+uk Завантажити
+tr Yükle
+nl Laden
+ja ロード
+ko 불러오기
+zh 读取
+
+= kept by you
+fr gardée par vous
+de von dir behalten
+es guardada por ti
+it salvata da te
+pt guardada por você
+pl zachowana przez ciebie
+ru сохранена вами
+uk збережена вами
+tr sizin sakladığınız
+nl door jou bewaard
+ja 自分で残したコピー
+ko 직접 보관
+zh 由你保留
+
+= before PLAY
+fr avant JOUER
+de vor SPIELEN
+es antes de JUGAR
+it prima di GIOCA
+pt antes de JOGAR
+pl przed GRAJ
+ru перед запуском
+uk перед запуском
+tr OYNA'dan önce
+nl voor SPELEN
+ja プレイ前
+ko 플레이 전
+zh 开始游戏前
+
+= before a change
+fr avant un changement
+de vor einem Wechsel
+es antes de un cambio
+it prima di un cambio
+pt antes de uma troca
+pl przed zmianą
+ru перед сменой
+uk перед зміною
+tr değişiklikten önce
+nl voor een wissel
+ja 切り替え前
+ko 변경 전
+zh 更换前
+
+= from an earlier version
+fr d'une version précédente
+de aus einer früheren Version
+es de una versión anterior
+it da una versione precedente
+pt de uma versão anterior
+pl z wcześniejszej wersji
+ru из прежней версии
+uk з попередньої версії
+tr önceki bir sürümden
+nl van een eerdere versie
+ja 以前のバージョンから
+ko 이전 버전에서
+zh 来自旧版本
+
+= No copy yet
+fr Pas encore de copie
+de Noch keine Kopie
+es Aún no hay copias
+it Ancora nessuna copia
+pt Nenhuma cópia ainda
+pl Brak kopii
+ru Пока нет копий
+uk Поки немає копій
+tr Henüz kopya yok
+nl Nog geen kopie
+ja まだコピーがありません
+ko 아직 사본이 없습니다
+zh 还没有副本
+
+= One is kept by itself before each PLAY.
+fr Une copie se fait toute seule avant chaque JOUER.
+de Vor jedem SPIELEN wird automatisch eine behalten.
+es Se guarda una sola antes de cada JUGAR.
+it Una viene salvata da sola prima di ogni GIOCA.
+pt Uma é guardada automaticamente antes de cada JOGAR.
+pl Jedna jest zachowywana sama przed każdym GRAJ.
+ru Копия создаётся сама перед каждым запуском.
+uk Копія створюється сама перед кожним запуском.
+tr Her OYNA'dan önce bir tane kendiliğinden saklanır.
+nl Voor elke SPELEN wordt er vanzelf een bewaard.
+ja プレイのたびに自動で1つ残ります。
+ko 플레이할 때마다 하나씩 자동으로 보관됩니다.
+zh 每次开始游戏前都会自动保留一个。
+
+= Load this save?\n\n{0}\n{1}\n\nYour present game is kept in the list first, so you can load it again at any time.
+fr Charger cette sauvegarde ?\n\n{0}\n{1}\n\nVotre partie en cours est d'abord gardée dans la liste : vous pourrez la recharger quand vous voulez.
+de Diesen Spielstand laden?\n\n{0}\n{1}\n\nDein jetziges Spiel wird zuerst in der Liste behalten, du kannst es jederzeit wieder laden.
+es ¿Cargar esta partida?\n\n{0}\n{1}\n\nTu partida actual se guarda antes en la lista: podrás volver a cargarla cuando quieras.
+it Caricare questo salvataggio?\n\n{0}\n{1}\n\nLa partita attuale viene prima conservata nell'elenco: potrai ricaricarla quando vuoi.
+pt Carregar este save?\n\n{0}\n{1}\n\nSeu jogo atual é guardado antes na lista: você pode carregá-lo de novo quando quiser.
+pl Wczytać ten zapis?\n\n{0}\n{1}\n\nTwoja obecna gra zostanie najpierw zachowana na liście, więc możesz ją wczytać ponownie w każdej chwili.
+ru Загрузить это сохранение?\n\n{0}\n{1}\n\nТекущая игра сначала сохраняется в списке: её можно загрузить снова в любой момент.
+uk Завантажити це збереження?\n\n{0}\n{1}\n\nПоточна гра спершу зберігається у списку: її можна завантажити знову будь-коли.
+tr Bu kayıt yüklensin mi?\n\n{0}\n{1}\n\nŞu anki oyununuz önce listede saklanır, istediğiniz zaman yeniden yükleyebilirsiniz.
+nl Deze opslag laden?\n\n{0}\n{1}\n\nJe huidige spel wordt eerst in de lijst bewaard, dus je kunt het altijd weer laden.
+ja このセーブをロードしますか？\n\n{0}\n{1}\n\n今のゲームは先にリストに残すので、いつでもロードし直せます。
+ko 이 저장 데이터를 불러올까요?\n\n{0}\n{1}\n\n현재 게임은 먼저 목록에 보관되므로 언제든지 다시 불러올 수 있습니다.
+zh 读取这个存档吗？\n\n{0}\n{1}\n\n你当前的游戏会先保留在列表中，随时可以再读取。
+
+= Start a new game?\n\nThe game starts from the beginning at the next PLAY. Your present game is kept in the list first, so you can load it again at any time. The choices you made in the game's own menus stay.
+fr Commencer une nouvelle partie ?\n\nLe jeu commencera au début au prochain JOUER. Votre partie en cours est d'abord gardée dans la liste : vous pourrez la recharger quand vous voulez. Vos réglages dans les menus du jeu ne changent pas.
+de Ein neues Spiel beginnen?\n\nDas Spiel beginnt beim nächsten SPIELEN von vorn. Dein jetziges Spiel wird zuerst in der Liste behalten, du kannst es jederzeit wieder laden. Deine Einstellungen in den Menüs des Spiels bleiben.
+es ¿Empezar una nueva partida?\n\nEl juego empezará desde el principio en el próximo JUGAR. Tu partida actual se guarda antes en la lista: podrás volver a cargarla cuando quieras. Tus ajustes en los menús del juego se mantienen.
+it Iniziare una nuova partita?\n\nIl gioco inizierà da capo al prossimo GIOCA. La partita attuale viene prima conservata nell'elenco: potrai ricaricarla quando vuoi. Le tue impostazioni nei menu del gioco restano.
+pt Começar um novo jogo?\n\nO jogo começará do início no próximo JOGAR. Seu jogo atual é guardado antes na lista: você pode carregá-lo de novo quando quiser. Suas opções nos menus do jogo continuam as mesmas.
+pl Zacząć nową grę?\n\nGra zacznie się od początku przy następnym GRAJ. Twoja obecna gra zostanie najpierw zachowana na liście, więc możesz ją wczytać ponownie w każdej chwili. Twoje ustawienia w menu gry pozostają.
+ru Начать новую игру?\n\nПри следующем запуске игра начнётся с начала. Текущая игра сначала сохраняется в списке: её можно загрузить снова в любой момент. Ваши настройки в меню игры останутся.
+uk Почати нову гру?\n\nПід час наступного запуску гра почнеться спочатку. Поточна гра спершу зберігається у списку: її можна завантажити знову будь-коли. Ваші налаштування в меню гри залишаться.
+tr Yeni bir oyuna başlansın mı?\n\nOyun bir sonraki OYNA'da baştan başlar. Şu anki oyununuz önce listede saklanır, istediğiniz zaman yeniden yükleyebilirsiniz. Oyunun menülerindeki ayarlarınız değişmez.
+nl Een nieuw spel beginnen?\n\nHet spel begint bij de volgende SPELEN vanaf het begin. Je huidige spel wordt eerst in de lijst bewaard, dus je kunt het altijd weer laden. Je instellingen in de menu's van het spel blijven.
+ja 新しいゲームを始めますか？\n\n次に「プレイ」を押すと最初から始まります。今のゲームは先にリストに残すので、いつでもロードし直せます。ゲーム内メニューの設定はそのままです。
+ko 새 게임을 시작할까요?\n\n다음 플레이 때 게임이 처음부터 시작됩니다. 현재 게임은 먼저 목록에 보관되므로 언제든지 다시 불러올 수 있습니다. 게임 메뉴에서 정한 설정은 그대로 유지됩니다.
+zh 开始新游戏吗？\n\n下次点击开始时，游戏从头开始。你当前的游戏会先保留在列表中，随时可以再读取。你在游戏菜单中的设置保持不变。
+
+= Delete this copy?\n\n{0}\n{1}\n\nIt cannot be brought back.
+fr Supprimer cette copie ?\n\n{0}\n{1}\n\nElle ne pourra pas être récupérée.
+de Diese Kopie löschen?\n\n{0}\n{1}\n\nSie kann nicht zurückgeholt werden.
+es ¿Eliminar esta copia?\n\n{0}\n{1}\n\nNo se podrá recuperar.
+it Eliminare questa copia?\n\n{0}\n{1}\n\nNon si potrà recuperare.
+pt Excluir esta cópia?\n\n{0}\n{1}\n\nEla não poderá ser recuperada.
+pl Usunąć tę kopię?\n\n{0}\n{1}\n\nNie będzie można jej odzyskać.
+ru Удалить эту копию?\n\n{0}\n{1}\n\nВернуть её будет нельзя.
+uk Видалити цю копію?\n\n{0}\n{1}\n\nПовернути її не вийде.
+tr Bu kopya silinsin mi?\n\n{0}\n{1}\n\nGeri getirilemez.
+nl Deze kopie verwijderen?\n\n{0}\n{1}\n\nJe kunt haar niet terughalen.
+ja このコピーを削除しますか？\n\n{0}\n{1}\n\n元に戻すことはできません。
+ko 이 사본을 삭제할까요?\n\n{0}\n{1}\n\n되돌릴 수 없습니다.
+zh 删除这个副本吗？\n\n{0}\n{1}\n\n删除后无法恢复。
+
+= Copy kept.
+fr Copie gardée.
+de Kopie behalten.
+es Copia guardada.
+it Copia salvata.
+pt Cópia guardada.
+pl Kopia zachowana.
+ru Копия сохранена.
+uk Копію збережено.
+tr Kopya saklandı.
+nl Kopie bewaard.
+ja コピーを残しました。
+ko 사본을 보관했습니다.
+zh 已保留副本。
+
+= Loaded: press PLAY to go on from there.
+fr Chargée : appuyez sur JOUER pour reprendre à cet endroit.
+de Geladen: Drücke SPIELEN, um dort weiterzuspielen.
+es Cargada: pulsa JUGAR para continuar desde ahí.
+it Caricata: premi GIOCA per continuare da lì.
+pt Carregado: aperte JOGAR para continuar dali.
+pl Wczytano: naciśnij GRAJ, aby grać dalej od tego miejsca.
+ru Загружено: нажмите ИГРАТЬ, чтобы продолжить с этого места.
+uk Завантажено: натисніть ГРАТИ, щоб продовжити з цього місця.
+tr Yüklendi: oradan devam etmek için OYNA'ya basın.
+nl Geladen: druk op SPELEN om daar verder te gaan.
+ja ロードしました。「プレイ」を押すとそこから続きます。
+ko 불러왔습니다. 플레이를 누르면 거기서부터 이어집니다.
+zh 已读取：点击开始，从那里继续。
+
+= New game ready: press PLAY. The one before is in the list.
+fr Nouvelle partie prête : appuyez sur JOUER. L'ancienne est dans la liste.
+de Neues Spiel bereit: Drücke SPIELEN. Das vorige ist in der Liste.
+es Nueva partida lista: pulsa JUGAR. La anterior está en la lista.
+it Nuova partita pronta: premi GIOCA. Quella di prima è nell'elenco.
+pt Novo jogo pronto: aperte JOGAR. O anterior está na lista.
+pl Nowa gra gotowa: naciśnij GRAJ. Poprzednia jest na liście.
+ru Новая игра готова: нажмите ИГРАТЬ. Прежняя в списке.
+uk Нова гра готова: натисніть ГРАТИ. Попередня у списку.
+tr Yeni oyun hazır: OYNA'ya basın. Önceki oyun listede.
+nl Nieuw spel klaar: druk op SPELEN. Het vorige staat in de lijst.
+ja 新しいゲームの準備ができました。「プレイ」を押してください。前のゲームはリストにあります。
+ko 새 게임이 준비되었습니다. 플레이를 누르세요. 이전 게임은 목록에 있습니다.
+zh 新游戏已就绪：点击开始。之前的游戏在列表中。
+
+= Copy deleted.
+fr Copie supprimée.
+de Kopie gelöscht.
+es Copia eliminada.
+it Copia eliminata.
+pt Cópia excluída.
+pl Kopia usunięta.
+ru Копия удалена.
+uk Копію видалено.
+tr Kopya silindi.
+nl Kopie verwijderd.
+ja コピーを削除しました。
+ko 사본을 삭제했습니다.
+zh 已删除副本。
+
+= The copy could not be deleted: {0}
+fr La copie n'a pas pu être supprimée : {0}
+de Die Kopie konnte nicht gelöscht werden: {0}
+es No se pudo eliminar la copia: {0}
+it La copia non è stata eliminata: {0}
+pt A cópia não pôde ser excluída: {0}
+pl Nie udało się usunąć kopii: {0}
+ru Не удалось удалить копию: {0}
+uk Не вдалося видалити копію: {0}
+tr Kopya silinemedi: {0}
+nl De kopie kon niet worden verwijderd: {0}
+ja コピーを削除できませんでした: {0}
+ko 사본을 삭제할 수 없습니다: {0}
+zh 无法删除副本：{0}
+
+= The saves could not be copied: {0}
+fr Les sauvegardes n'ont pas pu être copiées : {0}
+de Die Spielstände konnten nicht kopiert werden: {0}
+es No se pudieron copiar las partidas: {0}
+it I salvataggi non sono stati copiati: {0}
+pt Os saves não puderam ser copiados: {0}
+pl Nie udało się skopiować zapisów: {0}
+ru Не удалось скопировать сохранения: {0}
+uk Не вдалося скопіювати збереження: {0}
+tr Kayıtlar kopyalanamadı: {0}
+nl De opslagen konden niet worden gekopieerd: {0}
+ja セーブをコピーできませんでした: {0}
+ko 저장 데이터를 복사할 수 없습니다: {0}
+zh 无法复制存档：{0}
+
+= The saves could not be changed, they are as they were: {0}
+fr Les sauvegardes n'ont pas pu être changées, elles sont comme avant : {0}
+de Die Spielstände konnten nicht gewechselt werden, sie sind wie zuvor: {0}
+es No se pudieron cambiar las partidas, siguen como estaban: {0}
+it I salvataggi non sono stati cambiati, sono come prima: {0}
+pt Os saves não puderam ser trocados, estão como antes: {0}
+pl Nie udało się zmienić zapisów, są takie jak przedtem: {0}
+ru Не удалось сменить сохранения, они остались прежними: {0}
+uk Не вдалося змінити збереження, вони залишилися як були: {0}
+tr Kayıtlar değiştirilemedi, eskisi gibi duruyorlar: {0}
+nl De opslagen konden niet worden gewisseld, ze zijn zoals ze waren: {0}
+ja セーブを切り替えられませんでした。元のままです: {0}
+ko 저장 데이터를 바꿀 수 없습니다. 이전 그대로입니다: {0}
+zh 无法更换存档，保持原样：{0}
+
+= The ones before are kept in the Saves tab.
+fr Celles d'avant sont gardées dans l'onglet Sauvegardes.
+de Die vorigen sind im Reiter Spielstände behalten.
+es Las anteriores están guardadas en la pestaña Partidas.
+it Quelli di prima sono conservati nella scheda Salvataggi.
+pt Os anteriores estão guardados na aba Saves.
+pl Poprzednie są zachowane w karcie Zapisy.
+ru Прежние хранятся на вкладке «Сохранения».
+uk Попередні зберігаються на вкладці «Збереження».
+tr Öncekiler Kayıtlar sekmesinde saklanır.
+nl De vorige zijn bewaard op het tabblad Opslagen.
+ja 以前のセーブは「セーブ」タブに残っています。
+ko 이전 저장 데이터는 저장 데이터 탭에 보관되어 있습니다.
+zh 之前的存档保留在“存档”标签页中。
 
 = Bring your saves
 fr Ramenez vos sauvegardes
@@ -1377,21 +1962,6 @@ ja 検索中...
 ko 찾는 중...
 zh 查找中...
 
-= Yotikz's saves
-fr Sauvegardes de Yotikz
-de Spielstände von Yotikz
-es Partidas de Yotikz
-it Salvataggi di Yotikz
-pt Saves do Yotikz
-pl Zapisy Yotikz
-ru Сохранения Yotikz
-uk Збереження Yotikz
-tr Yotikz kayıtları
-nl Opslagen van Yotikz
-ja Yotikz のセーブ
-ko Yotikz 저장 데이터
-zh Yotikz 的存档
-
 = Open folder
 fr Ouvrir le dossier
 de Ordner öffnen
@@ -1406,36 +1976,6 @@ nl Map openen
 ja フォルダーを開く
 ko 폴더 열기
 zh 打开文件夹
-
-= Behind every page. Drop another picture on the window to change it.
-fr Derrière chaque page. Déposez une autre image sur la fenêtre pour la changer.
-de Hinter jeder Seite. Zieh ein anderes Bild auf das Fenster, um es zu ändern.
-es Detrás de cada página. Suelta otra imagen en la ventana para cambiarla.
-it Dietro ogni pagina. Trascina un'altra immagine sulla finestra per cambiarla.
-pt Atrás de cada página. Solte outra imagem na janela para trocá-la.
-pl Za każdą stroną. Upuść inny obraz na okno, aby go zmienić.
-ru За каждой страницей. Перетащите другую картинку в окно, чтобы сменить её.
-uk За кожною сторінкою. Перетягніть іншу картинку у вікно, щоб змінити її.
-tr Her sayfanın arkasında. Değiştirmek için pencereye başka bir resim bırakın.
-nl Achter elke pagina. Sleep een andere afbeelding naar het venster om hem te wijzigen.
-ja すべての画面の背景です。別の画像をウィンドウにドロップすると変わります。
-ko 모든 화면의 배경입니다. 다른 이미지를 창에 놓으면 바뀝니다.
-zh 显示在每个页面后面。把另一张图片拖到窗口上即可更换。
-
-= None yet: choose one, or drop a picture on the window.
-fr Aucune pour l'instant : choisissez-en une ou déposez une image sur la fenêtre.
-de Noch keins: wähle eins oder zieh ein Bild auf das Fenster.
-es Ninguna todavía: elige una o suelta una imagen en la ventana.
-it Ancora nessuna: scegline una o trascina un'immagine sulla finestra.
-pt Nenhuma ainda: escolha uma ou solte uma imagem na janela.
-pl Jeszcze brak: wybierz obraz lub upuść go na okno.
-ru Пока нет: выберите или перетащите картинку в окно.
-uk Поки немає: виберіть або перетягніть картинку у вікно.
-tr Henüz yok: bir tane seçin ya da pencereye bir resim bırakın.
-nl Nog geen: kies er een of sleep een afbeelding naar het venster.
-ja まだありません: 選ぶか、ウィンドウに画像をドロップしてください。
-ko 아직 없음: 하나를 고르거나 창에 이미지를 놓으세요.
-zh 暂无：选择一张，或将图片拖到窗口上。
 
 # --- Check ------------------------------------------------------------------------------------------
 
@@ -1898,8 +2438,8 @@ es Informar en GitHub
 it Segnala su GitHub
 pt Relatar no GitHub
 pl Zgłoś na GitHubie
-ru Сообщить на GitHub
-uk Повідомити на GitHub
+ru Отчёт на GitHub
+uk Звіт на GitHub
 tr GitHub'da bildir
 nl Melden op GitHub
 ja GitHub で報告
@@ -2073,20 +2613,20 @@ ja PC に合わせた設定
 ko PC에 맞춘 설정
 zh 为你的电脑定制的设置
 
-= picked from your graphics card and memory
-fr choisis d'après votre carte graphique et votre mémoire
-de passend zu Grafikkarte und Speicher gewählt
-es elegidos según tu tarjeta gráfica y tu memoria
-it scelte in base a scheda grafica e memoria
-pt escolhidas pela sua placa de vídeo e memória
-pl dobrane do karty graficznej i pamięci
-ru подобраны по видеокарте и памяти
-uk підібрані за відеокартою й пам'яттю
-tr ekran kartınıza ve belleğinize göre seçilir
-nl gekozen op basis van je videokaart en geheugen
-ja グラフィックカードとメモリから選択
-ko 그래픽 카드와 메모리에 맞춰 선택
-zh 根据你的显卡和内存选择
+= picked from your graphics card and your screen
+fr choisis d'après votre carte graphique et votre écran
+de passend zu Grafikkarte und Bildschirm gewählt
+es elegidos según tu tarjeta gráfica y tu pantalla
+it scelte in base a scheda grafica e schermo
+pt escolhidas pela sua placa de vídeo e tela
+pl dobrane do karty graficznej i ekranu
+ru подобраны по видеокарте и экрану
+uk підібрані за відеокартою та екраном
+tr ekran kartınıza ve ekranınıza göre seçilir
+nl gekozen op basis van je videokaart en scherm
+ja グラフィックカードと画面から選択
+ko 그래픽 카드와 화면에 맞춰 선택
+zh 根据你的显卡和屏幕选择
 
 = Shaders prepared once
 fr Des shaders préparés une fois
@@ -2494,21 +3034,6 @@ nl {0} opslagen geïmporteerd uit {1}: het spel gaat vanaf daar verder.
 ja {1} から {0} 個のセーブを取り込みました。そこから続けられます。
 ko {1}에서 저장 데이터 {0}개를 가져왔습니다. 거기서부터 이어집니다.
 zh 已从 {1} 导入 {0} 个存档：游戏将从那里继续。
-
-= Yotikz's own are in data\{0}.
-fr Celles de Yotikz sont dans data\{0}.
-de Die eigenen von Yotikz liegen in data\{0}.
-es Las de Yotikz están en data\{0}.
-it Quelli di Yotikz sono in data\{0}.
-pt Os do Yotikz estão em data\{0}.
-pl Własne zapisy Yotikz są w data\{0}.
-ru Собственные сохранения Yotikz — в data\{0}.
-uk Власні збереження Yotikz — у data\{0}.
-tr Yotikz'in kendi kayıtları data\{0} içinde.
-nl Die van Yotikz zelf staan in data\{0}.
-ja Yotikz 自身のセーブは data\{0} にあります。
-ko Yotikz 자체 저장 데이터는 data\{0}에 있습니다.
-zh Yotikz 自己的存档在 data\{0}。
 
 = The saves could not be imported: {0}
 fr Les sauvegardes n'ont pas pu être importées : {0}
@@ -3009,15 +3534,15 @@ zh 打开 mods 文件夹
 
 = Edit its settings
 fr Modifier ses réglages
-de Einstellungen bearbeiten
+de Einstellungen
 es Editar sus ajustes
-it Modifica le impostazioni
-pt Editar as configurações
+it Impostazioni
+pt Configurações
 pl Edytuj ustawienia
-ru Изменить настройки
-uk Змінити налаштування
+ru Настройки
+uk Налаштування
 tr Ayarlarını düzenle
-nl Instellingen bewerken
+nl Instellingen
 ja 設定を編集
 ko 설정 편집
 zh 编辑其设置
@@ -3877,152 +4402,122 @@ ja 以前のバージョンを削除しました: {0} MB 空きました。セ�
 ko 이전 버전을 삭제했습니다: {0} MB 확보. 저장 데이터는 여기에 있습니다.
 zh 旧版本已删除：释放了 {0} MB。你的存档在这里。
 
-= Cleaner sun shadows
-fr Des ombres du soleil plus nettes
-de Sauberere Sonnenschatten
-es Sombras del sol más limpias
-it Ombre del sole più pulite
-pt Sombras do sol mais limpas
-pl Czystsze cienie słoneczne
-ru Более чистые солнечные тени
-uk Чистіші сонячні тіні
-tr Daha temiz güneş gölgeleri
-nl Schonere zonneschaduwen
-ja 太陽の影がよりきれいに
-ko 더 깨끗한 태양 그림자
-zh 更干净的阳光阴影
+= Your saves, safe
+fr Vos parties à l'abri
+de Deine Spielstände, sicher bewahrt
+es Tus partidas, a salvo
+it Le tue partite al sicuro
+pt Seus saves protegidos
+pl Twoje zapisy są bezpieczne
+ru Сохранения под защитой
+uk Збереження під захистом
+tr Kayıtlarınız güvende
+nl Je saves zijn veilig
+ja セーブをしっかり保護
+ko 안전한 저장 데이터
+zh 存档更安全
 
-= less of the grain on their soft edges
-fr moins de grain sur leurs bords doux
-de weniger Körnung an ihren weichen Rändern
-es menos grano en sus bordes suaves
-it meno grana sui bordi morbidi
-pt menos grão nas bordas suaves
-pl mniej ziarna na ich miękkich krawędziach
-ru меньше зернистости на мягких краях
-uk менше зернистості на м'яких краях
-tr yumuşak kenarlarında daha az gren
-nl minder korrel op hun zachte randen
-ja やわらかい縁のざらつきを軽減
-ko 부드러운 가장자리의 입자감 감소
-zh 柔和边缘的颗粒感更少
+= a copy before each PLAY, go back in one click
+fr une copie avant chaque JOUER, retour en un clic
+de eine Kopie vor jedem SPIELEN, zurück mit einem Klick
+es una copia antes de cada JUGAR, vuelve con un clic
+it una copia prima di ogni GIOCA, indietro con un clic
+pt uma cópia antes de cada JOGAR, volte com um clique
+pl kopia przed każdym GRAJ, powrót jednym kliknięciem
+ru копия перед каждым запуском, возврат в один клик
+uk копія перед кожним запуском, повернення одним кліком
+tr her OYNA'dan önce bir kopya, tek tıkla geri dönüş
+nl een kopie voor elke SPELEN, met één klik terug
+ja 「プレイ」の前に毎回コピー、ワンクリックで戻せます
+ko 플레이할 때마다 사본 보관, 클릭 한 번으로 복원
+zh 每次开始前自动留一份副本，一键恢复
 
-= Sharper roads and walls
-fr Routes et murs plus nets
-de Schärfere Straßen und Wände
-es Carreteras y paredes más nítidas
-it Strade e muri più nitidi
-pt Estradas e paredes mais nítidas
-pl Ostrzejsze drogi i ściany
-ru Более чёткие дороги и стены
-uk Чіткіші дороги та стіни
-tr Daha keskin yollar ve duvarlar
-nl Scherpere wegen en muren
-ja 道路や壁がよりくっきり
-ko 더 선명한 도로와 벽
-zh 更清晰的道路和墙面
+= Several games in turn
+fr Plusieurs parties tour à tour
+de Mehrere Spiele abwechselnd
+es Varias partidas por turnos
+it Più partite a turno
+pt Vários jogos em alternância
+pl Kilka gier na zmianę
+ru Несколько игр по очереди
+uk Кілька ігор по черзі
+tr Sırayla birkaç oyun
+nl Meerdere spellen om de beurt
+ja 複数のゲームを切り替え
+ko 여러 게임을 번갈아
+zh 多个进度轮流玩
 
-= 16x texture filtering, on by default
-fr filtrage des textures 16x, activé par défaut
-de 16x-Texturfilterung, standardmäßig an
-es filtrado de texturas 16x, activado por defecto
-it filtro texture 16x, attivo di default
-pt filtragem de texturas 16x, ativada por padrão
-pl filtrowanie tekstur 16x, domyślnie włączone
-ru фильтрация текстур 16x включена по умолчанию
-uk фільтрація текстур 16x увімкнена за замовчуванням
-tr 16x doku filtreleme, varsayılan olarak açık
-nl 16x textuurfiltering, standaard aan
-ja 16xテクスチャフィルタリングが標準でオン
-ko 16x 텍스처 필터링 기본 적용
-zh 默认开启 16x 纹理过滤
+= start a new one, yours stays in the Saves tab
+fr lancez-en une nouvelle, la vôtre reste dans l'onglet Sauvegardes
+de beginne ein neues, deines bleibt im Tab Spielstände
+es empieza una nueva, la tuya queda en la pestaña Partidas
+it iniziane una nuova, la tua resta nella scheda Salvataggi
+pt comece um novo, o seu fica na aba Saves
+pl zacznij nową, twoja zostaje w karcie Zapisy
+ru начните новую, ваша останется во вкладке «Сохранения»
+uk почніть нову, ваша лишиться у вкладці «Збереження»
+tr yenisine başlayın, sizinki Kayıtlar sekmesinde kalır
+nl begin een nieuw, het jouwe blijft in het tabblad Opslagen
+ja 新しく始めても、今のゲームは「セーブ」タブに残ります
+ko 새로 시작해도 기존 게임은 저장 데이터 탭에 남습니다
+zh 开始新的游戏，原来的保留在“存档”页
 
-= Safer updates
-fr Des mises à jour plus sûres
-de Sicherere Updates
-es Actualizaciones más seguras
-it Aggiornamenti più sicuri
-pt Atualizações mais seguras
-pl Bezpieczniejsze aktualizacje
-ru Более надёжные обновления
-uk Надійніші оновлення
-tr Daha güvenli güncellemeler
-nl Veiligere updates
-ja より安全なアップデート
-ko 더 안전한 업데이트
-zh 更安全的更新
+= 4K as a Series S
+fr La 4K en Series S
+de 4K als Series S
+es 4K como Series S
+it 4K come Series S
+pt 4K como Series S
+pl 4K jako Series S
+ru 4K в режиме Series S
+uk 4K у режимі Series S
+tr Series S olarak 4K
+nl 4K als Series S
+ja Series S での 4K
+ko Series S로 4K
+zh Series S 模式的 4K
 
-= in the same folder, your saves do not move
-fr dans le même dossier, vos sauvegardes ne bougent pas
-de im selben Ordner, deine Spielstände bleiben, wo sie sind
-es en la misma carpeta, tus partidas no se mueven
-it nella stessa cartella, i salvataggi non si spostano
-pt na mesma pasta, seus saves não saem do lugar
-pl w tym samym folderze, zapisy zostają na miejscu
-ru в той же папке, сохранения остаются на месте
-uk у тій самій папці, збереження лишаються на місці
-tr aynı klasörde, kayıtlarınız yerinde kalır
-nl in dezelfde map, je saves blijven staan
-ja 同じフォルダーで更新、セーブは移動しません
-ko 같은 폴더에서 진행되며 세이브는 그대로입니다
-zh 在同一文件夹内更新，存档不会移动
+= the game no longer crashes as it starts
+fr le jeu ne plante plus au démarrage
+de das Spiel stürzt beim Start nicht mehr ab
+es el juego ya no se cierra al arrancar
+it il gioco non si blocca più all'avvio
+pt o jogo não trava mais ao iniciar
+pl gra nie wyłącza się już przy starcie
+ru игра больше не вылетает при запуске
+uk гра більше не вилітає під час запуску
+tr oyun artık başlarken çökmüyor
+nl het spel crasht niet meer bij het starten
+ja 起動時にクラッシュしなくなりました
+ko 시작할 때 더 이상 충돌하지 않습니다
+zh 启动时不再崩溃
 
-= PlayStation button icons
-fr Icônes des boutons PlayStation
-de PlayStation-Tastensymbole
-es Iconos de botones de PlayStation
-it Icone dei tasti PlayStation
-pt Ícones de botões do PlayStation
-pl Ikony przycisków PlayStation
-ru Значки кнопок PlayStation
-uk Значки кнопок PlayStation
-tr PlayStation düğme simgeleri
-nl PlayStation-knoppictogrammen
-ja PlayStationのボタンアイコン
-ko PlayStation 버튼 아이콘
-zh PlayStation 按键图标
+= Your keys stay yours
+fr Vos touches restent les vôtres
+de Deine Tasten bleiben deine
+es Tus teclas siguen siendo tuyas
+it I tuoi tasti restano i tuoi
+pt Suas teclas continuam suas
+pl Twoje klawisze zostają twoje
+ru Ваши клавиши остаются вашими
+uk Ваші клавіші лишаються вашими
+tr Tuşlarınız sizin kalır
+nl Je toetsen blijven van jou
+ja キー設定はそのまま
+ko 내 키 설정은 그대로
+zh 你的按键设置保持不变
 
-= in the game's prompts, for a PlayStation controller
-fr dans les indications du jeu, avec une manette PlayStation
-de in den Hinweisen des Spiels, mit einem PlayStation-Controller
-es en las indicaciones del juego, con un mando de PlayStation
-it nelle indicazioni del gioco, con un controller PlayStation
-pt nas indicações do jogo, com um controle PlayStation
-pl w podpowiedziach gry, z kontrolerem PlayStation
-ru в подсказках игры, с контроллером PlayStation
-uk у підказках гри, з контролером PlayStation
-tr oyunun ipuçlarında, PlayStation kumandasıyla
-nl in de aanwijzingen van het spel, met een PlayStation-controller
-ja PlayStationコントローラー使用時、ゲーム内の操作表示に
-ko PlayStation 컨트롤러 사용 시 게임 내 안내에 표시
-zh 使用 PlayStation 手柄时显示在游戏提示中
-
-= Every F10 option explained
-fr Chaque option de F10 expliquée
-de Jede F10-Option erklärt
-es Cada opción de F10 explicada
-it Ogni opzione di F10 spiegata
-pt Cada opção do F10 explicada
-pl Każda opcja F10 objaśniona
-ru Каждая опция F10 с пояснением
-uk Кожна опція F10 з поясненням
-tr Her F10 seçeneği açıklandı
-nl Elke F10-optie uitgelegd
-ja F10の全項目に説明を追加
-ko 모든 F10 옵션에 설명 추가
-zh F10 的每个选项都有说明
-
-= point at the ? next to it
-fr pointez le ? à côté
-de zeige auf das ? daneben
-es apunta al ? que tiene al lado
-it punta il ? accanto
-pt aponte para o ? ao lado
-pl wskaż znak ? obok
-ru наведите на ? рядом с ней
-uk наведіть на ? поруч
-tr yanındaki ? işaretinin üzerine gelin
-nl wijs het ? ernaast aan
-ja 横の「?」にカーソルを合わせてください
-ko 옆의 ?에 커서를 올리세요
-zh 将鼠标移到旁边的 ? 上
+= an import leaves the ones you set
+fr une importation ne remplace plus celles que vous avez réglées
+de ein Import ersetzt deine eigenen nicht mehr
+es importar ya no reemplaza las que configuraste
+it l'importazione non sostituisce più quelli impostati da te
+pt importar não substitui mais as que você definiu
+pl import nie zastępuje już tych, które ustawisz
+ru импорт больше не заменяет настроенные вами
+uk імпорт більше не замінює налаштовані вами
+tr içe aktarma, ayarladıklarınızı artık değiştirmez
+nl importeren vervangt de jouwe niet meer
+ja インポートしても、決めたキーは置き換わりません
+ko 가져오기를 해도 직접 정한 키는 바뀌지 않습니다
+zh 导入不再覆盖你设置的按键

@@ -40,6 +40,8 @@ mod poolheap;
 mod feedlater;
 pub mod heapfeed;
 mod heappass;
+pub mod grain;
+pub mod haze;
 /// What ends the host's render passes, counted.
 #[cfg(feature = "diagnostics")]
 mod passes;

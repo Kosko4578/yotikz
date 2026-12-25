@@ -1,0 +1,548 @@
+//! The settings a PC starts with, made for what it can do: how fast its graphics card is
+//! ([`crate::power`]), its memory and its screen. They are put in at a first start, at an update
+//! whose settings are still those an earlier launcher put in ([`renew`]), and whenever the player
+//! asks for them, in the Settings tab ([`put`]).
+//!
+//! # What costs what
+//!
+//! Runs in town on an RTX 4060 with a Ryzen 5 7600X (2026-12-24, 7,000 to 8,000 draws): the size
+//! drawn is what the card feels, 23 ms a frame at 432x240, 30 at 1120x624, 42 at 1712x960. The
+//! game's own quality options are not: mirrors and reflections high against low, and tessellation,
+//! grass, trees and cars as a Series X has them, showed no cost (to a tenth or three of a ms), at
+//! 432x240 either, where the processor's part of a frame would show. So every PC keeps the fine ones,
+//! nothing here spares a slow processor, and the size drawn follows the card ([`millions_for`]).
+
+use crate::options::{Options, SCREEN};
+use crate::power;
+use crate::system::{self, Pc};
+use std::path::Path;
+
+/// What a PC can take.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Level {
+    /// A card slower than an RTX 4060: the same options, drawn a little smaller where DLSS makes the
+    /// picture.
+    Light,
+    /// About an RTX 4060, to an RTX 5060 and a little over.
+    Medium,
+    /// Faster: drawn larger, and what a Series X has that a Series S leaves out.
+    High,
+    /// Faster still, with the memory for it: the game sees a Series X.
+    Ultra,
+}
+
+impl Level {
+    #[cfg(test)]
+    pub const ALL: [Level; 4] = [Level::Light, Level::Medium, Level::High, Level::Ultra];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Level::Light => "LIGHT",
+            Level::Medium => "MEDIUM",
+            Level::High => "HIGH",
+            Level::Ultra => "ULTRA",
+        }
+    }
+}
+
+/// The settings made for a PC.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Automatic {
+    pub level: Level,
+    /// The upscaler's mode in the title's settings: how large the game is drawn.
+    mode: &'static str,
+    /// Whether the card has the 8 GB the game asks for.
+    roomy: bool,
+    /// An AMD card keeps the game's own quality values, as [`system::lift_amd`] put them back.
+    amd: bool,
+    nvidia: bool,
+    /// The card, as the settings file names what it was made for.
+    card: String,
+}
+
+/// What a frame takes an RTX 4060 in town, in ms: whatever the size, for each million pixels
+/// drawn, and for each million of the picture made of them (the upscaler, the game's effects and the
+/// last pass).
+const ANY_SIZE_MS: f64 = 17.3;
+const DRAWN_MS: f64 = 13.0;
+const SHOWN_MS: f64 = 0.9;
+/// How much longer the same frame takes as a Series X (2026-12-22).
+const SERIES_X: f64 = 1.18;
+
+/// The millions of pixels of a picture.
+fn millions((w, h): (u32, u32)) -> f64 {
+    f64::from(w) * f64::from(h) / 1e6
+}
+
+/// How many million pixels a card of speed `card` has the time to draw for an output of `output`, at
+/// 40 frames a second (a little over an RTX 4060) to 50 (an RTX 4090's).
+fn millions_for(card: u32, output: (u32, u32), series_x: bool) -> f64 {
+    let fps = (40.0 + (f64::from(card) - 130.0) / 19.0).clamp(40.0, 50.0);
+    let on_a_4060 = 1000.0 / fps * f64::from(card) / 100.0 / if series_x { SERIES_X } else { 1.0 };
+    (on_a_4060 - ANY_SIZE_MS - SHOWN_MS * millions(output)) / DRAWN_MS
+}
+
+/// The part of each side of an output of `output` that the upscaler's mode `mode` draws, as the layer
+/// makes it (`yotikz_gpu::dlss`): "auto high" as many pixels as quality draws of 2560x1440.
+fn part_of(mode: &str, output: (u32, u32)) -> f64 {
+    let auto = system::auto_part(output);
+    match mode {
+        "auto light" => (auto * 0.5 / 0.58).max(1.0 / 3.0),
+        "auto high" => (2.0 / 3.0 * (millions((2560, 1440)) / millions(output)).sqrt()).clamp(1.0 / 3.0, 2.0 / 3.0),
+        mode => system::MODES.iter().find(|m| m.0 == mode).map_or(auto, |m| m.1),
+    }
+}
+
+/// The upscaler's mode that draws the most of an output of `output` within `most` million pixels;
+/// "auto", the least a stronger card is given, where none larger does.
+fn mode_within(output: (u32, u32), most: f64) -> &'static str {
+    let part = |mode: &str| part_of(mode, output);
+    let within = |mode: &&str| part(mode) > part("auto") + 0.01 && part(mode).powi(2) * millions(output) <= most * 1.05;
+    let modes = ["auto high", "performance", "balanced", "quality"].into_iter().filter(within);
+    modes.max_by(|a, b| part(a).total_cmp(&part(b))).unwrap_or("auto")
+}
+
+impl Automatic {
+    pub fn for_pc(pc: &Pc, screen: Option<(u32, u32)>) -> Automatic {
+        let card = power::of(&pc.card, pc.vram_mb, pc.amd);
+        let level = match card {
+            0..90 => Level::Light,
+            90..130 => Level::Medium,
+            // A Series X's game takes 7 GB of an 8 GB card (2026-12-22), and more of the PC's own.
+            190.. if pc.vram_mb > 11 * 1024 && pc.ram_mb > 20 * 1024 => Level::Ultra,
+            _ => Level::High,
+        };
+        let output = system::sides(system::output_for(screen.unwrap_or((1920, 1080))));
+        // The cards without DLSS have FSR, which makes a poor picture of so few pixels (seen on a
+        // 2560x1440 screen, 2026-12-24): two frames a second are less to lose than that.
+        let dlss = pc.nvidia && pc.card.to_ascii_uppercase().contains("RTX");
+        let mode = match level {
+            Level::Light if dlss => "auto light",
+            Level::Light | Level::Medium => "auto",
+            Level::High | Level::Ultra => mode_within(output, millions_for(card, output, level == Level::Ultra)),
+        };
+        Automatic { level, mode, roomy: pc.vram_mb > 7 * 1024, amd: pc.amd, nvidia: pc.nvidia, card: pc.card.clone() }
+    }
+
+    /// The launcher's own part, in `o`: the console, the frame rate and the picture's size, and the
+    /// texture budget and frame generation left to the game.
+    pub fn apply(&self, o: &mut Options) {
+        o.series_s = self.level != Level::Ultra;
+        o.frame_rate = 60;
+        o.resolution = Some(SCREEN.to_owned());
+        o.stream_budget = None;
+        o.frame_generation = false;
+    }
+
+    /// [`Automatic::apply`] at a first start, with the card's own arithmetic in the shaders: a
+    /// fortieth of its time less than the next closest to the console's (2026-12-13), played with on
+    /// an RTX 4060 since. Not put in later: every shader would be prepared again.
+    pub fn apply_first(&self, o: &mut Options) {
+        self.apply(o);
+        if self.nvidia {
+            o.fast_math = 2;
+        }
+    }
+
+    /// The game's quality options, by the layer's names for them.
+    fn quality(&self) -> Vec<(&'static str, &'static str)> {
+        if self.amd {
+            return Vec::new();
+        }
+        let mut all = vec![("reflection_quality", "high")];
+        if self.roomy {
+            all.extend([("texture_quality", "ultra"), ("vehicle_hd_count", "4")]);
+        }
+        match self.level {
+            Level::Light | Level::Medium if self.roomy => all.push(("vehicle_max_texture_quality", "high")),
+            Level::High => all.extend([
+                ("vehicle_max_texture_quality", "high"),
+                ("directional_shadow_quality", "high"),
+                ("shadow_alpha_shadow_quality", "medium"),
+                ("shadow_grass_shadows", "medium"),
+                ("tessellation", "high"),
+                ("grass_lod", "1"),
+                ("tree_quality", "medium"),
+                ("imposter_quality", "medium"),
+            ]),
+            _ => {}
+        }
+        all
+    }
+
+    /// The layer's settings file for the title. What it does not name is the layer's own: the
+    /// sharpening, DLSS's model.
+    pub fn settings(&self) -> String {
+        let card = if self.card.is_empty() { "a graphics card not read" } else { &self.card };
+        let mut text = format!(
+            "; Written by the launcher for this PC ({card}, level {}).\n\
+             ; The menu in the game (F10) changes any of it and adds the other options here;\n\
+             ; \"Automatic settings\" in the launcher's Settings tab writes it again.\n\
+             [picture]\nupscaler_mode = {}\n",
+            self.level.name(),
+            self.mode
+        );
+        let quality = self.quality();
+        if !quality.is_empty() {
+            text.push_str("\n[untested]\n");
+            for (key, value) in quality {
+                text.push_str(&format!("{key} = {value}\n"));
+            }
+        }
+        text
+    }
+}
+
+/// What a player set to their taste, not to their PC: kept when the automatic settings are put in.
+const TASTE: [&str; 5] = ["button_icons", "gamma", "motion_blur", "motion_blur_limit", "motion_blur_scale"];
+
+/// The automatic settings' file, with the taste of the file `old` they replace.
+fn over(old: &str, auto: &Automatic) -> String {
+    TASTE.iter().fold(auto.settings(), |text, key| match system::setting_in(old, key) {
+        Some(value) => system::with_setting(&text, "picture", key, &value),
+        None => text,
+    })
+}
+
+/// Puts the automatic settings in, for the player who asks for them: `o`, for the caller to keep,
+/// and the title's settings file, the one before kept beside it as `settings-before-automatic.ini`.
+pub fn put(data: &Path, game_dir: &Path, o: &mut Options, auto: &Automatic) -> Result<(), String> {
+    auto.apply(o);
+    let Some(file) = system::title_settings_file(data, game_dir) else { return Ok(()) };
+    let failed = |p: &Path, e: std::io::Error| format!("{} could not be written: {e}", p.display());
+    let old = std::fs::read_to_string(&file).unwrap_or_default();
+    let new = over(&old, auto);
+    if !old.trim().is_empty() && old != new {
+        let kept = file.with_file_name("settings-before-automatic.ini");
+        std::fs::write(&kept, &old).map_err(|e| failed(&kept, e))?;
+    }
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| failed(dir, e))?;
+    }
+    std::fs::write(&file, new).map_err(|e| failed(&file, e))
+}
+
+/// Whether the settings file `text` is as a launcher up to v4.2 wrote it, nothing chosen since.
+fn as_written_before(text: &str) -> bool {
+    const WROTE: [(&str, &[&str]); 5] = [
+        ("upscaler_mode", &["quality", "balanced"]),
+        ("upscaler_sharpening", &["off"]),
+        ("directional_shadow_quality", &["low", "medium"]),
+        ("mirror_quality", &["low"]),
+        ("texture_quality", &["low", "high"]),
+    ];
+    text.contains(BY_US)
+        && text.lines().map(str::trim).filter(|l| !l.starts_with([';', '#', '['])).filter_map(|l| l.split_once('=')).all(
+            |(key, value)| WROTE.iter().any(|(k, values)| *k == key.trim() && values.contains(&value.trim())),
+        )
+}
+
+/// What a settings file of the launcher's begins with, in every version.
+const BY_US: &str = "Written by the launcher";
+
+/// Whether the console and the frame rate in `o` are as a launcher up to v4.2 chose them.
+fn as_chosen_before(o: &Options) -> bool {
+    o.stream_budget.is_none() && !o.frame_generation && matches!((o.series_s, o.frame_rate), (true, 30) | (false, 60))
+}
+
+/// `text`, a file of the launcher's the player changed since, with what the launcher had lowered in
+/// it given back: the sharpening, off in every file from v4.0 on, and the mirrors, whose finer
+/// picture costs nothing. The player's own choices stay.
+fn given_back(text: &str) -> String {
+    let mut new = text.to_owned();
+    if !text.contains(BY_US) {
+        return new;
+    }
+    for (section, key, was) in [("picture", "upscaler_sharpening", "off"), ("untested", "mirror_quality", "low")] {
+        if system::setting_in(&new, key).as_deref() == Some(was) {
+            new = system::with_setting(&new, section, key, "default");
+        }
+    }
+    new
+}
+
+/// Once per data folder, for those who update from v4.2 or before: the automatic settings in place
+/// of the ones an earlier launcher put in, chosen by the memory alone, where nothing was changed in
+/// them since; else [`given_back`]. `o` is for the caller to keep. Whether the automatic settings
+/// were put in.
+pub fn renew(data: &Path, game_dir: &Path, o: &mut Options, auto: &Automatic) -> Result<bool, String> {
+    /// Beside the settings, `picture-4.3-automatic.txt` says it was done.
+    const MARK: &str = "4.3-automatic";
+    let Some(file) = system::title_settings_file(data, game_dir) else { return Ok(false) };
+    if file.with_file_name(format!("picture-{MARK}.txt")).exists() {
+        return Ok(false);
+    }
+    // A size of the player's own, smaller than the one before v4.3, was chosen for speed.
+    let size = matches!(o.resolution.as_deref(), None | Some(SCREEN | "1920x1080"));
+    let ours = size && as_written_before(&std::fs::read_to_string(&file).unwrap_or_default());
+    system::lift_once(&file, MARK, |text| if ours { auto.settings() } else { given_back(text) })?;
+    if ours {
+        if as_chosen_before(o) {
+            auto.apply(o);
+        }
+        o.resolution = Some(SCREEN.to_owned());
+    }
+    Ok(ours)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pc(card: &str, vram_gb: u64, ram_gb: u64) -> Pc {
+        Pc {
+            card: card.to_owned(),
+            // A card sold as 8 GB shows about 8,000 MB of its own.
+            vram_mb: vram_gb * 1000,
+            ram_mb: ram_gb * 1024,
+            amd: card.starts_with("AMD"),
+            nvidia: card.starts_with("NVIDIA"),
+            ..Pc::default()
+        }
+    }
+
+    const FULL_HD: (u32, u32) = (1920, 1080);
+    const QHD: (u32, u32) = (2560, 1440);
+    const UHD: (u32, u32) = (3840, 2160);
+
+    /// The settings follow the card's speed, its memory only where it lacks.
+    #[test]
+    fn the_pc_picks_its_level() {
+        let level = |card: &str, vram: u64, ram: u64| Automatic::for_pc(&pc(card, vram, ram), Some(QHD)).level;
+        for (card, vram, ram, is) in [
+            ("NVIDIA GeForce RTX 4060", 8, 16, Level::Medium),
+            ("NVIDIA GeForce RTX 5060", 8, 32, Level::Medium),
+            ("NVIDIA GeForce RTX 4060 Laptop GPU", 8, 16, Level::Medium),
+            // 12 GB and 32 GB: the heaviest settings of all, up to v4.2.
+            ("NVIDIA GeForce RTX 3060", 12, 32, Level::Light),
+            ("NVIDIA GeForce RTX 2060", 6, 16, Level::Light),
+            ("AMD Radeon RX 6600", 8, 16, Level::Light),
+            // 8 GB or 16 GB of RAM: capped at 30 frames a second, up to v4.2.
+            ("NVIDIA GeForce RTX 3070 Ti", 8, 32, Level::High),
+            ("NVIDIA GeForce RTX 4080", 16, 16, Level::High),
+            ("NVIDIA GeForce RTX 4070", 12, 32, Level::High),
+            ("NVIDIA GeForce RTX 5070", 12, 32, Level::Ultra),
+            ("NVIDIA GeForce RTX 4090", 24, 64, Level::Ultra),
+            ("", 0, 0, Level::Light),
+        ] {
+            assert_eq!(level(card, vram, ram), is, "{card}");
+        }
+    }
+
+    /// The size drawn follows the card and the screen, and no card is asked for more than the least
+    /// but where it draws that at 40 frames a second.
+    #[test]
+    fn the_card_picks_the_size_drawn() {
+        for (card, vram, screen, mode) in [
+            ("NVIDIA GeForce RTX 2060", 6, FULL_HD, "auto light"),
+            ("NVIDIA GeForce RTX 3060 Laptop GPU", 6, QHD, "auto light"),
+            ("NVIDIA GeForce GTX 1660 SUPER", 6, FULL_HD, "auto"),
+            ("AMD Radeon RX 6600", 8, QHD, "auto"),
+            ("NVIDIA GeForce RTX 5060", 8, FULL_HD, "auto"),
+            ("NVIDIA GeForce RTX 5060", 8, UHD, "auto"),
+            ("NVIDIA GeForce RTX 5060 Ti", 16, FULL_HD, "quality"),
+            ("NVIDIA GeForce RTX 5060 Ti", 16, QHD, "performance"),
+            ("NVIDIA GeForce RTX 5060 Ti", 16, UHD, "auto"),
+            ("NVIDIA GeForce RTX 4070", 12, QHD, "balanced"),
+            ("NVIDIA GeForce RTX 5070", 12, QHD, "balanced"),
+            ("NVIDIA GeForce RTX 4070 SUPER", 12, QHD, "quality"),
+            ("NVIDIA GeForce RTX 5070", 12, UHD, "auto"),
+            ("NVIDIA GeForce RTX 4080", 16, FULL_HD, "quality"),
+            ("NVIDIA GeForce RTX 4080", 16, UHD, "auto high"),
+            ("NVIDIA GeForce RTX 4080", 16, QHD, "quality"),
+            ("NVIDIA GeForce RTX 4090", 24, UHD, "performance"),
+        ] {
+            let pc = pc(card, vram, 32);
+            let auto = Automatic::for_pc(&pc, Some(screen));
+            assert_eq!(auto.mode, mode, "{card} at {screen:?}");
+            // "auto" is the least the upscaler takes of a 4K output.
+            let ms = frame_ms(&pc, screen);
+            assert!(mode.starts_with("auto") && mode != "auto high" || ms < 25.5, "{card} at {screen:?}: {ms:.1} ms");
+        }
+        // A screen not read is taken as the most common one.
+        let card = pc("NVIDIA GeForce RTX 4070", 12, 32);
+        assert_eq!(Automatic::for_pc(&card, None), Automatic::for_pc(&card, Some(FULL_HD)));
+    }
+
+    /// What a frame in town takes `pc`'s card with its settings, by the costs above.
+    fn frame_ms(pc: &Pc, screen: (u32, u32)) -> f64 {
+        let auto = Automatic::for_pc(pc, Some(screen));
+        let drawn = part_of(auto.mode, screen).powi(2) * millions(screen);
+        let console = if auto.level == Level::Ultra { SERIES_X } else { 1.0 };
+        (ANY_SIZE_MS + SHOWN_MS * millions(screen) + DRAWN_MS * drawn) * console * 100.0 / f64::from(power::of(&pc.card, pc.vram_mb, pc.amd))
+    }
+
+    /// `cargo test -p yotikz-launcher what_pcs_get -- --ignored --nocapture`: what some PCs get, and
+    /// the frames a second the costs above make of it in town.
+    #[test]
+    #[ignore = "prints a table, to read"]
+    fn what_pcs_get() {
+        for (card, vram, ram) in [
+            ("NVIDIA GeForce GTX 1660 SUPER", 6, 16),
+            ("NVIDIA GeForce RTX 3050", 8, 16),
+            ("NVIDIA GeForce RTX 2060", 6, 16),
+            ("NVIDIA GeForce RTX 3060", 12, 32),
+            ("NVIDIA GeForce RTX 4060", 8, 16),
+            ("NVIDIA GeForce RTX 5060", 8, 32),
+            ("NVIDIA GeForce RTX 3070 Ti", 8, 32),
+            ("NVIDIA GeForce RTX 5060 Ti", 16, 32),
+            ("NVIDIA GeForce RTX 4070", 12, 32),
+            ("NVIDIA GeForce RTX 4070 SUPER", 12, 32),
+            ("NVIDIA GeForce RTX 5070", 12, 32),
+            ("NVIDIA GeForce RTX 4080", 16, 32),
+            ("NVIDIA GeForce RTX 4090", 24, 64),
+            ("AMD Radeon RX 6600", 8, 16),
+            ("AMD Radeon RX 9060 XT", 16, 32),
+            ("AMD Radeon RX 9070 XT", 16, 32),
+        ] {
+            for screen in [FULL_HD, QHD, UHD] {
+                let pc = pc(card, vram, ram);
+                let auto = Automatic::for_pc(&pc, Some(screen));
+                let drawn = part_of(auto.mode, screen).powi(2) * millions(screen);
+                let fps = 1000.0 / frame_ms(&pc, screen);
+                println!("{card:32} {:4}p {:6} {:11} {drawn:.2} Mpix {fps:3.0} fps", screen.1, auto.level.name(), auto.mode);
+            }
+        }
+        for (card, vram) in [("NVIDIA GeForce RTX 3060", 12), ("NVIDIA GeForce RTX 3070 Ti", 8), ("NVIDIA GeForce RTX 4090", 24)] {
+            println!("\n{}", Automatic::for_pc(&pc(card, vram, 32), Some(QHD)).settings());
+        }
+    }
+
+    #[test]
+    fn the_settings_say_what_the_layer_takes() {
+        let made = |card: &str, vram: u64| Automatic::for_pc(&pc(card, vram, 32), Some(QHD)).settings();
+        let medium = made("NVIDIA GeForce RTX 5060", 8);
+        for (key, value) in [("upscaler_mode", "auto"), ("reflection_quality", "high"), ("vehicle_hd_count", "4")] {
+            assert_eq!(system::setting_in(&medium, key).as_deref(), Some(value));
+        }
+        // The layer's own, better than what the launcher wrote up to v4.2.
+        for key in ["upscaler_sharpening", "dlss_model", "mirror_quality"] {
+            assert_eq!(system::setting_in(&medium, key), None);
+        }
+        assert_eq!(system::setting_in(&made("NVIDIA GeForce RTX 2060", 6), "vehicle_hd_count"), None, "6 GB");
+        assert!(!made("AMD Radeon RX 9060 XT", 16).contains("[untested]"));
+        assert_eq!(system::setting_in(&made("NVIDIA GeForce RTX 4070", 12), "tessellation").as_deref(), Some("high"));
+        let mut o = Options { frame_generation: true, stream_budget: Some(1500), frame_rate: 30, ..Options::default() };
+        Automatic::for_pc(&pc("NVIDIA GeForce RTX 5060", 8, 32), Some(QHD)).apply(&mut o);
+        assert_eq!(o, Options { series_s: true, resolution: Some(SCREEN.to_owned()), ..Options::default() });
+        Automatic::for_pc(&pc("NVIDIA GeForce RTX 4090", 24, 64), Some(UHD)).apply(&mut o);
+        assert!(!o.series_s);
+        // The shaders' arithmetic only as an install begins.
+        for (card, fast_math) in [("NVIDIA GeForce RTX 5060", 2), ("AMD Radeon RX 7600", 0)] {
+            let auto = Automatic::for_pc(&pc(card, 8, 32), Some(QHD));
+            let (mut first, mut later) = (Options::default(), Options::default());
+            auto.apply_first(&mut first);
+            auto.apply(&mut later);
+            assert_eq!((first.fast_math, later.fast_math), (fast_math, 0), "{card}");
+        }
+    }
+
+    /// The files the launcher wrote: v4.0, v4.1 (more memory), v4.2, v2.6 as v4.1.1 brought it up.
+    const BEFORE: [&str; 4] = [
+        "; Written by the launcher for a PC with 8 GB\n[picture]\nupscaler_mode = quality\nupscaler_sharpening = off\n\n[untested]\ndirectional_shadow_quality = low\nmirror_quality = low\ntexture_quality = high\n",
+        "; Written by the launcher for a PC with more than 8 GB\r\n[picture]\r\nupscaler_mode = balanced\r\nupscaler_sharpening = off\r\n",
+        "; Written by the launcher for a PC with 8 GB\n[picture]\nupscaler_mode = balanced\nupscaler_sharpening = off\n\n[untested]\nmirror_quality = low\ntexture_quality = high\n",
+        "; Written by the launcher for a PC with 8 GB\n[untested]\ndirectional_shadow_quality = medium\nmirror_quality = low\ntexture_quality = high\n\n[picture]\nupscaler_mode = balanced\n",
+    ];
+
+    /// A data folder and a game's, for a test of the files.
+    struct Folders {
+        dir: std::path::PathBuf,
+        game: std::path::PathBuf,
+        data: std::path::PathBuf,
+        file: std::path::PathBuf,
+    }
+
+    impl Folders {
+        fn new(name: &str) -> Folders {
+            let dir = std::env::temp_dir().join(format!("launcher-auto-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            let (game, data) = (dir.join("game"), dir.join("data"));
+            std::fs::create_dir_all(&game).unwrap();
+            std::fs::write(game.join("MicrosoftGame.config"), "<Game><TitleId>1234ABCD</TitleId></Game>").unwrap();
+            let file = data.join("1234ABCD").join("settings.ini");
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            Folders { dir, game, data, file }
+        }
+
+        fn text(&self) -> String {
+            std::fs::read_to_string(&self.file).unwrap()
+        }
+    }
+
+    impl Drop for Folders {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    #[test]
+    fn an_update_renews_what_nobody_changed() {
+        let auto = Automatic::for_pc(&pc("NVIDIA GeForce RTX 5060", 8, 32), Some(QHD));
+        for (i, before) in BEFORE.into_iter().enumerate() {
+            let f = Folders::new(&format!("renew-{i}"));
+            std::fs::write(&f.file, before).unwrap();
+            let mut o = Options { series_s: true, frame_rate: 30, resolution: Some("1920x1080".to_owned()), ..Options::default() };
+            assert_eq!(renew(&f.data, &f.game, &mut o, &auto), Ok(true), "{before}");
+            assert_eq!(f.text(), auto.settings());
+            assert_eq!((o.series_s, o.frame_rate, o.resolution.as_deref()), (true, 60, Some(SCREEN)));
+            // Once: what is chosen after that stays.
+            std::fs::write(&f.file, before).unwrap();
+            o.frame_rate = 30;
+            assert_eq!(renew(&f.data, &f.game, &mut o, &auto), Ok(false));
+            assert_eq!((f.text().as_str(), o.frame_rate), (before, 30));
+        }
+        // The game's settings are the launcher's, the frame rate is the player's.
+        let f = Folders::new("rate");
+        std::fs::write(&f.file, BEFORE[2]).unwrap();
+        let mut o = Options { series_s: true, frame_rate: 40, ..Options::default() };
+        assert_eq!(renew(&f.data, &f.game, &mut o, &auto), Ok(true));
+        assert_eq!((o.frame_rate, o.resolution.as_deref()), (40, Some(SCREEN)));
+    }
+
+    #[test]
+    fn an_update_keeps_what_the_player_chose() {
+        let auto = Automatic::for_pc(&pc("NVIDIA GeForce RTX 5060", 8, 32), Some(QHD));
+        let f = Folders::new("keep");
+        let mine = "; Written by the launcher for a PC with 8 GB\n[picture]\nupscaler_mode = quality\nupscaler_sharpening = off\nreflex = off\n\n[untested]\nmirror_quality = low\nlod_scale = 1\n";
+        std::fs::write(&f.file, mine).unwrap();
+        let before = Options { series_s: true, frame_rate: 30, resolution: Some("1920x1080".to_owned()), ..Options::default() };
+        let mut o = before.clone();
+        assert_eq!(renew(&f.data, &f.game, &mut o, &auto), Ok(false));
+        assert_eq!(o, before);
+        assert_eq!(
+            f.text(),
+            "; Written by the launcher for a PC with 8 GB\n[picture]\nupscaler_mode = quality\nupscaler_sharpening = default\nreflex = off\n\n[untested]\nmirror_quality = default\nlod_scale = 1\n"
+        );
+        // A file of the player's own, and a size smaller than the launcher's: theirs.
+        let own = "[picture]\nupscaler_sharpening = off\n[untested]\nmirror_quality = low\n";
+        assert_eq!(given_back(own), own);
+        assert!(!as_written_before(own));
+        let f = Folders::new("small");
+        std::fs::write(&f.file, BEFORE[2]).unwrap();
+        let mut o = Options { series_s: true, frame_rate: 30, resolution: Some("1280x720".to_owned()), ..Options::default() };
+        assert_eq!(renew(&f.data, &f.game, &mut o, &auto), Ok(false));
+        assert_eq!((o.frame_rate, o.resolution.as_deref()), (30, Some("1280x720")));
+        assert_eq!(system::setting_in(&f.text(), "upscaler_mode").as_deref(), Some("balanced"));
+    }
+
+    #[test]
+    fn asked_for_they_replace_all_but_the_players_taste() {
+        let auto = Automatic::for_pc(&pc("NVIDIA GeForce RTX 5060", 8, 32), Some(QHD));
+        let f = Folders::new("put");
+        let mine = "[picture]\nupscaler_mode = quality\nmotion_blur = off\nbutton_icons = playstation\n[untested]\nlod_scale = 0.5\n";
+        std::fs::write(&f.file, mine).unwrap();
+        let mut o = Options { stream_budget: Some(1500), ..Options::default() };
+        assert_eq!(put(&f.data, &f.game, &mut o, &auto), Ok(()));
+        assert_eq!((o.series_s, o.stream_budget), (true, None));
+        let text = f.text();
+        for (key, value) in [("upscaler_mode", Some("auto")), ("motion_blur", Some("off")), ("button_icons", Some("playstation")), ("lod_scale", None)] {
+            assert_eq!(system::setting_in(&text, key).as_deref(), value, "{key}");
+        }
+        assert_eq!(std::fs::read_to_string(f.file.with_file_name("settings-before-automatic.ini")).unwrap(), mine);
+        // Asked for again, nothing changes and the player's file kept stays theirs.
+        assert_eq!(put(&f.data, &f.game, &mut o, &auto), Ok(()));
+        assert_eq!(f.text(), text);
+        assert_eq!(std::fs::read_to_string(f.file.with_file_name("settings-before-automatic.ini")).unwrap(), mine);
+    }
+}

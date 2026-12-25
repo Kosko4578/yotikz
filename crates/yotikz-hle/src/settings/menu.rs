@@ -303,7 +303,7 @@ fn change(s: &mut State, o: usize, to: Pick) {
             QUEUED.store(true, std::sync::atomic::Ordering::Release);
             if w == When::Now { "at once" } else { "at once, by the title's frame reset" }.to_owned()
         }
-        When::Start(why) => format!("at the next start ({why})"),
+        When::Start(why) | When::Later(why) => format!("at the next start ({why})"),
     };
     println!(
         "settings       menu: {} {} -> {}, {when}; {saved}",

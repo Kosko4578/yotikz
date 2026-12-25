@@ -453,6 +453,8 @@ fn scheduler() -> Option<&'static Scheduler> {
         tracing::info!(workers = started, "dstorage: workers (YOTIKZ_DSTORAGE_WORKERS)");
         #[cfg(feature = "diagnostics")]
         yotikz_gpu::on_report(stats::report);
+        #[cfg(not(feature = "diagnostics"))]
+        yotikz_gpu::on_every_report(stats::report);
     });
     Some(scheduler)
 }

@@ -39,6 +39,9 @@ pub enum Target {
     /// What answers the title's upscaler (`yotikz_gpu::dlss`): 0 the
     /// title's own, 1 DLSS, 2 FSR.
     Upscaler,
+    /// The model DLSS rebuilds the picture with (`yotikz_gpu::dlss`
+    /// `ask_model`): NVIDIA's number of its preset.
+    DlssModel,
     /// The upscaled picture's sharpening (`yotikz_gpu::sharpen`): 0 off
     /// to 1.
     Sharpening,
@@ -50,6 +53,16 @@ pub enum Target {
     /// The levels below the title's choice every streamed texture is asked
     /// for (`yotikz_gpu::cardmem` `ask_texture_drop`): 0 to 2.
     TextureDetail,
+    /// Streamed textures while the player drives fast
+    /// (`yotikz_gpu::cardmem` `ask_speed_textures`): 0 as at any speed, 1
+    /// at most the level below the finest, 2 the title's rule.
+    SpeedTextures,
+    /// How wide the haze blurs the distance (`yotikz_gpu::haze`): 0 as on
+    /// a picture drawn 1920 pixels wide, 1 the title's own, 2 not at all.
+    HazeBlur,
+    /// How far the indirect light is shifted at random (`yotikz_gpu::grain`):
+    /// 0 half as far as the title does, 1 as far, 2 not at all.
+    LightGrain,
     /// The least anisotropy of the title's anisotropic samplers
     /// (`yotikz_gpu::sampler`): 0 the title's own, to 16.
     Anisotropy,
@@ -74,11 +87,14 @@ impl Target {
             Target::Field { .. } | Target::OutputSize { .. } => None,
             Target::Upscaler => Some("DLSS where the card has it, else FSR"),
             Target::UpscalerScale => Some("performance"),
-            Target::Sharpening => Some("off"),
-            Target::Reflex => Some("on"),
+            // `yotikz_gpu::sharpen::DEFAULT`.
+            Target::Sharpening => Some("0.2"),
+            // `yotikz_gpu::reflex` has what it costs.
+            Target::Reflex => Some("off"),
             Target::FrameGeneration => Some("off"),
             Target::FrameGenerator => Some("DLSS where the card has it, else FSR"),
-            Target::TextureDetail => Some("full"),
+            Target::TextureDetail | Target::SpeedTextures => Some("full"),
+            Target::HazeBlur | Target::LightGrain | Target::DlssModel => Some("auto"),
             Target::Anisotropy => Some("16x"),
             Target::Pacing => Some("on"),
             Target::ButtonIcons => Some("auto"),
@@ -97,6 +113,10 @@ impl Target {
             | Target::FrameGeneration
             | Target::FrameGenerator
             | Target::TextureDetail
+            | Target::SpeedTextures
+            | Target::HazeBlur
+            | Target::LightGrain
+            | Target::DlssModel
             | Target::Anisotropy
             | Target::Pacing
             | Target::ButtonIcons => false,
@@ -140,6 +160,10 @@ pub enum When {
     /// runs once. An option declared so is given at the launch alone
     /// ([`Setting::at_launch`]).
     Start(&'static str),
+    /// From the file as the title starts; a change waits for the next
+    /// start, for the reason given: made while it runs it stops the title,
+    /// whose console never makes it.
+    Later(&'static str),
 }
 
 /// Where an option shows in the menu (F10): by what it changes, whether its
@@ -344,9 +368,13 @@ pub const SETTINGS: &[Setting] = &[
         key: "upscaler_mode",
         page: Page::Picture,
         label: "Upscaler mode",
-        about: "Render size while DLSS or FSR upscales, each side as a part of the output's: quality 0.667, balanced 0.58, performance 0.5, ultra performance 0.333, to the nearest multiple of 16 pixels.",
+        about: "Render size while DLSS or FSR upscales, each side as a part of the output's: quality 0.667, balanced 0.58, performance 0.5, ultra performance 0.333, to the nearest multiple of 16 pixels; auto: as many pixels as balanced renders of 1920x1080, whatever the output (1120x624 of 2560x1440), and no less than a third of each side; auto light: the same with performance's, for a small card; auto high: as many as quality renders of 2560x1440, for a strong one.",
         target: Target::UpscalerScale,
         choices: &[
+            // `yotikz_gpu::dlss::AUTO`, `AUTO_LIGHT` and `AUTO_HIGH`.
+            c("auto", 0.0),
+            c("auto light", -1.0),
+            c("auto high", -2.0),
             c("quality", 2.0 / 3.0),
             c("balanced", 0.58),
             c("performance", 0.5),
@@ -356,10 +384,21 @@ pub const SETTINGS: &[Setting] = &[
         env: Some("YOTIKZ_UPSCALER_SCALE"),
     },
     Setting {
+        key: "dlss_model",
+        page: Page::Picture,
+        label: "DLSS model",
+        about: "The model DLSS rebuilds the picture with. fast: preset K, the lightest; sharp: M and sharpest: L, NVIDIA's newer ones for a picture enlarged two and three times, with finer detail and less noise behind what moves; each takes more of the card's time. auto: the one made for how much the picture is enlarged, on RTX 40 cards and newer; fast on the others.",
+        target: Target::DlssModel,
+        // NVIDIA's numbers of the presets (`yotikz_gpu::dlss` `PRESET_K`), 0 the layer's choice.
+        choices: &[c("auto", 0.0), c("fast", 11.0), c("sharp", 13.0), c("sharpest", 12.0)],
+        when: When::Now,
+        env: Some("YOTIKZ_DLSS_PRESET"),
+    },
+    Setting {
         key: "upscaler_sharpening",
         page: Page::Picture,
         label: "Upscaler sharpening",
-        about: "Sharpening of the upscaled picture: FSR's own under FSR, NVIDIA Image Scaling's under DLSS, none with the title's own upscaler. The title's own sharpening never runs with an upscaler.",
+        about: "Sharpening of the upscaled picture, DLSS's or FSR's: the layer's, stronger the more the picture is enlarged, and none where it is dark; none with the title's own upscaler, whose own sharpening never runs.",
         target: Target::Sharpening,
         choices: &[
             c("off", 0.0),
@@ -401,7 +440,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "reflex",
         page: Page::Picture,
         label: "NVIDIA Reflex",
-        about: "The driver starts each frame's game tick as late as the card can take the frame, so what the pad does shows sooner. Boost also holds the card at its highest clock. NVIDIA cards.",
+        about: "The driver starts each frame's game tick as late as the card can take the frame, so what the pad does shows sooner; the card then waits at times, which costs about a tenth of the frame rate in town. Boost also holds the card at its highest clock. NVIDIA cards; always on while DLSS generates frames.",
         target: Target::Reflex,
         choices: &[c("off", 0.0), c("on", 1.0), c("boost", 2.0)],
         when: When::Now,
@@ -416,6 +455,36 @@ pub const SETTINGS: &[Setting] = &[
         choices: &[c("full", 0.0), c("1 level down", 1.0), c("2 levels down", 2.0)],
         when: When::Now,
         env: Some("YOTIKZ_TEXTURE_DETAIL"),
+    },
+    Setting {
+        key: "speed_textures",
+        page: Page::Picture,
+        label: "Textures at speed",
+        about: "Streamed textures while driving at 100 km/h (63 mph) or more: full, as at any speed (one level coarser at most past 200 km/h); 1 level down, never the finest; title's own, whose rule leaves what comes into view at its coarsest until the car slows down.",
+        target: Target::SpeedTextures,
+        choices: &[c("full", 0.0), c("1 level down", 1.0), c("title's own", 2.0)],
+        when: When::Now,
+        env: Some("YOTIKZ_SPEED_TEXTURES"),
+    },
+    Setting {
+        key: "haze_blur",
+        page: Page::Picture,
+        label: "Distance haze blur",
+        about: "The haze softens the distance by a blur a fixed number of drawn pixels wide, so the smaller the picture is drawn, the softer the distance. auto: as on a picture drawn 1920 pixels wide; title's own; off: the haze without its blur.",
+        target: Target::HazeBlur,
+        choices: &[c("auto", 0.0), c("title's own", 1.0), c("off", 2.0)],
+        when: When::Now,
+        env: Some("YOTIKZ_HAZE_BLUR"),
+    },
+    Setting {
+        key: "light_grain",
+        page: Page::Picture,
+        label: "Grain in the light",
+        about: "The light that reaches shaded places is worked out for points several pixels apart, and each pixel takes that of a place a random step away, new each frame: grain where the upscaler has no earlier frame to smooth it with, as behind a moving car. auto: half the title's steps; title's own; none: no random step, smoothest, and the points may show as soft patches.",
+        target: Target::LightGrain,
+        choices: &[c("auto", 0.0), c("title's own", 1.0), c("none", 2.0)],
+        when: When::Now,
+        env: Some("YOTIKZ_LIGHT_GRAIN"),
     },
     Setting {
         key: "texture_filtering",
@@ -596,7 +665,7 @@ pub const SETTINGS: &[Setting] = &[
     untested("rt_lod_light_shadows", "Ray-traced distant lights", "Ray-traced shadows of distant lights.", 0x590, Kind::Bool, SWITCH, When::Now),
     untested("rt_dynamic_shadows", "Ray-traced moving shadows", "Ray-traced shadows of moving objects.", 0x591, Kind::Bool, SWITCH, When::Now),
     untested("shadow_alpha_shadow_quality", "See-through shadow quality", "Quality of shadows of see-through surfaces.", 0x59c, Kind::I32, QUALITY, When::Now),
-    untested("shadow_alpha_tinted_shadows", "Tinted see-through shadows", "Tinted shadows of see-through surfaces.", 0x5a0, Kind::Bool, SWITCH, When::Now),
+    untested("shadow_alpha_tinted_shadows", "Tinted see-through shadows", "Tinted shadows of see-through surfaces.", 0x5a0, Kind::Bool, SWITCH, When::Later("the title makes their texture as it starts")),
     untested("shadow_grass_shadows", "Grass shadows", "Quality of grass shadows.", 0x5a4, Kind::I32, QUALITY, When::Now),
     untested("shadow_long_shadows", "Long shadows", "Long shadows.", 0x5a8, Kind::Bool, SWITCH, When::Now),
     untested("shadow_particle_shadows", "Particle shadows", "Shadows of particles.", 0x5a9, Kind::Bool, SWITCH, When::Now),

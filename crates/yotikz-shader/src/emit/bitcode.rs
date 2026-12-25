@@ -242,6 +242,10 @@ pub(crate) struct Module {
     globals: Vec<Global>,
     funcs: Vec<Func>,
     func_ids: HashMap<String, u32>,
+    /// The program reads tables' constants through constant buffers of the
+    /// view heap (`shader::WINDOWS`): the clean-up takes such a read for one
+    /// of a buffer (`opt::FIXED`).
+    pub windows: bool,
     insts: Vec<Inst>,
     blocks: Vec<Block>,
     mds: Vec<MdDef>,

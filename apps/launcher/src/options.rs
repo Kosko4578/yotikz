@@ -14,6 +14,10 @@
 pub const RESOLUTIONS: [&str; 9] =
     ["3840x2160", "2560x1440", "1920x1080", "1664x936", "1280x720", "5120x1440", "3840x1600", "3440x1440", "2560x1080"];
 
+/// The output size that is the screen's own, read at each start ([`crate::system::output_for`]):
+/// DLSS or FSR brings the picture up to it, and nothing stretches it after them.
+pub const SCREEN: &str = "screen";
+
 /// The add-ons by name: the store id the game asks about, and what it is.
 pub const ADDONS: [(&str, &str, &str); 2] =
     [("ultimate", "9PN4LLBR8RCH", "the Ultimate upgrade"), ("vcp", "9PLVSSH8849X", "the VCP add-on")];
@@ -35,7 +39,7 @@ pub struct Options {
     /// The game's folder, the one with its program; empty while none is set.
     pub game_dir: String,
     pub frame_rate: u32,
-    /// One of [`RESOLUTIONS`]; `None`: the size the game's own settings hold.
+    /// [`SCREEN`] or one of [`RESOLUTIONS`]; `None`: the size the game's own settings hold.
     pub resolution: Option<String>,
     /// The game's budget for streamed memory in MB; `None`: its own.
     pub stream_budget: Option<u64>,
@@ -109,10 +113,11 @@ console = series-x
 ; 60 and the layer's clock to 50. It wins over the frame-rate cap of the menu in the game (F10).
 frame_rate = 60
 
-; The output size the game renders at: default, or one of 3840x2160, 2560x1440, 1920x1080,
-; 1664x936, 1280x720, or for an ultrawide screen 5120x1440, 3840x1600, 3440x1440, 2560x1080
-; (the game's interface stays 16:9, in the middle). default leaves the size the game's own
-; settings hold. A smaller size costs the graphics card less.
+; The size of the picture DLSS or FSR makes: screen, the size of your screen, which is the
+; sharpest; default, the size the game's own settings hold; or one of 3840x2160, 2560x1440,
+; 1920x1080, 1664x936, 1280x720, or for an ultrawide screen 5120x1440, 3840x1600, 3440x1440,
+; 2560x1080 (the game's interface stays 16:9, in the middle). A size smaller than the screen costs
+; the graphics card less and is stretched to it, which blurs it.
 resolution = default
 
 ; The upscaler (DLSS or FSR), its mode and sharpening, frame generation and Reflex are set in the
@@ -205,9 +210,9 @@ impl Options {
                 "resolution" => {
                     o.resolution = match value.as_str() {
                         "default" => None,
-                        v if RESOLUTIONS.contains(&v) => Some(value),
+                        v if v == SCREEN || RESOLUTIONS.contains(&v) => Some(value),
                         _ => {
-                            return Err(format!("resolution is default or one of {}, not {value}", RESOLUTIONS.join(", ")));
+                            return Err(format!("resolution is {SCREEN}, default or one of {}, not {value}", RESOLUTIONS.join(", ")));
                         }
                     }
                 }
@@ -410,7 +415,7 @@ mod tests {
 
     #[test]
     fn the_ultrawide_sizes_are_taken() {
-        for size in ["5120x1440", "3840x1600", "3440x1440", "2560x1080"] {
+        for size in ["5120x1440", "3840x1600", "3440x1440", "2560x1080", SCREEN] {
             let o = Options::parse(&format!("resolution = {size}")).unwrap();
             assert_eq!(o.resolution.as_deref(), Some(size));
         }

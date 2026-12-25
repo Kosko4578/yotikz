@@ -128,8 +128,9 @@ mod tests {
     use super::*;
 
     /// The texts the code shows: each `t("...")` and `tf("...` of the launcher's files.
-    const SOURCES: [&str; 7] = [
+    const SOURCES: [&str; 8] = [
         include_str!("main.rs"),
+        include_str!("auto.rs"),
         include_str!("page.rs"),
         include_str!("check.rs"),
         include_str!("saves.rs"),
@@ -139,7 +140,8 @@ mod tests {
     ];
 
     /// The texts shown that are not written in a call of [`t`] but kept elsewhere and shown
-    /// through it: the tabs' names, the animation's words, the libraries', the presets'.
+    /// through it: the tabs' names, the animation's words, the libraries', the automatic settings'
+    /// levels.
     fn kept() -> Vec<String> {
         let mut all: Vec<String> = crate::page::TABS.iter().map(|(_, name)| (*name).to_owned()).collect();
         for kind in [crate::intro::Kind::Welcome, crate::intro::Kind::News] {
@@ -148,7 +150,7 @@ mod tests {
             all.extend(items.iter().flat_map(|i| [i.title.to_owned(), i.line.to_owned()]));
         }
         all.extend(crate::libraries::SETS.iter().map(|s| s.what.to_owned()));
-        all.extend([crate::system::Preset::Medium.name(), crate::system::Preset::High.name()].map(str::to_owned));
+        all.extend(crate::auto::Level::ALL.map(|l| l.name().to_owned()));
         all
     }
 

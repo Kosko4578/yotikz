@@ -7,7 +7,9 @@
 //! (in the queue before a worker takes the request; from the title's
 //! Submit to the status entry it polls), the queue's depth, the staging
 //! refusals and the decoded-result store's counts. A release build keeps
-//! the same calls, which do nothing.
+//! the same calls and one line of them with each report: the requests, their
+//! bytes and how long they waited for a worker (what makes a texture come
+//! late); the rest do nothing.
 
 /// Where a worker's time goes while it runs a request.
 #[derive(Clone, Copy)]
@@ -41,30 +43,63 @@ pub(super) enum Served {
 pub(super) use on::*;
 
 #[cfg(not(feature = "diagnostics"))]
-pub(super) use off::*;
+pub(super) use brief::*;
 
 #[cfg(not(feature = "diagnostics"))]
-mod off {
+mod brief {
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    use std::time::Instant;
+
     use super::{Phase, Served};
 
-    /// When a request or status entry was submitted (nothing kept).
+    /// When a request or status entry was submitted.
     #[derive(Clone, Copy)]
-    pub(crate) struct Stamp;
+    pub(crate) struct Stamp(Instant);
 
     impl Stamp {
         pub(crate) fn now() -> Stamp {
-            Stamp
+            Stamp(Instant::now())
         }
     }
+
+    /// Since the last report: requests run, their destination bytes, the
+    /// microseconds they waited for a worker, the longest such wait, those
+    /// that waited over 100 ms, the most waiting after a submission.
+    static COUNTS: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
 
     pub(crate) fn timed<T>(_: Phase, f: impl FnOnce() -> T) -> T {
         f()
     }
-    pub(crate) fn started(_: Stamp) {}
-    pub(crate) fn finished(_: &super::super::Request, _: Served) {}
+    pub(crate) fn started(queued: Stamp) {
+        let us = queued.0.elapsed().as_micros() as u64;
+        COUNTS[2].fetch_add(us, Relaxed);
+        COUNTS[3].fetch_max(us, Relaxed);
+        COUNTS[4].fetch_add(u64::from(us > 100_000), Relaxed);
+    }
+    pub(crate) fn finished(request: &super::super::Request, _: Served) {
+        COUNTS[0].fetch_add(1, Relaxed);
+        COUNTS[1].fetch_add(u64::from(request.destination_size), Relaxed);
+    }
     pub(crate) fn status_written(_: Stamp) {}
-    pub(crate) fn depth(_: usize) {}
+    pub(crate) fn depth(waiting: usize) {
+        COUNTS[5].fetch_max(waiting as u64, Relaxed);
+    }
     pub(crate) fn refused() {}
+
+    /// The report's line (`yotikz_gpu::on_every_report`); nothing when
+    /// nothing was read.
+    pub(crate) fn report() {
+        let [n, bytes, waited, longest, late, most] = COUNTS.each_ref().map(|c| c.swap(0, Relaxed));
+        if n > 0 {
+            tracing::info!(
+                "storage: {n} reads, {:.1} MB of them; the wait for a worker {:.1} ms on average, {:.0} at most, over 100 ms \
+                 for {late}; {most} waiting at most",
+                bytes as f64 / 1e6,
+                waited as f64 / 1e3 / n as f64,
+                longest as f64 / 1e3
+            );
+        }
+    }
 }
 
 #[cfg(feature = "diagnostics")]

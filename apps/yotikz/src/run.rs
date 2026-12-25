@@ -159,8 +159,11 @@ pub fn run(
     dlss(&hash, &image)?;
     crate::hooks::view_pool_free(&hash, image.base());
     crate::hooks::stream_band_choice(&hash, image.base());
+    crate::hooks::speed_rule(&hash, image.base());
+    crate::hooks::mip_bias(&hash, image.base());
     crate::hooks::settings(&hash, image.base());
     crate::hooks::rain_height_range(&hash, image.base());
+    crate::hooks::vehicle_places(&hash, image.base());
     crate::hooks::interface_file(&hash, image.base());
     crate::copyback::install(&hash, image.base()).map_err(anyhow::Error::msg)?;
     #[cfg(feature = "diagnostics")]

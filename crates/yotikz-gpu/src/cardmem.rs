@@ -233,6 +233,114 @@ pub fn texture_drop_status() -> String {
     }
 }
 
+/// What the player asked for of streamed textures while driving fast
+/// (`yotikz_game` `settings.rs` `Target::SpeedTextures`): [`SPEED_FULL`],
+/// [`SPEED_ONE_DOWN`] or [`SPEED_TITLES`].
+static SPEED_CHOICE: AtomicU64 = AtomicU64::new(SPEED_FULL);
+
+/// The band of a texture's distance, as at any speed; past twice the
+/// title's least speed (56 m/s, 200 km/h) at most the one below the
+/// finest: what must be read grows with the speed, and that band takes a
+/// quarter of the finest's bytes.
+const SPEED_FULL: u64 = 0;
+/// At most the band below the finest.
+const SPEED_ONE_DOWN: u64 = 1;
+/// The title's own rule.
+const SPEED_TITLES: u64 = 2;
+
+/// Whether the title's rule for fast driving is the layer's
+/// (`apps/yotikz` `hooks.rs` `band_at_speed` placed).
+static SPEED_PLACED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Since the last report: textures asked for finer while the player drove
+/// fast, those of them the title's rule would have held at a coarser band,
+/// those it would have held at the coarsest, those held here; and the
+/// fastest, in tenths of a metre a second.
+static SPEED_COUNTS: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
+
+/// The player's choice for textures while driving fast.
+pub fn ask_speed_textures(choice: u32) {
+    let choice = u64::from(choice).min(SPEED_TITLES);
+    if SPEED_CHOICE.swap(choice, Relaxed) != choice {
+        let what = match choice {
+            SPEED_FULL => "at their distance's detail",
+            SPEED_ONE_DOWN => "at most one level below the finest",
+            _ => "as the title has them",
+        };
+        tracing::info!("streamed textures while driving fast: {what}");
+    }
+}
+
+/// The band of a texture asked for finer (`new`) while the player drives at
+/// `speed`, the title's `least` or more; `titles` is what the title's own
+/// rule gives.
+pub fn speed_band(new: u8, speed: f32, least: f32, titles: impl FnOnce() -> u8) -> u8 {
+    let titles = titles();
+    let band = match SPEED_CHOICE.load(Relaxed) {
+        SPEED_FULL if speed < least * 2.0 => new,
+        SPEED_FULL | SPEED_ONE_DOWN => new.min(2),
+        _ => titles,
+    };
+    let [asked, held, coarsest, ours, fastest] = &SPEED_COUNTS;
+    asked.fetch_add(1, Relaxed);
+    held.fetch_add(u64::from(titles < new), Relaxed);
+    coarsest.fetch_add(u64::from(titles == 0), Relaxed);
+    ours.fetch_add(u64::from(band < new), Relaxed);
+    fastest.fetch_max((speed * 10.0) as u64, Relaxed);
+    band
+}
+
+/// Where the title keeps the mip bias its samplers take from the upscaler
+/// (`yotikz_game` `hooks.rs` `MipCounts::mip_bias`, an f32); 0: not known.
+static MIP_BIAS_AT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// The title's global mip bias is at `at` ([`MIP_BIAS_AT`]).
+pub fn mip_bias_at(at: usize) {
+    MIP_BIAS_AT.store(at, Relaxed);
+}
+
+/// Logs the title's global mip bias where it changed: how much finer than
+/// the drawn size its textures are read, for the size they are shown at.
+pub(crate) fn mip_bias_report() {
+    static SAID: AtomicU64 = AtomicU64::new(u64::MAX);
+    let at = MIP_BIAS_AT.load(Relaxed);
+    if at == 0 {
+        return;
+    }
+    // SAFETY: an aligned f32 among the title's globals, mapped for good.
+    let bias = unsafe { (at as *const f32).read_volatile() };
+    if SAID.swap(u64::from(bias.to_bits()), Relaxed) != u64::from(bias.to_bits()) {
+        tracing::info!("textures: the title's samplers read {bias:.3} levels off the drawn size's (its global mip bias)");
+    }
+}
+
+/// The title's rule is the layer's: [`ask_speed_textures`] reaches it.
+pub fn speed_rule_placed() {
+    SPEED_PLACED.store(true, Relaxed);
+}
+
+/// The option's line for the menu: empty when it takes effect.
+pub fn speed_textures_status() -> String {
+    if SPEED_PLACED.load(Relaxed) {
+        String::new()
+    } else {
+        "not in effect: the title's rule is not the layer's on this build".to_owned()
+    }
+}
+
+/// The report's line of the textures asked for while driving fast; nothing
+/// when there were none.
+pub(crate) fn speed_report() {
+    let [asked, held, coarsest, ours, fastest] = SPEED_COUNTS.each_ref().map(|c| c.swap(0, Relaxed));
+    if asked > 0 {
+        tracing::info!(
+            "streamed textures while driving fast (up to {:.0} m/s): {asked} asked for finer; the title's rule would have \
+             held {held} back, {coarsest} at the coarsest; {ours} held back here",
+            fastest as f64 / 10.0
+        );
+    }
+}
+
 /// Whether the streamed textures' heaps may grow by `bytes`: the use, with
 /// what those heaps grew by since the frame's look, stays at or under the
 /// target. With no figures, they may.

@@ -42,6 +42,12 @@ pub const SLOT_STRIDES_COUNT: u32 = 1 << 21;
 /// dword for it ([`USER_VIEW_BIAS`]).
 pub const SLOT_SHIFTS: u8 = 253;
 
+/// Where the layer puts values of its own for the programs that ask for
+/// them: the dwords of the [`SLOT_SHIFTS`] buffer from this one on, past
+/// every slot's. The table is bound to every program that reads a table's
+/// buffers, so a value needs no binding.
+pub const LAYER_VALUES: u32 = 2_000_000;
+
 /// `t<SLOT_TABLES>` in [`ROOT_CBV_SPACE`] is a raw buffer of host view
 /// slots the host binds for the stage: a view table's user-data dword is
 /// the byte offset of the table's list there times 8, and the descriptor at
@@ -89,6 +95,31 @@ pub const CONSTANTS_REACH: u64 = 0x7fff_0000;
 /// there once and never again.
 pub fn heap_view_slot() -> u32 {
     view_title_limit() + 1
+}
+
+/// Constant windows: the title memory the card reads in place, shown again as
+/// constant buffers of [`WINDOW_BYTES`] bytes, window `k` from byte
+/// `k * WINDOW_STEP` on, at the view-heap slots from [`windows_slot`] on. A
+/// constant view whose dword has [`CONSTANTS_IN_HEAP`] set at `units` (of 16
+/// bytes) has its first [`WINDOW_STEP`] bytes in window `units >> 11`, from
+/// row `units & 2047` on. The programs of `by_hash::WINDOWS` read their tables'
+/// constants at places their code fixes so: through the card's constant cache,
+/// where a raw view's read is a texture unit's, one for every lane.
+///
+/// For those programs the host names a constant view that does not lie there
+/// by the first of two slots: a raw view of its constants, then a constant
+/// buffer view of them.
+pub const WINDOWS: u32 = 1 << 13;
+/// See [`WINDOWS`].
+pub const WINDOW_STEP: u32 = 1 << 15;
+/// See [`WINDOWS`]: the most a constant buffer view shows.
+pub const WINDOW_BYTES: u32 = 1 << 16;
+
+/// The view-heap slot of constant window 0 ([`WINDOWS`]): behind the loop
+/// report's ([`loop_report_slot`]), the same in every shader translated under
+/// one limit.
+pub fn windows_slot() -> u32 {
+    heap_view_slot() + 2
 }
 
 /// Entries of the loop report's buffer ([`loop_report_slot`]), a power of

@@ -151,8 +151,8 @@ pub fn missing(upscaler: u32, why: &str) {
 }
 
 /// Asks for a render size of `scale` of the output size (to the title's
-/// grid: [`render_size`]); from any thread, taken at the title's frame
-/// reset.
+/// grid: [`render_size`]), [`AUTO`], [`AUTO_LIGHT`] or [`AUTO_HIGH`]; from any thread, taken at the
+/// title's frame reset.
 pub fn ask_scale(scale: f64) {
     ASKED_SCALE.store((scale as f32).to_bits(), Relaxed);
 }
@@ -268,11 +268,47 @@ pub fn answers() -> bool {
     upscaler_of(taken()) != OWN
 }
 
+/// The scale that asks for as many pixels as [`BALANCED`] renders of a
+/// 1920x1080 output, whatever the output's size: the upscaler goes up to
+/// the screen's size, and a larger screen costs the card its passes alone.
+pub const AUTO: f64 = 0.0;
+/// The same for a small card: as many pixels as [`PERFORMANCE`] renders of a
+/// 1920x1080 output, three quarters of [`AUTO`]'s.
+pub const AUTO_LIGHT: f64 = -1.0;
+/// The same for a strong card: as many as [`QUALITY`] renders of a 2560x1440
+/// output, over twice [`AUTO`]'s, and no more than its part of a smaller one.
+pub const AUTO_HIGH: f64 = -2.0;
+/// The upscaler modes "quality", "balanced" and "performance"
+/// (`yotikz_game::settings`).
+const QUALITY: f64 = 2.0 / 3.0;
+const BALANCED: f64 = 0.58;
+const PERFORMANCE: f64 = 0.5;
+/// The least part of each side rendered: DLSS and FSR enlarge three times
+/// at the most.
+const LEAST: f64 = 1.0 / 3.0;
+
+/// The part of each side an output of `width` x `height` is rendered at:
+/// `scale`, or that of [`AUTO`], [`AUTO_LIGHT`] or [`AUTO_HIGH`] for that size.
+fn part(scale: f64, width: i32, height: i32) -> f64 {
+    let (most, of) = match scale {
+        s if s > AUTO => return s,
+        s if s <= AUTO_HIGH => (QUALITY, 2560.0 * 1440.0),
+        s if s < AUTO => (PERFORMANCE, 1920.0 * 1080.0),
+        _ => (BALANCED, 1920.0 * 1080.0),
+    };
+    let output = f64::from(width.max(1)) * f64::from(height.max(1));
+    (most * f64::sqrt(of / output)).clamp(LEAST, most)
+}
+
 /// The render size on the path DLSS or FSR answers for an output of `width` x
 /// `height`: each side the scale taken of the output's, to the nearest
 /// line of the title's grid ([`GRID`]) that is not past the output's.
 pub fn render_size(width: i32, height: i32) -> (i32, i32) {
-    let scale = f64::from(f32::from_bits(taken() as u32));
+    sized(f64::from(f32::from_bits(taken() as u32)), width, height)
+}
+
+fn sized(scale: f64, width: i32, height: i32) -> (i32, i32) {
+    let scale = part(scale, width, height);
     let side = |output: i32| {
         let lines = (f64::from(output) * scale / f64::from(GRID) + 0.5).floor() as i32;
         lines.min(output / GRID).max(1) * GRID
@@ -310,6 +346,14 @@ const DLSS_AUTO_EXPOSURE: i32 = 1 << 6;
 /// for DLAA, Quality and Balanced. In town on an RTX 4060 (balanced, card
 /// times, 2026-12-18) its upscale took 0.94 ms a frame against 1.49 for M.
 const PRESET_K: u32 = 11;
+/// NVIDIA's newer models, L made for Ultra Performance (a picture enlarged
+/// three times) and M for Performance (twice): finer detail, less noise
+/// behind what moves. In town on an RTX 4060 (2026-12-24) L took 0.8 ms a
+/// frame more than K from 1120x624, 2.9 ms from 1712x960; M about as L.
+const PRESET_L: u32 = 12;
+const PRESET_M: u32 = 13;
+/// The choice of the model left to the layer ([`model_for`]).
+const AUTO_MODEL: u32 = 0;
 
 /// `NVSDK_NGX_SUCCEED`.
 pub(crate) fn succeeded(result: u32) -> bool {
@@ -467,7 +511,6 @@ pub(crate) struct Ngx {
     pub(crate) evaluate: EvaluateFeature,
     pub(crate) release: ReleaseFeature,
     pub(crate) layout: Layout,
-    preset: u32,
     negate_jitter: bool,
 }
 
@@ -591,25 +634,79 @@ fn probe(allocate: GetParams, destroy: DestroyParams) -> Option<Layout> {
     None
 }
 
-/// The preset asked (`YOTIKZ_DLSS_PRESET`: a letter or the number), else K.
-fn preset() -> u32 {
-    match std::env::var("YOTIKZ_DLSS_PRESET") {
-        Ok(v) => {
-            let v = v.trim();
-            match v.parse::<u32>() {
-                Ok(n) => n,
-                Err(_) => match v.to_ascii_uppercase().as_bytes() {
-                    [c @ b'A'..=b'O'] => u32::from(c - b'A') + 1,
-                    _ => PRESET_K,
-                },
-            }
-        }
-        Err(_) => PRESET_K,
+/// The preset asked for ([`ask_model`]), and that of the last dispatch (0
+/// before the first).
+static MODEL: AtomicU32 = AtomicU32::new(AUTO_MODEL);
+static MODEL_RUN: AtomicU32 = AtomicU32::new(0);
+/// Whether the card is an RTX 40 or newer ([`set_card`]).
+static NEWER_CARD: AtomicBool = AtomicBool::new(false);
+
+/// The card's maker and model (PCI), told as the device is made. The newer
+/// models run in 8-bit numbers on the RTX 40 (0x2680 and up) and after; the
+/// cards before take them in wider ones, at several times K's cost.
+pub(crate) fn set_card(vendor: u32, device: u32) {
+    NEWER_CARD.store(vendor == 0x10DE && device >= 0x2600, Relaxed);
+}
+
+/// The preset the layer picks for a picture enlarged `ratio` times along a
+/// line: on an RTX 40 or newer (`newer`) L past what M is made for, M about
+/// it, and K where the picture is enlarged little, whose larger drawn
+/// picture the newer models take the longest over; K on the cards before.
+fn model_for(newer: bool, ratio: f32) -> u32 {
+    match ratio {
+        r if newer && r >= 2.15 => PRESET_L,
+        r if newer && r >= 1.6 => PRESET_M,
+        _ => PRESET_K,
     }
+}
+
+/// Asks for a preset by its number (`None` or 0: the one the layer picks,
+/// [`model_for`]): the next dispatch makes the feature anew with it, and
+/// DLSS begins again from that frame.
+pub fn ask_model(preset: Option<u32>) {
+    let asked = preset.unwrap_or(AUTO_MODEL);
+    if MODEL.swap(asked, Relaxed) != asked {
+        tracing::info!("DLSS: preset {} asked for", preset_name(asked));
+    }
+}
+
+/// The preset asked for, or the one picked for a picture enlarged `ratio`
+/// times along a line.
+fn preset(ratio: f32) -> u32 {
+    match MODEL.load(Relaxed) {
+        AUTO_MODEL => model_for(NEWER_CARD.load(Relaxed), ratio),
+        chosen => chosen,
+    }
+}
+
+/// For the settings menu: which model the layer picked, or that DLSS does
+/// not run.
+pub fn model_status() -> String {
+    if upscaler() != DLSS {
+        return "Not in use: DLSS does not run.".to_owned();
+    }
+    if MODEL.load(Relaxed) != AUTO_MODEL {
+        return String::new();
+    }
+    match MODEL_RUN.load(Relaxed) {
+        PRESET_K => "Auto runs fast here.",
+        PRESET_M => "Auto runs sharp here.",
+        PRESET_L => "Auto runs sharpest here.",
+        _ => "",
+    }
+    .to_owned()
+}
+
+/// How many pixels along a line the upscaler makes of one drawn, in the
+/// last dispatch; 1 before the first.
+pub(crate) fn ratio() -> f32 {
+    let [drawn, _, shown, _] = SIZES.each_ref().map(|v| v.load(Relaxed));
+    if drawn == 0 || shown == 0 { 1.0 } else { shown as f32 / drawn as f32 }
 }
 
 fn preset_name(preset: u32) -> String {
     match preset {
+        AUTO_MODEL => "auto".to_owned(),
         1..=15 => char::from(b'A' + (preset - 1) as u8).to_string(),
         n => n.to_string(),
     }
@@ -708,7 +805,6 @@ pub fn prepare() -> Result<String, String> {
             model.as_deref().unwrap_or("none: YOTIKZ_DLSS_PATH unset")
         ));
     }
-    let preset = preset();
     let negate_jitter = std::env::var("YOTIKZ_DLSS_JITTER").as_deref() == Ok("negate");
     let _ = NGX.set(Ngx {
         allocate,
@@ -717,13 +813,12 @@ pub fn prepare() -> Result<String, String> {
         evaluate,
         release,
         layout,
-        preset,
         negate_jitter,
     });
     Ok(format!(
         "NGX core {core}, model folder {}, preset {}, parameter maps with {}{}",
         model.as_deref().unwrap_or("none (the program's own)"),
-        preset_name(preset),
+        preset_name(MODEL.load(Relaxed)),
         layout.name,
         if negate_jitter { ", jitter negated (YOTIKZ_DLSS_JITTER=negate)" } else { "" }
     ))
@@ -751,6 +846,8 @@ struct Feature {
     /// Made to find the exposure itself (the context's flag, or a dispatch
     /// without an exposure texture).
     auto_exposure: bool,
+    /// The preset it was made with.
+    preset: u32,
 }
 
 impl Drop for Feature {
@@ -779,7 +876,7 @@ struct Context {
     /// What the last feature that could not be made was asked for (render
     /// and output size, auto exposure): not tried again as long as the
     /// title asks the same.
-    refused: Mutex<Option<([u32; 2], [u32; 2], bool)>>,
+    refused: Mutex<Option<([u32; 2], [u32; 2], bool, u32)>>,
     /// Made for FSR: the runtime's side ([`crate::fsr`]); none, for DLSS.
     fsr: Option<crate::fsr::Context>,
 }
@@ -1073,6 +1170,7 @@ fn make_feature(
     render: [u32; 2],
     output: [u32; 2],
     auto_exposure: bool,
+    preset: u32,
 ) -> Option<Feature> {
     let _zone = yotikz_tracy::zone!("upscaler: make the feature");
     let mut params = std::ptr::null_mut();
@@ -1118,7 +1216,7 @@ fn make_feature(
         c"DLSS.Hint.Render.Preset.UltraPerformance",
         c"DLSS.Hint.Render.Preset.UltraQuality",
     ] {
-        map.set_u32(hint, ngx.preset);
+        map.set_u32(hint, preset);
     }
     let mut handle = std::ptr::null_mut();
     // (What the feature takes of the card is in no pool of the account:
@@ -1143,11 +1241,11 @@ fn make_feature(
         render = format_args!("{}x{}", render[0], render[1]),
         output = format_args!("{}x{}", output[0], output[1]),
         perf_quality = quality,
-        preset = preset_name(ngx.preset),
+        preset = preset_name(preset),
         flags = format_args!("{flags:#x}"),
         "DLSS: feature made"
     );
-    Some(Feature { handle: handle as usize, params: params as usize, render, output, auto_exposure })
+    Some(Feature { handle: handle as usize, params: params as usize, render, output, auto_exposure, preset })
 }
 
 /// A title resource's host copy, made readable as a draw's shader view is
@@ -1309,13 +1407,23 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
             let mut slot = ctx.feature.lock().unwrap_or_else(|e| e.into_inner());
             // With no exposure texture the feature finds the exposure.
             let auto_exposure = ctx.flags & FFX_AUTO_EXPOSURE != 0 || exposure.is_none();
+            let preset = preset(upscale[0] as f32 / wanted_render[0].max(1) as f32);
+            if MODEL_RUN.swap(preset, Relaxed) != preset {
+                tracing::info!(
+                    render = format_args!("{}x{}", wanted_render[0], wanted_render[1]),
+                    output = format_args!("{}x{}", upscale[0], upscale[1]),
+                    "DLSS: preset {} runs",
+                    preset_name(preset)
+                );
+            }
             let fits = slot.as_ref().is_some_and(|f| {
                 f.output == upscale
+                    && f.preset == preset
                     && render[0] <= f.render[0]
                     && render[1] <= f.render[1]
                     && (f.auto_exposure || !auto_exposure)
             });
-            let asked = (wanted_render, upscale, auto_exposure);
+            let asked = (wanted_render, upscale, auto_exposure, preset);
             let mut refused = ctx.refused.lock().unwrap_or_else(|e| e.into_inner());
             if fits {
                 (slot.clone(), None)
@@ -1325,7 +1433,7 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
                 made_here = true;
                 let made = {
                     let _held = lock();
-                    make_feature(ngx, ctx, raw, wanted_render, upscale, auto_exposure)
+                    make_feature(ngx, ctx, raw, wanted_render, upscale, auto_exposure, preset)
                 };
                 *refused = made.is_none().then_some(asked);
                 let feature = made.map(Arc::new);
@@ -1455,4 +1563,62 @@ pub(crate) fn report(frames: f64) {
         RELEASED.load(Relaxed),
         FORCED.load(Relaxed),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The automatic size asks the card for what balanced renders of
+    /// 1920x1080, on the title's grid, and never enlarges over three times.
+    #[test]
+    fn the_automatic_render_size() {
+        for (output, render) in [
+            ((1920, 1080), (1120, 624)),
+            ((2560, 1440), (1120, 624)),
+            ((3440, 1440), (1296, 544)),
+            ((3840, 2160), (1280, 720)),
+            ((5120, 1440), (1712, 480)),
+            // No more than balanced's part of a small output.
+            ((1280, 720), (736, 416)),
+        ] {
+            assert_eq!(sized(AUTO, output.0, output.1), render, "{output:?}");
+        }
+        for (output, render) in [
+            ((1920, 1080), (960, 544)),
+            ((2560, 1440), (960, 544)),
+            ((3840, 2160), (1280, 720)),
+            ((1280, 720), (640, 368)),
+        ] {
+            assert_eq!(sized(AUTO_LIGHT, output.0, output.1), render, "{output:?}");
+        }
+        for (output, render) in [
+            ((1920, 1080), (1280, 720)),
+            ((2560, 1440), (1712, 960)),
+            ((3440, 1440), (1984, 832)),
+            ((3840, 2160), (1712, 960)),
+        ] {
+            assert_eq!(sized(AUTO_HIGH, output.0, output.1), render, "{output:?}");
+        }
+        assert_eq!(sized(BALANCED, 2560, 1440), (1488, 832));
+        assert_eq!(sized(0.5, 2560, 1440), (1280, 720));
+    }
+
+    /// The newer models where they are made for and on the cards made for
+    /// them; K everywhere else.
+    #[test]
+    fn the_model_follows_the_card_and_the_enlargement() {
+        // The automatic size on a 1440p, a 4K and a 1080p screen.
+        assert_eq!(model_for(true, 2560.0 / 1120.0), PRESET_L);
+        assert_eq!(model_for(true, 3.0), PRESET_L);
+        assert_eq!(model_for(true, 1920.0 / 1120.0), PRESET_M);
+        assert_eq!(model_for(true, 2.0), PRESET_M);
+        for ratio in [1.0, 1.5, f32::NAN] {
+            assert_eq!(model_for(true, ratio), PRESET_K);
+        }
+        for ratio in [1.0, 2.0, 3.0] {
+            assert_eq!(model_for(false, ratio), PRESET_K);
+        }
+        assert_eq!([AUTO_MODEL, PRESET_K, PRESET_L, PRESET_M].map(preset_name), ["auto", "K", "L", "M"]);
+    }
 }

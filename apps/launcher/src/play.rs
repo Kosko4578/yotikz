@@ -60,14 +60,16 @@ pub fn stream_budget(o: &Options, _vram_mb: Option<u64>, _frame_generation: bool
 }
 
 /// Where the game's own stream budget begins on a card of less than 10 GB of video memory
-/// (`vram_mb`), in MB: 3000, or 2500 with frame generation on at the start. The layer raises it to
+/// (`vram_mb`), in MB: 3000, or 2000 on one of 6 GB, and 500 less with frame generation on at the
+/// start. The layer raises it to
 /// the game's own while the card has room (`YOTIKZ_STREAM_START`). Kept there for the whole run, as
 /// up to v3.1, textures were blurrier than the game's own; without it, v4.0 and v4.1 ran 1 GB past
 /// the memory of an RTX 5060 (2026-12-22).
 fn stream_start(o: &Options, vram_mb: Option<u64>, frame_generation: bool) -> Option<u64> {
     const ROOMY_MB: u64 = 10 * 1024;
-    let small = o.stream_budget.is_none() && vram_mb.is_some_and(|mb| mb < ROOMY_MB);
-    small.then_some(if frame_generation { 2500 } else { 3000 })
+    let mb = vram_mb.filter(|&mb| o.stream_budget.is_none() && mb < ROOMY_MB)?;
+    let begins = if mb < 7 * 1024 { 2000 } else { 3000 };
+    Some(if frame_generation { begins - 500 } else { begins })
 }
 
 /// The layer's arguments for the game at `exe`, on a card of `vram_mb` of video memory, with
@@ -88,6 +90,15 @@ pub fn args(o: &Options, exe: &Path, vram_mb: Option<u64>, frame_generation: boo
     args
 }
 
+/// The output size a start passes the layer: the screen's as it is now where the options say so;
+/// `None`, the game's own, where they say that or the screen could not be read.
+pub fn output_size(o: &Options) -> Option<String> {
+    match o.resolution.as_deref() {
+        Some(crate::options::SCREEN) => crate::system::screen_size().map(|s| crate::system::output_for(s).to_owned()),
+        size => size.map(str::to_owned),
+    }
+}
+
 /// The layer's switches: its folders, the frame-rate cap (the game's step, and the layer's clock's
 /// cap for one between its steps), the output size, DLSS's and FSR's
 /// folders (Streamline's, `bin\streamline`, it finds by itself), the add-ons owned, the
@@ -101,7 +112,7 @@ pub fn env(l: &Layout, o: &Options, amd: bool) -> Vec<(&'static str, OsString)> 
     if game_frame_rate(o.frame_rate) != o.frame_rate {
         env.push(("YOTIKZ_FRAME_CAP", o.frame_rate.to_string().into()));
     }
-    if let Some(size) = &o.resolution {
+    if let Some(size) = output_size(o) {
         env.push(("YOTIKZ_RESOLUTION", size.into()));
     }
     env.push(("YOTIKZ_DLSS_PATH", l.bin.join("dlss").into()));
@@ -181,8 +192,8 @@ pub fn start(l: &Layout, o: &Options, vram_mb: Option<u64>, amd: bool) -> Result
         && (o.frame_generation
             || crate::system::title_setting(&l.data(), Path::new(&o.game_dir), "frame_generation")
                 .is_some_and(|v| !matches!(v.to_ascii_lowercase().as_str(), "" | "off" | "default" | "0")));
-    if o.mouse_keyboard && !l.bindings().is_file() {
-        std::fs::write(l.bindings(), DEFAULT_BINDINGS).map_err(|e| format!("{} could not be written: {e}", l.bindings().display()))?;
+    if o.mouse_keyboard {
+        make_bindings(&l.bindings())?;
     }
     for dir in [l.here.join("cache"), l.data(), l.logs()] {
         std::fs::create_dir_all(&dir).map_err(|e| format!("{} could not be made: {e}", dir.display()))?;
@@ -196,7 +207,10 @@ pub fn start(l: &Layout, o: &Options, vram_mb: Option<u64>, amd: bool) -> Result
         exe.display(),
         if o.series_s { "S" } else { "X" },
         o.frame_rate,
-        o.resolution.as_deref().unwrap_or("default"),
+        output_size(o).map_or_else(
+            || "default".to_owned(),
+            |size| if o.resolution.as_deref() == Some(crate::options::SCREEN) { format!("{size} (the screen's)") } else { size }
+        ),
         stream_budget(o, vram_mb, frame_generation).map_or_else(|| "default".to_owned(), |mb| mb.to_string()),
     );
     if !absent.is_empty() {
@@ -246,6 +260,14 @@ pub fn start(l: &Layout, o: &Options, vram_mb: Option<u64>, amd: bool) -> Result
         .map_err(|e| format!("The game could not be started: {e}"))
 }
 
+/// Whether the layer's program is running, whichever window started it: Windows lets no one write in
+/// a program that runs.
+pub fn runs(l: &Layout) -> bool {
+    /// Windows' `ERROR_SHARING_VIOLATION`.
+    const IN_USE: i32 = 32;
+    std::fs::OpenOptions::new().write(true).open(&l.layer).is_err_and(|e| e.raw_os_error() == Some(IN_USE))
+}
+
 /// The mark the next start takes: the run before ended with the graphics card reset.
 fn safe_start_mark(l: &Layout) -> PathBuf {
     l.data().join("safe-start")
@@ -275,8 +297,26 @@ fn take_safe_start(l: &Layout) -> bool {
     std::fs::remove_file(safe_start_mark(l)).is_ok()
 }
 
-/// `bindings.ini` as the layer's package came with it.
-pub const DEFAULT_BINDINGS: &str = "\
+/// Writes the key bindings `file` where there are none, or only those an earlier launcher wrote.
+pub fn make_bindings(file: &Path) -> Result<(), String> {
+    if file.is_file() && !(untouched_bindings(file) && std::fs::read_to_string(file).is_ok_and(|text| text != DEFAULT_BINDINGS)) {
+        return Ok(());
+    }
+    std::fs::write(file, DEFAULT_BINDINGS).map_err(|e| format!("{} could not be written: {e}", file.display()))
+}
+
+/// Whether the key bindings `file` are as a launcher wrote them (this one, or v2.14 to v4.2), the player
+/// having set none.
+pub fn untouched_bindings(file: &Path) -> bool {
+    std::fs::read_to_string(file).is_ok_and(|text| text == DEFAULT_BINDINGS)
+        || crate::libraries::sha256_file(file).is_ok_and(|hash| hash == FORMER_BINDINGS)
+}
+
+/// The SHA-256 of the `bindings.ini` that v2.14 to v4.2 wrote: without the look keys, and without Focus.
+const FORMER_BINDINGS: &str = "0d3f566d1c425d3b74d16950295e9cd16836a6c7acb8910afad97b723d499894";
+
+/// The key bindings a player begins with.
+const DEFAULT_BINDINGS: &str = "\
 # Edit while the game is closed, or save for your next launch.
 # Multiple keys for one button are separated by commas. Mouse1 = left, Mouse2 = right.
 # A-Z, 0-9, named keys below, or Windows virtual key codes such as 0xA2.
@@ -284,7 +324,8 @@ pub const DEFAULT_BINDINGS: &str = "\
 # 40 ms apart when queued), e.g. \"DpadUp = Up, WheelUp\". Bound to nothing by default.
 # Sensitivity is stick deflection per cursor pixel over an 8 ms polling interval.
 # LookUp, LookDown, LookLeft and LookRight push the right stick from keys (the mouse still
-# looks), e.g. \"LookUp = I\". Bound to nothing by default.
+# looks), for the moments that ask to hold it, as hot-wiring a car.
+# One key may press several buttons: C presses both sticks at once (LS and RS), for Focus.
 Sensitivity = 0.135
 # NativeAim = 1 aims 1:1 through the game's own camera (raw mouse, no stick acceleration);
 # 0 uses the right stick as above. AimSensitivity is radians per mouse count (0.00005 to 0.05).
@@ -299,6 +340,10 @@ MoveUp = W
 MoveDown = S
 MoveLeft = A
 MoveRight = D
+LookUp = I
+LookDown = K
+LookLeft = J
+LookRight = L
 # Sprint: held while moving, sprints as SprintMode says: click (LS clicked once as you start
 # moving), hold (LS held in), tap (A tapped over and over) or holda (A held).
 Sprint = Shift
@@ -311,8 +356,8 @@ X = Space
 Y = F
 LB = Tab
 RB = Q
-LS = Ctrl
-RS = Mouse3
+LS = Ctrl, C
+RS = Mouse3, C
 Menu = Esc
 View = V
 DpadUp = Up
@@ -328,6 +373,18 @@ mod tests {
     fn layout() -> Layout {
         let here = PathBuf::from("D:\\yotikz");
         Layout { bin: here.join("bin"), layer: here.join("bin").join("yotikz.exe"), here }
+    }
+
+    /// This test's own program runs; a file no one runs does not.
+    #[test]
+    fn a_program_that_runs_is_seen() {
+        let running = std::env::current_exe().unwrap();
+        assert!(runs(&Layout { layer: running.clone(), ..layout() }));
+        let copy = std::env::temp_dir().join(format!("launcher-play-{}.exe", std::process::id()));
+        std::fs::write(&copy, b"MZ").unwrap();
+        assert!(!runs(&Layout { layer: copy.clone(), ..layout() }));
+        std::fs::remove_file(&copy).unwrap();
+        assert!(!runs(&Layout { layer: copy, ..layout() }), "none there");
     }
 
     fn strings(v: Vec<OsString>) -> Vec<String> {
@@ -360,6 +417,8 @@ mod tests {
         // Begun lower on a small card, unless one was chosen.
         assert_eq!(stream_start(&o, Some(8000), false), Some(3000));
         assert_eq!(stream_start(&o, Some(8000), true), Some(2500));
+        assert_eq!(stream_start(&o, Some(6000), false), Some(2000));
+        assert_eq!(stream_start(&o, Some(6000), true), Some(1500));
         assert_eq!(stream_start(&o, Some(16_000), true), None);
         assert_eq!(stream_start(&o, None, true), None);
         assert_eq!(stream_start(&chosen, Some(8000), true), None);
@@ -396,6 +455,27 @@ mod tests {
         let env: Vec<(&str, String)> = super::env(&l, &fifty, false).into_iter().map(|(k, v)| (k, v.to_string_lossy().into_owned())).collect();
         let get = |k: &str| env.iter().find(|(n, _)| *n == k).map(|(_, v)| v.as_str());
         assert_eq!((get("YOTIKZ_FRAME_RATE"), get("YOTIKZ_FRAME_CAP")), (Some("60"), Some("50")));
+    }
+
+    #[test]
+    fn an_earlier_launchers_bindings_are_renewed_and_the_players_stay() {
+        let file = std::env::temp_dir().join(format!("launcher-bindings-{}.ini", std::process::id()));
+        let _ = std::fs::remove_file(&file);
+        // What v2.14 to v4.2 wrote, from this one's.
+        let looks = ["LookUp = I\n", "LookDown = K\n", "LookLeft = J\n", "LookRight = L\n"];
+        let mut former = looks.iter().fold(DEFAULT_BINDINGS.to_owned(), |text, line| text.replace(line, ""));
+        former = former.replace("LS = Ctrl, C\n", "LS = Ctrl\n").replace("RS = Mouse3, C\n", "RS = Mouse3\n");
+        let (from, to) = (former.find("# looks), for").unwrap(), former.find("Sensitivity = 0.135").unwrap());
+        former.replace_range(from..to, "# looks), e.g. \"LookUp = I\". Bound to nothing by default.\n");
+        for (before, after) in [(None, DEFAULT_BINDINGS), (Some(former.as_str()), DEFAULT_BINDINGS), (Some("A = Space\n"), "A = Space\n")] {
+            if let Some(text) = before {
+                std::fs::write(&file, text).unwrap();
+            }
+            make_bindings(&file).unwrap();
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), after);
+        }
+        assert!(!untouched_bindings(&file));
+        std::fs::remove_file(&file).unwrap();
     }
 
     #[test]

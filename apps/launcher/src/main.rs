@@ -18,22 +18,27 @@
 //! - Import: everything an earlier Yotikz kept, in one click (options, saves, game settings, key
 //!   bindings, background, DLSS and FSR, caches: [`transfer`]), also offered at a first start; or
 //!   the game's saves another launcher kept, found on this PC or in a folder picked ([`saves`]).
+//! - The game's saves are copied before each PLAY and when the player asks; one click loads a copy,
+//!   or starts a new game, the one in use kept first ([`library`]).
 //! - A light check of the install and the PC ([`check`]) on the home page's card, at the start and
 //!   before each PLAY, which a missing file stops.
 
 #![windows_subsystem = "windows"]
 
+mod auto;
 mod check;
 mod find;
 mod intro;
 mod lang;
 mod libraries;
+mod library;
 mod mods;
 mod motion;
 mod options;
 mod page;
 mod picture;
 mod play;
+mod power;
 mod prefs;
 mod saves;
 mod system;
@@ -48,7 +53,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
-use system::{Driver, Pc, Preset};
+use system::{Driver, Pc};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use page::{FIRST_SIZE, LEAST_SIZE};
 use windows_sys::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT, RDW_INVALIDATE, RDW_UPDATENOW, RedrawWindow};
@@ -63,7 +68,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     IsIconic, MINMAXINFO, PM_REMOVE, PeekMessageW, MSG, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW, SM_CXSCREEN, SM_CYSCREEN,
     SW_MINIMIZE, SW_RESTORE, SW_SHOW, SetCursor, SetForegroundWindow, SetProcessDPIAware, ShowWindow,
     TranslateMessage, WM_APP, WM_CLOSE, WM_DESTROY, WM_DROPFILES, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_SETTINGCHANGE, WM_SIZE, WM_QUIT, WNDCLASSEXW, WS_EX_ACCEPTFILES, WS_OVERLAPPEDWINDOW,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SETCURSOR, WM_SETTINGCHANGE, WM_SIZE, WM_QUIT, WNDCLASSEXW, WS_EX_ACCEPTFILES,
+    WS_OVERLAPPEDWINDOW,
 };
 
 /// The app's name, on its window and its messages.
@@ -150,6 +156,12 @@ enum Hit {
     Background,
     ClearBackground,
     ImportSaves,
+    /// A copy of the saves in use, kept ([`library`]); a new game in their place; copy `i` of the
+    /// list in their place; copy `i` deleted.
+    KeepSaves,
+    NewGame,
+    LoadKept(usize),
+    ForgetKept(usize),
     /// The check run again, on its page.
     Check,
     /// Every problem the check found, in a message (more than its page has room for).
@@ -182,6 +194,8 @@ enum Hit {
     Update,
     /// A settings row, and whether the click goes back a value.
     Row(usize, bool),
+    /// The Settings tab's button: the settings made for this PC, put in again ([`auto`]).
+    Automatic,
     /// The animation's button ([`intro`]): closes it.
     CloseIntro,
     /// A button of the dialog over the page ([`Dialog`]), by its place.
@@ -205,9 +219,10 @@ struct App {
     options_text: String,
     first_start: bool,
     pc: Option<Pc>,
-    preset: Preset,
-    /// The game's settings the first start's preset puts in once the game is found.
-    seed: Option<&'static str>,
+    /// The settings made for this PC ([`auto`]), once it is known.
+    automatic: Option<auto::Automatic>,
+    /// The game's settings a first start puts in once the game is found.
+    seed: Option<String>,
     game: GameState,
     /// The libraries' sets with a file missing.
     absent: Vec<&'static str>,
@@ -217,6 +232,12 @@ struct App {
     update_latest: Option<update::Latest>,
     /// The mods folder's mods, for the Mods tab ([`mods`]), read again as it shows.
     mods: Vec<mods::Mod>,
+    /// The game in use and the copies kept, for the Saves tab ([`library`]), read again as it shows
+    /// and as they change; the first copy its list shows, and what the wheel turned short of a row.
+    game_now: Option<library::Game>,
+    kept: Vec<library::Kept>,
+    kept_first: usize,
+    wheel: i32,
     update_stage: Option<update::Stage>,
     update_failed: bool,
     update_busy: bool,
@@ -327,6 +348,22 @@ impl App {
         self.mods = mods::list(&mods::folder(&self.layout.here));
     }
 
+    /// The game in use and the copies kept, read again.
+    fn saves_now(&mut self) {
+        let id = self.title();
+        self.game_now = library::now(&self.layout.here, id);
+        self.kept = library::list(&self.layout.here, id);
+    }
+
+    /// Whether the game runs, its saves in use: then says so.
+    fn saves_busy(&mut self) -> bool {
+        let busy = self.running || play::runs(&self.layout);
+        if busy {
+            self.tell(Note::Warn, t("Close the game first: its saves are in use while it runs."));
+        }
+        busy
+    }
+
     /// A note, shown as a toast.
     fn tell(&mut self, kind: Note, text: impl Into<String>) {
         self.note = text.into();
@@ -339,26 +376,41 @@ impl App {
         system::title_id(Path::new(&self.options.game_dir)).unwrap_or(saves::TITLE)
     }
 
-    /// The game's settings of the first start's preset, once the game's folder is known, and an
-    /// earlier version's brought to them ([`system::lift_old_picture`]).
+    /// The game's settings of a first start, and an earlier version's brought to those of now, once
+    /// the game's folder and this PC are known: the thread that finds the second comes here last.
     fn seed_now(&mut self) {
-        if let Some(seed) = self.seed
-            && self.game == GameState::Found
-        {
-            self.seed = None;
-            if let Err(e) = system::seed_title_settings(&self.layout.data(), Path::new(&self.options.game_dir), seed) {
-                self.tell(Note::Warn, e);
-            }
+        if self.game != GameState::Found {
+            return;
         }
-        if self.game == GameState::Found
-            && let Err(e) = system::lift_old_picture(&self.layout.data(), Path::new(&self.options.game_dir))
+        let Some(automatic) = self.automatic.clone() else { return };
+        let (data, game_dir) = (self.layout.data(), PathBuf::from(&self.options.game_dir));
+        if let Some(seed) = self.seed.take()
+            && let Err(e) = system::seed_title_settings(&data, &game_dir, &seed)
         {
             self.tell(Note::Warn, e);
         }
+        if let Err(e) = system::lift_old_picture(&data, &game_dir) {
+            self.tell(Note::Warn, e);
+        }
+        // Once, the settings made for this PC, where an earlier launcher's were left as they were.
+        match auto::renew(&data, &game_dir, &mut self.options, &automatic) {
+            Ok(true) => {
+                self.save();
+                self.tell(Note::Done, t("New automatic settings, made for this PC, are in place."));
+            }
+            Ok(false) => {}
+            Err(e) => self.tell(Note::Warn, e),
+        }
+        // Once, the picture made at the screen's own size by the upscaler.
+        match system::lift_to_screen(&data, &game_dir, &mut self.options, system::screen_size()) {
+            Ok(true) => self.save(),
+            Ok(false) => {}
+            Err(e) => self.tell(Note::Warn, e),
+        }
         // An AMD card's: once, the game's own quality and AMD's own waves (the options file of
         // every version before had the waves of 32, written there by the launcher).
-        if self.game == GameState::Found && self.pc.as_ref().is_some_and(|p| p.amd) {
-            match system::lift_amd(&self.layout.data(), Path::new(&self.options.game_dir)) {
+        if self.pc.as_ref().is_some_and(|p| p.amd) {
+            match system::lift_amd(&data, &game_dir) {
                 Ok(true) => {
                     self.options.amd_compatibility = false;
                     self.options.frame_generation = false;
@@ -401,7 +453,7 @@ fn start() -> Result<(), String> {
         options_text,
         first_start,
         pc: None,
-        preset: Preset::Medium,
+        automatic: None,
         seed: None,
         game: GameState::Searching,
         absent: Vec::new(),
@@ -409,6 +461,10 @@ fn start() -> Result<(), String> {
         update_latest: None,
         update_stage: None,
         mods: Vec::new(),
+        game_now: None,
+        kept: Vec::new(),
+        kept_first: 0,
+        wheel: 0,
         update_failed: false,
         update_busy: false,
         driver: None,
@@ -439,6 +495,11 @@ fn start() -> Result<(), String> {
     };
     state.absent_now();
     state.mods_now();
+    // A change of the saves that a power cut stopped is undone before anything reads them (tried
+    // again at PLAY, which says why it cannot).
+    if !play::runs(&state.layout) {
+        let _ = library::mend(&state.layout.data(), state.title());
+    }
     *APP.lock().unwrap_or_else(|e| e.into_inner()) = Some(state);
     // Whether a newer Yotikz is out, for the Update tab.
     look_for_update();
@@ -456,18 +517,18 @@ fn start() -> Result<(), String> {
     // The PC, then NVIDIA's driver setting, then (the first time) the questions.
     std::thread::spawn(|| {
         let pc = system::pc();
-        let preset = Preset::for_pc(pc.vram_mb, pc.ram_mb);
+        let automatic = auto::Automatic::for_pc(&pc, system::screen_size());
         let nvidia = pc.nvidia;
         let layer = app(|a| {
             a.pc = Some(pc);
-            a.preset = preset;
             a.check_now();
             if a.first_start {
-                preset.apply(&mut a.options);
-                a.seed = Some(preset.title_settings());
+                automatic.apply_first(&mut a.options);
+                a.seed = Some(automatic.settings());
                 a.save();
-                a.seed_now();
             }
+            a.automatic = Some(automatic);
+            a.seed_now();
             a.layout.layer.clone()
         });
         repaint();
@@ -682,11 +743,7 @@ fn set_driver() {
 /// offers what it found ([`offer_saves`]).
 fn import_saves() {
     let search = app(|a| {
-        if a.running {
-            a.tell(Note::Warn, t("Close the game first: its saves are in use while it runs."));
-            return None;
-        }
-        if a.looking_for_saves {
+        if a.looking_for_saves || a.saves_busy() {
             return None;
         }
         a.looking_for_saves = true;
@@ -711,15 +768,16 @@ fn import_saves() {
 /// Offers to bring everything from the earlier Yotikz last used, if one was found; else, or if
 /// declined, the newest saves the search found or a folder to pick, and imports the ones chosen.
 fn offer_saves(hwnd: HWND) {
+    // Started since the search began.
+    if app(|a| a.saves_busy()) {
+        return;
+    }
     let earlier = app(|a| a.earlier_found.take().unwrap_or_default());
     match offer_transfer(hwnd, &earlier, true) {
         Some(true) | None => return,
         Some(false) => {}
     }
-    let (found, ours, configuration) = app(|a| {
-        let id = a.title();
-        (a.saves_found.take().unwrap_or_default(), saves::ours(&a.layout.data(), id), saves::configuration(id))
-    });
+    let (found, configuration) = app(|a| (a.saves_found.take().unwrap_or_default(), saves::configuration(a.title())));
     let chosen = match found.first() {
         Some(f) => {
             let others = match found.len() {
@@ -742,15 +800,47 @@ fn offer_saves(hwnd: HWND) {
         }
     };
     let Some(from) = chosen else { return };
-    let (kind, note) = match saves::import(&from, &ours, &saves::stamp()) {
-        Ok(done) => (
-            Note::Done,
-            tf("{0} saves imported from {1}: the game goes on from there.", &[&done.containers, &from.install().display()])
-                + &done.aside.map_or_else(String::new, |d| format!(" {}", tf("Yotikz's own are in data\\{0}.", &[&relative(&d)]))),
-        ),
-        Err(e) => (Note::Warn, tf("The saves could not be imported: {0}", &[&e])),
-    };
-    app(|a| a.tell(kind, note));
+    app(|a| {
+        if a.saves_busy() {
+            return;
+        }
+        let (here, id) = (a.layout.here.clone(), a.title());
+        let had = library::now(&here, id).is_some();
+        match saves::import(&from, &here, id, &saves::stamp()) {
+            Ok(n) => {
+                let mut note = tf("{0} saves imported from {1}: the game goes on from there.", &[&n, &from.install().display()]);
+                if had {
+                    note = format!("{note} {}", t("The ones before are kept in the Saves tab."));
+                }
+                a.tell(Note::Done, note);
+            }
+            Err(e) => a.tell(Note::Warn, tf("The saves could not be imported: {0}", &[&e])),
+        }
+        a.saves_now();
+    });
+}
+
+/// Changes the saves in use with `change` (given this install's folder, the title and the date),
+/// then says `done`, or why they are as they were.
+fn change_saves(done: &'static str, change: impl FnOnce(&Path, u32, &str) -> Result<(), String>) {
+    app(|a| {
+        if a.saves_busy() {
+            return;
+        }
+        match change(&a.layout.here, a.title(), &saves::stamp()) {
+            Ok(()) => a.tell(Note::Done, done),
+            Err(e) => a.tell(Note::Warn, tf("The saves could not be changed, they are as they were: {0}", &[&e])),
+        }
+        a.saves_now();
+    });
+}
+
+/// Copy `i` of the Saves tab's list, if the player says yes to what `ask` makes of its step of the
+/// story and its date.
+fn about_kept(hwnd: HWND, i: usize, ask: impl Fn(&str, &str) -> String) -> Option<library::Kept> {
+    let kept = app(|a| if a.saves_busy() { None } else { a.kept.get(i).cloned() })?;
+    let ask = ask(page::step(&kept.game), &saves::when(kept.game.saved));
+    (message(hwnd, &ask, MB_ICONQUESTION) == IDYES).then_some(kept)
 }
 
 /// Offers to bring everything from the earlier install of `earlier` last used: `Some(true)` if it
@@ -843,10 +933,11 @@ fn do_transfer(from: &Path) -> Result<String, String> {
             a.options = o;
             a.options_text = text;
         }
-        // What came over may be from before the presets of now.
+        // What came over may be from before the settings of now.
         a.seed_now();
         a.absent_now();
         a.check_now();
+        a.saves_now();
     });
     if done.background {
         std::thread::spawn(|| {
@@ -884,12 +975,6 @@ fn do_transfer(from: &Path) -> Result<String, String> {
     let skipped =
         if done.skipped.is_empty() { String::new() } else { format!(" {}", tf("Not brought: {0}.", &[&done.skipped.join("; ")])) };
     Ok(tf("Brought from {0}: {1}.", &[&from.display(), &brought.join(", ")]) + &skipped)
-}
-
-/// `path` from the title's data folder on (`<title>\saves-before-import-...`).
-fn relative(path: &Path) -> String {
-    let parts: Vec<String> = path.iter().rev().take(2).map(|p| p.to_string_lossy().into_owned()).collect();
-    parts.into_iter().rev().collect::<Vec<_>>().join("\\")
 }
 
 /// Asks for another launcher's folder: the saves in it, once the user agrees to them.
@@ -990,9 +1075,16 @@ fn play(hwnd: HWND) {
             return Some(Err(tf("The game cannot start:\n\n{0}", &[&blocking.join("\n\n")])));
         }
         a.seed_now();
+        // The saves as they are, kept before the game writes in them.
+        let kept = library::mend(&a.layout.data(), a.title())
+            .and_then(|()| library::keep(&a.layout.here, a.title(), library::Why::Start, &saves::stamp()));
         Some(start_game(a).inspect(|_| {
             a.running = true;
-            a.tell(Note::Info, t("The game is running. In the game: F9 performance, F10 settings."));
+            match kept {
+                Ok(_) => a.tell(Note::Info, t("The game is running. In the game: F9 performance, F10 settings.")),
+                Err(e) => a.tell(Note::Warn, tf("The saves could not be copied: {0}", &[&e])),
+            }
+            a.saves_now();
         }))
     });
     match started {
@@ -1043,6 +1135,7 @@ fn play(hwnd: HWND) {
                     app(|a| {
                         a.running = false;
                         a.check_now();
+                        a.saves_now();
                         if reset {
                             a.tell(
                                 Note::Warn,
@@ -1109,7 +1202,8 @@ fn choices(o: &Options, i: usize) -> Vec<Options> {
     let flags = |set: fn(&mut Options, bool), first: bool| vec![with(&|c| set(c, first)), with(&|c| set(c, !first))];
     match i {
         0 => flags(|c, v| c.series_s = v, false),
-        1 => std::iter::once(None)
+        1 => [Some(options::SCREEN.to_owned()), None]
+            .into_iter()
             .chain(RESOLUTIONS.iter().map(|s| Some((*s).to_owned())))
             .map(|r| with(&|c| c.resolution = r.clone()))
             .collect(),
@@ -1166,6 +1260,38 @@ fn set_language(chosen: Option<usize>) {
     }
 }
 
+/// The Settings tab's button: the settings made for this PC in place of those there are, once the
+/// player agrees ([`auto::put`]).
+fn put_automatic(hwnd: HWND) {
+    let Some((automatic, on)) = app(|a| {
+        // The game writes its settings file as they change in its menu.
+        if a.running || play::runs(&a.layout) {
+            a.tell(Note::Warn, t("Close the game first: it keeps its settings while it runs."));
+            return None;
+        }
+        let pc = a.pc.as_ref()?;
+        let (w, h) = system::screen_size().unwrap_or((1920, 1080));
+        Some((a.automatic.clone()?, format!("{}, {w}x{h}", page::short_card(&pc.card))))
+    }) else {
+        return;
+    };
+    let ask = tf(
+        "Put the automatic settings in?\n\nThey are made for this PC ({0}): level {1}.\n\nThey replace the console, the frame rate, the output size and the graphics settings you chose. Those are kept beside the new ones, in settings-before-automatic.ini. Your saves and keys do not change.",
+        &[&on, &t(automatic.level.name())],
+    );
+    if message(hwnd, &ask, MB_ICONQUESTION) != IDYES {
+        return;
+    }
+    app(|a| {
+        let (data, game_dir) = (a.layout.data(), PathBuf::from(&a.options.game_dir));
+        match auto::put(&data, &game_dir, &mut a.options, &automatic) {
+            Ok(()) => a.tell(Note::Done, t("Automatic settings in place: they are used at the next PLAY.")),
+            Err(e) => a.tell(Note::Warn, e),
+        }
+        a.save();
+    });
+}
+
 /// Closes the settings value's menu open: it goes back into its value.
 fn close_menu(hwnd: HWND) {
     app(|a| {
@@ -1187,8 +1313,13 @@ fn show_tab(hwnd: HWND, view: View) {
             a.view = view;
             a.tab_since = Instant::now();
         }
-        if view == View::Mods {
-            a.mods_now();
+        match view {
+            View::Mods => a.mods_now(),
+            View::Saves => {
+                a.kept_first = 0;
+                a.saves_now();
+            }
+            _ => {}
         }
         changed
     });
@@ -1591,9 +1722,7 @@ fn click(hwnd: HWND, hit: Hit) {
         }
         Hit::EditBindings => {
             let file = app(|a| a.layout.bindings());
-            if !file.is_file() {
-                let _ = std::fs::write(&file, play::DEFAULT_BINDINGS);
-            }
+            let _ = play::make_bindings(&file);
             open(hwnd, &file, Some("notepad.exe"));
         }
         Hit::PickGame => {
@@ -1679,6 +1808,7 @@ fn click(hwnd: HWND, hit: Hit) {
             }
             open(hwnd, &file, Some("notepad.exe"));
         }
+        Hit::Automatic => put_automatic(hwnd),
         Hit::Theme => {
             let dark = app(|a| a.dark);
             set_appearance(hwnd, if dark { prefs::Appearance::Light } else { prefs::Appearance::Dark });
@@ -1688,6 +1818,49 @@ fn click(hwnd: HWND, hit: Hit) {
             a.save();
         }),
         Hit::ImportSaves => import_saves(),
+        Hit::KeepSaves => app(|a| {
+            if a.saves_busy() {
+                return;
+            }
+            match library::keep(&a.layout.here, a.title(), library::Why::Asked, &saves::stamp()) {
+                Ok(Some(_)) => a.tell(Note::Done, t("Copy kept.")),
+                Ok(None) => a.tell(Note::Info, t("No save yet")),
+                Err(e) => a.tell(Note::Warn, tf("The saves could not be copied: {0}", &[&e])),
+            }
+            a.kept_first = 0;
+            a.saves_now();
+        }),
+        Hit::NewGame => {
+            let ask = t(
+                "Start a new game?\n\nThe game starts from the beginning at the next PLAY. Your present game is kept in the list first, so you can load it again at any time. The choices you made in the game's own menus stay.",
+            );
+            if !app(|a| a.saves_busy()) && message(hwnd, ask, MB_ICONQUESTION) == IDYES {
+                change_saves(t("New game ready: press PLAY. The one before is in the list."), library::new_game);
+            }
+        }
+        Hit::LoadKept(i) => {
+            let ask = |step: &str, when: &str| {
+                tf(
+                    "Load this save?\n\n{0}\n{1}\n\nYour present game is kept in the list first, so you can load it again at any time.",
+                    &[&step, &when],
+                )
+            };
+            if let Some(kept) = about_kept(hwnd, i, ask) {
+                change_saves(t("Loaded: press PLAY to go on from there."), |here, id, stamp| library::load(here, id, &kept, stamp));
+            }
+        }
+        Hit::ForgetKept(i) => {
+            let ask = |step: &str, when: &str| tf("Delete this copy?\n\n{0}\n{1}\n\nIt cannot be brought back.", &[&step, &when]);
+            if let Some(kept) = about_kept(hwnd, i, ask) {
+                app(|a| {
+                    match library::forget(&kept) {
+                        Ok(()) => a.tell(Note::Done, t("Copy deleted.")),
+                        Err(e) => a.tell(Note::Warn, tf("The copy could not be deleted: {0}", &[&e])),
+                    }
+                    a.saves_now();
+                });
+            }
+        }
         Hit::CloseIntro => close_intro(hwnd),
         Hit::Dialog(i) => app(|a| {
             if let Some(d) = a.dialog.as_mut() {
@@ -1852,6 +2025,13 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                 }
                 return 0;
             }
+            // The wheel goes through the Saves tab's list.
+            WM_MOUSEWHEEL => {
+                if app(|a| page::turned(a, (wparam >> 16) as i16 as i32)) {
+                    InvalidateRect(hwnd, std::ptr::null(), 0);
+                }
+                return 0;
+            }
             WM_SETCURSOR => {
                 // Over the client area (HTCLIENT) and something a click acts on: a hand.
                 if (lparam & 0xFFFF) == 1 && app(|a| a.hover.is_some_and(|h| h != Hit::CloseMenu)) {
@@ -1982,7 +2162,7 @@ mod tests {
     fn every_row_cycles_through_its_values() {
         for (i, count) in [
             (0, 2),
-            (1, 1 + RESOLUTIONS.len()),
+            (1, 2 + RESOLUTIONS.len()),
             (2, FRAME_RATES.len()),
             (3, 1 + STREAM_BUDGETS.len()),
             (4, 2),

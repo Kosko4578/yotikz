@@ -11,6 +11,7 @@
 use std::time::Instant;
 
 use crate::lang::{LANGUAGES, t, tf};
+use crate::library::{Game, Why};
 use crate::motion::{self, ease_back, progress};
 use crate::options::{ADDONS, Options};
 use crate::prefs::Appearance;
@@ -256,8 +257,12 @@ pub(crate) struct SettingsPage {
     pub(crate) rows: Vec<[i32; 4]>,
     /// Where a row's value is, across: its left and right.
     pub(crate) value: (i32, i32),
+    /// The automatic settings' button, beside the heading.
+    automatic: [i32; 4],
 }
 
+/// The automatic settings' button is as wide as its longest label asks.
+const AUTOMATIC_W: i32 = 244;
 pub(crate) const ROWS: usize = 14;
 /// The settings row of the launcher's appearance ([`crate::prefs`]), not an option of the game.
 pub(crate) const APPEARANCE_ROW: usize = 12;
@@ -276,16 +281,62 @@ pub(crate) fn settings_page(w: i32) -> SettingsPage {
     let y = CARDS_TOP - 8;
     let ph = 12 + ROWS as i32 * ROW_H + 52;
     let rows = (0..ROWS).map(|i| [x + 24, y + 12 + i as i32 * ROW_H, x + pw - 24, y + 12 + (i as i32 + 1) * ROW_H - 4]).collect();
-    SettingsPage { panel: [x, y, x + pw, y + ph], rows, value: (x + pw * 55 / 100, x + pw - 24) }
+    let automatic = [x + pw - AUTOMATIC_W, y - 52, x + pw, y - 16];
+    SettingsPage { panel: [x, y, x + pw, y + ph], rows, value: (x + pw * 55 / 100, x + pw - 24), automatic }
 }
 
-/// The saves page's cards: importing, the saves' folder, the background picture.
-fn saves_page(w: i32) -> [[i32; 4]; 3] {
+/// The height of a copy's row on the Saves page.
+const KEPT_ROW: i32 = 46;
+
+/// Where things are on the Saves page, for `count` copies kept: the game in use, the list (and how
+/// many of the copies it shows), importing.
+struct SavesPage {
+    now: [i32; 4],
+    list: [i32; 4],
+    shown: usize,
+    import: [i32; 4],
+}
+
+fn saves_page(w: i32, h: i32, count: usize) -> SavesPage {
     let (x0, x1) = column(w);
-    std::array::from_fn(|i| {
-        let y = CARDS_TOP + i as i32 * 108;
-        [x0, y, x1, y + 96]
-    })
+    let now = [x0, CARDS_TOP, x1, CARDS_TOP + 92];
+    let top = now[3] + 16;
+    let import_h = 96;
+    let room = ((h - 24 - import_h - 16 - top - 64) / KEPT_ROW).max(1) as usize;
+    let shown = count.min(room);
+    let body = if count == 0 { 96 } else { shown as i32 * KEPT_ROW };
+    let list = [x0, top, x1, top + 52 + body + 12];
+    let import = [x0, list[3] + 16, x1, list[3] + 16 + import_h];
+    SavesPage { now, list, shown, import }
+}
+
+/// The `i`th row shown in the list, its button and its bin.
+fn kept_row(list: [i32; 4], i: usize) -> [[i32; 4]; 3] {
+    let y = list[1] + 52 + i as i32 * KEPT_ROW;
+    let (bin, mid) = (list[2] - 24 - 30, y + KEPT_ROW / 2);
+    [[list[0] + 12, y, list[2] - 12, y + KEPT_ROW], [bin - 8 - 116, mid - 15, bin - 8, mid + 15], [bin, mid - 15, bin + 30, mid + 15]]
+}
+
+/// The first copy the list shows, where `shown` have room.
+fn first_kept(a: &App, shown: usize) -> usize {
+    a.kept_first.min(a.kept.len() - shown)
+}
+
+/// The wheel turned by `by` (up is more than none) over the page: whether its list moved, one copy
+/// every half notch.
+pub(crate) fn turned(a: &mut App, by: i32) -> bool {
+    if a.view != View::Saves || a.dialog.is_some() || a.intro.is_some() {
+        return false;
+    }
+    a.wheel += by;
+    let rows = a.wheel / 60;
+    a.wheel -= rows * 60;
+    let shown = saves_page(a.size.0, a.size.1, a.kept.len()).shown;
+    let before = first_kept(a, shown);
+    a.kept_first = before.saturating_add_signed(-rows as isize).min(a.kept.len() - shown);
+    // What the pointer is over is known again once it moves.
+    a.hover = None;
+    a.kept_first != before
 }
 
 /// The height of a problem's line on the check page.
@@ -364,6 +415,7 @@ pub(crate) fn targets(a: &App) -> Vec<(Hit, [i32; 4])> {
         }
         View::Settings => {
             let g = settings_page(w);
+            t.push((Hit::Automatic, g.automatic));
             let mid = (g.value.0 + g.value.1) / 2;
             for (i, r) in g.rows.iter().enumerate() {
                 match i {
@@ -385,13 +437,21 @@ pub(crate) fn targets(a: &App) -> Vec<(Hit, [i32; 4])> {
             }
         }
         View::Saves => {
-            let [import, folder, background] = saves_page(w);
-            t.push((Hit::ImportSaves, card_button(import, 0, None)));
-            t.push((Hit::OpenSaves, card_button(folder, 0, None)));
-            t.push((Hit::Background, card_button(background, 0, None)));
-            if a.background.is_some() {
-                t.push((Hit::ClearBackground, card_button(background, 1, None)));
+            let g = saves_page(w, h, a.kept.len());
+            if a.game_now.as_ref().is_some_and(|g| g.begun) {
+                t.push((Hit::KeepSaves, card_button(g.now, 0, None)));
+                t.push((Hit::NewGame, card_button(g.now, 1, None)));
             }
+            t.push((Hit::OpenSaves, folder_link(g.list)));
+            let first = first_kept(a, g.shown);
+            for row in 0..g.shown {
+                let [_, load, bin] = kept_row(g.list, row);
+                t.push((Hit::LoadKept(first + row), load));
+                if a.kept[first + row].ours {
+                    t.push((Hit::ForgetKept(first + row), bin));
+                }
+            }
+            t.push((Hit::ImportSaves, card_button(g.import, 0, None)));
         }
         View::Check => {
             let problems = a.checks.as_ref().map_or(0, Vec::len);
@@ -413,7 +473,7 @@ pub(crate) fn targets(a: &App) -> Vec<(Hit, [i32; 4])> {
             let g = mods_page(w, h, a.mods.len());
             t.push((Hit::Link(MODS_SITE), card_button(g.add, 0, Some(46))));
             t.push((Hit::AddMod, card_button(g.add, 1, Some(46))));
-            t.push((Hit::OpenMods, mods_folder_link(g.list)));
+            t.push((Hit::OpenMods, folder_link(g.list)));
             let more = a.mods.len() > g.shown;
             for i in 0..g.shown {
                 let hit = if more && i + 1 == g.shown { Hit::OpenMods } else { Hit::ModSwitch(i) };
@@ -464,7 +524,7 @@ pub(crate) fn hit_at(a: &App, x: i32, y: i32) -> Option<Hit> {
 fn row(a: &App, i: usize) -> (&'static str, String, &'static str) {
     let (name, what) = match i {
         0 => (t("Console the game sees"), t("Series S takes less memory")),
-        1 => (t("Output size"), t("smaller costs the card less; the wide ones for ultrawide screens")),
+        1 => (t("Output size"), t("DLSS or FSR makes the picture this size; your screen's is the sharpest")),
         2 => (t("Frame-rate cap"), t("30 is the game's own")),
         3 => (t("Texture budget"), t("auto keeps an 8 GB card under its budget")),
         4 => (t("Frame generation"), t("F10 turns it on or off in the game")),
@@ -486,7 +546,12 @@ fn value(a: &App, o: &Options, i: usize) -> String {
     let vram = a.pc.as_ref().map(|p| p.vram_mb);
     match i {
         0 => if o.series_s { "Series S" } else { "Series X" }.to_owned(),
-        1 => o.resolution.clone().unwrap_or_else(|| t("Game's own").to_owned()),
+        1 => match o.resolution.as_deref() {
+            Some(crate::options::SCREEN) => {
+                tf("Your screen ({0})", &[&play::output_size(o).unwrap_or_else(|| "?".to_owned())])
+            }
+            size => size.unwrap_or(t("Game's own")).to_owned(),
+        },
         2 => format!("{} fps", o.frame_rate),
         3 => match (o.stream_budget, play::stream_budget(o, vram, o.frame_generation)) {
             (Some(mb), _) => format!("{mb} MB"),
@@ -1046,7 +1111,7 @@ fn paint_home(c: &mut Canvas, a: &App) {
                         short_card(&p.card),
                         p.vram_mb as f64 / 1024.0,
                         p.ram_mb as f64 / 1024.0,
-                        t(a.preset.name())
+                        level(a)
                     )
                 },
             ),
@@ -1077,7 +1142,13 @@ fn paint_home(c: &mut Canvas, a: &App) {
 }
 
 /// The card's name without its maker's, which a row has no room for.
-fn short_card(card: &str) -> &str {
+/// What this PC can take ([`crate::auto::Level`]); empty until it is known.
+fn level(a: &App) -> &'static str {
+    a.automatic.as_ref().map_or("", |x| t(x.level.name()))
+}
+
+/// The card's name without its maker's: "RTX 4060".
+pub(crate) fn short_card(card: &str) -> &str {
     ["NVIDIA GeForce ", "NVIDIA ", "AMD Radeon ", "AMD ", "Intel(R) "]
         .iter()
         .find_map(|maker| card.strip_prefix(maker))
@@ -1116,6 +1187,7 @@ fn paint_settings(c: &mut Canvas, a: &App) {
     let hover = a.hover;
     let g = settings_page(a.size.0);
     page_heading(c, a, t("Settings"), t("Saved at once, used at the next PLAY."));
+    button(c, &th, g.automatic, t("Automatic settings"), hover == Some(Hit::Automatic), false);
     card(c, &th, g.panel);
     let p = f(g.panel);
     let (v0, v1) = (g.value.0 as f32, g.value.1 as f32);
@@ -1169,34 +1241,138 @@ fn paint_settings(c: &mut Canvas, a: &App) {
 fn paint_saves(c: &mut Canvas, a: &App) {
     let th = theme(a);
     let hover = a.hover;
-    page_heading(c, a, t("Saves"), t("Your progress, where it comes from, and the picture behind these pages."));
-    let [import, folder, background] = saves_page(a.size.0);
-    card(c, &th, import);
-    card_text(c, &th, import,
+    page_heading(c, a, t("Saves"), t("Keep copies of your game, go back to one, or play several games in turn."));
+    let g = saves_page(a.size.0, a.size.1, a.kept.len());
+    // The games are told apart by their numbers once there is more than one.
+    let several = a.game_now.iter().chain(a.kept.iter().map(|k| &k.game)).any(|g| g.number != 1);
+
+    // The game in use: a bookmark on a blue disc, its step of the story, and when it was saved.
+    card(c, &th, g.now);
+    let s = f(g.now);
+    let (x, y) = (s[0] + 46.0, s[1] + 46.0);
+    motion::pop(c, a.tab_since, 80.0, (x, y), |c| {
+        c.disc(x, y, 18.0, th.accent, 1.0);
+        bookmark(c, th.on_accent, x, y, 1.15);
+    });
+    let (title, line) = match &a.game_now {
+        None => (t("No save yet"), t("The game's first save will show here.").to_owned()),
+        Some(now) if !now.begun => (step(now), t("The game starts from the beginning at the next PLAY.").to_owned()),
+        Some(now) => (step(now), tf("In use, last saved {0}", &[&crate::saves::when(now.saved)])),
+    };
+    let begun = a.game_now.as_ref().is_some_and(|now| now.begun);
+    let right = if begun { card_button(g.now, 1, None)[0] as f32 - 16.0 } else { s[2] - 24.0 };
+    let number = a.game_now.as_ref().filter(|_| several).map(|now| now.number);
+    step_line(c, &th, title, number, [s[0] + 84.0, s[1] + 20.0, right, s[1] + 46.0], 17.0);
+    state_text(c, &th, ("saves-now", 1), &line, [s[0] + 84.0, s[1] + 48.0, right, s[1] + 70.0], 13.0, 400, th.soft, Align::Left);
+    if begun {
+        button(c, &th, card_button(g.now, 0, None), t("Keep a copy"), hover == Some(Hit::KeepSaves), true);
+        button(c, &th, card_button(g.now, 1, None), t("New game"), hover == Some(Hit::NewGame), false);
+    }
+
+    // The copies kept, the last first.
+    list_card(c, a, g.list, t("Kept copies"), a.kept.len(), t("Open folder"), hover == Some(Hit::OpenSaves));
+    if a.kept.is_empty() {
+        empty_list(c, a, g.list, t("No copy yet"), t("One is kept by itself before each PLAY."));
+    }
+    let first = first_kept(a, g.shown);
+    for (row, kept) in a.kept.iter().skip(first).take(g.shown).enumerate() {
+        let [at, load, bin] = kept_row(g.list, row);
+        let r = f(at);
+        let mid = (r[1] + r[3]) / 2.0;
+        motion::pop(c, a.tab_since, 160.0 + row as f32 * 50.0, (r[0] + 40.0, mid), |c| {
+            // The player's own stand out from those made by themselves.
+            let (ink, tint) = if kept.why == Why::Asked { (th.accent, 0.14) } else { (th.dim, 0.0) };
+            let (x, y) = (r[0] + 25.0, mid);
+            c.fill([x - 14.0, y - 14.0, x + 14.0, y + 14.0], th.text, if tint > 0.0 { 0.0 } else { 0.07 }, 7.0);
+            c.fill([x - 14.0, y - 14.0, x + 14.0, y + 14.0], th.accent, tint, 7.0);
+            match kept.why {
+                Why::Asked => bookmark(c, ink, x, y, 0.85),
+                Why::Start | Why::Change => clock(c, ink, x, y),
+                Why::Aside => download_arrow(c, ink, x, y, 6.5, 1.5),
+            }
+            let right = load[0] as f32 - 16.0;
+            step_line(c, &th, step(&kept.game), several.then_some(kept.game.number), [r[0] + 52.0, r[1] + 4.0, right, mid + 2.0], 13.5);
+            let why = match kept.why {
+                Why::Asked => t("kept by you"),
+                Why::Start => t("before PLAY"),
+                Why::Change => t("before a change"),
+                Why::Aside => t("from an earlier version"),
+            };
+            let line = format!("{} · {why}", crate::saves::when(kept.game.saved));
+            c.text(&line, [r[0] + 52.0, mid + 1.0, right, r[3] - 4.0], 12.0, 400, th.soft, 1.0, Align::Left);
+            button(c, &th, load, t("Load"), hover == Some(Hit::LoadKept(first + row)), false);
+            if kept.ours {
+                let over = hover == Some(Hit::ForgetKept(first + row));
+                c.fill(f(bin), th.danger, if over { 0.14 } else { 0.0 }, 8.0);
+                let b = f(bin);
+                waste_bin(c, if over { th.danger } else { th.dim }, (b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0);
+            }
+        });
+        if row + 1 < g.shown {
+            c.fill([r[0] + 52.0, r[3], r[2] - 12.0, r[3] + 1.0], th.text, 0.05, 0.0);
+        }
+    }
+    // Where the list is among all of them, once it has no room for all.
+    if a.kept.len() > g.shown {
+        let (top, bottom) = (kept_row(g.list, 0)[0][1] as f32, kept_row(g.list, g.shown - 1)[0][3] as f32);
+        let part = |n: usize| top + (bottom - top) * n as f32 / a.kept.len() as f32;
+        let x = g.list[2] as f32 - 11.0;
+        c.fill([x, top, x + 4.0, bottom], th.text, 0.06, 2.0);
+        c.fill([x, part(first), x + 4.0, part(first + g.shown)], th.text, 0.3, 2.0);
+    }
+
+    card(c, &th, g.import);
+    card_text(c, &th, g.import,
         t("Bring your saves"),
         t("From an earlier Yotikz (everything it kept: options, saves, key bindings, DLSS and FSR, caches) or from another launcher on this PC."),
         200,
     );
     let label = if a.looking_for_saves { t("Looking...") } else { t("Import") };
-    button(c, &th, card_button(import, 0, None), label, hover == Some(Hit::ImportSaves), true);
+    button(c, &th, card_button(g.import, 0, None), label, hover == Some(Hit::ImportSaves), false);
+}
 
-    card(c, &th, folder);
-    let data = a.layout.data();
-    card_text(c, &th, folder, t("Yotikz's saves"), &data.to_string_lossy(), 200);
-    button(c, &th, card_button(folder, 0, None), t("Open folder"), hover == Some(Hit::OpenSaves), false);
-
-    card(c, &th, background);
-    let line = if a.background.is_some() {
-        t("Behind every page. Drop another picture on the window to change it.")
-    } else {
-        t("None yet: choose one, or drop a picture on the window.")
-    };
-    card_text(c, &th, background, t("Background picture"), line, 360);
-    let choose = if a.background.is_some() { t("Change") } else { t("Choose") };
-    button(c, &th, card_button(background, 0, None), choose, hover == Some(Hit::Background), false);
-    if a.background.is_some() {
-        button(c, &th, card_button(background, 1, None), t("Remove"), hover == Some(Hit::ClearBackground), false);
+/// The step of the story a game is at, as the game names it.
+pub(crate) fn step(game: &Game) -> &str {
+    match &game.step {
+        Some(step) => step,
+        None if game.begun => t("Saved game"),
+        None => t("New game"),
     }
+}
+
+/// A game's step in `r`, `size` high, and its number after it in a pill, where one is given.
+fn step_line(c: &mut Canvas, th: &Theme, step: &str, number: Option<u32>, r: Rect, size: f32) {
+    let number = number.map(|n| tf("Game {0}", &[&n]));
+    let pill = number.as_ref().map_or(0.0, |n| c.text_width(n, 11.0, 700) + 16.0);
+    let room = r[2] - r[0] - if pill > 0.0 { pill + 8.0 } else { 0.0 };
+    let wide = (c.text_width(step, size, 700) + 1.0).min(room);
+    c.text(step, [r[0], r[1], r[0] + wide, r[3]], size, 700, th.text, 1.0, Align::Left);
+    if let Some(number) = number {
+        let (x, mid) = (r[0] + wide + 8.0, (r[1] + r[3]) / 2.0);
+        let at = [x, mid - 8.5, x + pill, mid + 8.5];
+        c.fill(at, th.accent, 0.16, 8.5);
+        c.text(&number, at, 11.0, 700, th.accent, 1.0, Align::Center);
+    }
+}
+
+/// A bookmark around `(x, y)`, `s` of its size.
+fn bookmark(c: &mut Canvas, rgb: u32, x: f32, y: f32, s: f32) {
+    c.polygon(&[(-5.0, -8.0), (5.0, -8.0), (5.0, 8.0), (0.0, 3.5), (-5.0, 8.0)].map(|(dx, dy)| (x + dx * s, y + dy * s)), rgb, 1.0, 0.0);
+}
+
+/// A clock around `(x, y)`: a copy made by itself.
+fn clock(c: &mut Canvas, rgb: u32, x: f32, y: f32) {
+    c.ring(x, y, 7.0, rgb, 1.0, 1.4);
+    c.polyline(&[(x, y - 4.0), (x, y + 0.3), (x + 3.0, y + 1.8)], 1.0, rgb, 1.0, 1.4);
+}
+
+/// A waste bin around `(x, y)`.
+fn waste_bin(c: &mut Canvas, rgb: u32, x: f32, y: f32) {
+    c.line((x - 6.0, y - 4.5), (x + 6.0, y - 4.5), rgb, 1.0, 1.4);
+    c.line((x - 2.0, y - 7.0), (x + 2.0, y - 7.0), rgb, 1.0, 1.4);
+    c.polyline(&[(x - 4.6, y - 4.5), (x - 3.8, y + 7.0), (x + 3.8, y + 7.0), (x + 4.6, y - 4.5)], 1.0, rgb, 1.0, 1.4);
+    c.line((x - 1.4, y - 1.5), (x - 1.2, y + 4.0), rgb, 1.0, 1.2);
+    c.line((x + 1.4, y - 1.5), (x + 1.2, y + 4.0), rgb, 1.0, 1.2);
 }
 
 fn paint_check(c: &mut Canvas, a: &App) {
@@ -1256,7 +1432,7 @@ fn paint_check(c: &mut Canvas, a: &App) {
         (t("Graphics card"), info.map_or_else(|| t("Reading...").to_owned(), |p| p.card.clone()), th.text, None),
         (t("Video memory"), info.map_or_else(String::new, |p| gb(p.vram_mb)), th.text, None),
         (t("Memory"), info.map_or_else(String::new, |p| gb(p.ram_mb)), th.text, None),
-        (t("Settings made for"), t(a.preset.name()).to_owned(), th.text, None),
+        (t("Settings made for"), level(a).to_owned(), th.text, None),
         (t("Driver"), driver_line(a), driver_colour(a), Some(Hit::SetDriver)),
         ("DLSS / FSR", libraries_line(a), if a.absent.is_empty() { th.text } else { th.warn }, Some(Hit::Download)),
     ];
@@ -1314,9 +1490,53 @@ fn mod_row(list: [i32; 4], i: usize) -> [i32; 4] {
     [list[0] + 12, y, list[2] - 12, y + MOD_ROW]
 }
 
-/// The list's link to the mods folder, at its top right.
-fn mods_folder_link(list: [i32; 4]) -> [i32; 4] {
+/// The link to its folder of the list on a page (the mods, the saves), at its top right.
+fn folder_link(list: [i32; 4]) -> [i32; 4] {
     [list[2] - 24 - 190, list[1] + 12, list[2] - 24, list[1] + 42]
+}
+
+/// The card of a list on a page with its heading: what is in it, how many (in a pill that pops as
+/// it changes), and the link to its folder, `over` if the pointer is on it.
+fn list_card(c: &mut Canvas, a: &App, list: [i32; 4], title: &'static str, count: usize, link: &str, over: bool) {
+    let th = theme(a);
+    card(c, &th, list);
+    let l = f(list);
+    c.text(title, [l[0] + 24.0, l[1] + 14.0, l[0] + 260.0, l[1] + 40.0], 15.0, 700, th.text, 1.0, Align::Left);
+    let count = count.to_string();
+    let title_w = c.text_width(title, 15.0, 700);
+    let pill_w = c.text_width(&count, 12.0, 700) + 18.0;
+    let pill = [l[0] + 34.0 + title_w, l[1] + 17.0, l[0] + 34.0 + title_w + pill_w, l[1] + 37.0];
+    let (since, _) = motion::changed((title, 0), &count, false);
+    motion::pop(c, a.tab_since.max(since), 120.0, ((pill[0] + pill[2]) / 2.0, (pill[1] + pill[3]) / 2.0), |c| {
+        c.fill(pill, th.accent, 0.16, 10.0);
+        c.text(&count, pill, 12.0, 700, th.accent, 1.0, Align::Center);
+    });
+    // A folder, then the link's words, at the right.
+    let at = f(folder_link(list));
+    let ink = if over { th.accent } else { th.soft };
+    let words_w = c.text_width(link, 13.0, 600);
+    let fx = at[2] - words_w - 18.0;
+    let fy = (at[1] + at[3]) / 2.0;
+    c.outline([fx - 8.0, fy - 5.0, fx + 8.0, fy + 6.0], ink, 1.0, 2.0, 1.4);
+    c.line((fx - 8.0, fy - 2.0), (fx - 1.0, fy - 2.0), ink, 1.0, 1.4);
+    c.text(link, [at[2] - words_w - 4.0, at[1], at[2], at[3]], 13.0, 600, ink, 1.0, Align::Left);
+    c.fill([l[0] + 24.0, l[1] + 50.0, l[2] - 24.0, l[1] + 51.0], th.text, 0.07, 0.0);
+}
+
+/// The place of a list with nothing in it yet: `title` and `line` beside an arrow down, which bobs.
+fn empty_list(c: &mut Canvas, a: &App, list: [i32; 4], title: &str, line: &str) {
+    let th = theme(a);
+    let l = f(list);
+    let zone = [l[0] + 24.0, l[1] + 62.0, l[2] - 24.0, l[1] + 62.0 + 80.0];
+    c.fill(zone, th.text, 0.03, 12.0);
+    c.outline(zone, th.text, 0.14, 12.0, 1.2);
+    motion::again();
+    let bob = (ms_since(a.tab_since) / 420.0).sin() * 3.0;
+    let (ax, ay) = (zone[0] + 44.0, (zone[1] + zone[3]) / 2.0);
+    c.disc(ax, ay, 20.0, th.accent, 0.12);
+    download_arrow(c, th.accent, ax, ay + bob * 0.6, 9.0, 2.0);
+    c.text(title, [zone[0] + 80.0, zone[1] + 16.0, zone[2] - 16.0, zone[1] + 40.0], 14.0, 700, th.text, 1.0, Align::Left);
+    c.text(line, [zone[0] + 80.0, zone[1] + 40.0, zone[2] - 16.0, zone[1] + 62.0], 13.0, 400, th.soft, 1.0, Align::Left);
 }
 
 /// Add-ons around `(x, y)`, `s` of their size: three squares, and a fourth set apart from them
@@ -1377,49 +1597,9 @@ fn paint_mods(c: &mut Canvas, a: &App) {
     button(c, &th, card_button(g.add, 1, Some(46)), t("Choose a mod"), hover == Some(Hit::AddMod), false);
 
     // The mods there, each with its switch.
-    card(c, &th, g.list);
-    let l = f(g.list);
-    c.text(t("Installed mods"), [l[0] + 24.0, l[1] + 14.0, l[0] + 260.0, l[1] + 40.0], 15.0, 700, th.text, 1.0, Align::Left);
-    let count = a.mods.len().to_string();
-    let title_w = c.text_width(t("Installed mods"), 15.0, 700);
-    let pill_w = c.text_width(&count, 12.0, 700) + 18.0;
-    let pill = [l[0] + 34.0 + title_w, l[1] + 17.0, l[0] + 34.0 + title_w + pill_w, l[1] + 37.0];
-    let (since, _) = motion::changed(("mods-count", 0), &count, false);
-    motion::pop(c, a.tab_since.max(since), 120.0, ((pill[0] + pill[2]) / 2.0, (pill[1] + pill[3]) / 2.0), |c| {
-        c.fill(pill, th.accent, 0.16, 10.0);
-        c.text(&count, pill, 12.0, 700, th.accent, 1.0, Align::Center);
-    });
-    let link = f(mods_folder_link(g.list));
-    let over = hover == Some(Hit::OpenMods);
-    let ink = if over { th.accent } else { th.soft };
-    // A folder, then the link's words, at the right.
-    let words_w = c.text_width(t("Open mods folder"), 13.0, 600);
-    let fx = link[2] - words_w - 18.0;
-    let fy = (link[1] + link[3]) / 2.0;
-    c.outline([fx - 8.0, fy - 5.0, fx + 8.0, fy + 6.0], ink, 1.0, 2.0, 1.4);
-    c.line((fx - 8.0, fy - 2.0), (fx - 1.0, fy - 2.0), ink, 1.0, 1.4);
-    c.text(t("Open mods folder"), [link[2] - words_w - 4.0, link[1], link[2], link[3]], 13.0, 600, ink, 1.0, Align::Left);
-    c.fill([l[0] + 24.0, l[1] + 50.0, l[2] - 24.0, l[1] + 51.0], th.text, 0.07, 0.0);
-
+    list_card(c, a, g.list, t("Installed mods"), a.mods.len(), t("Open mods folder"), hover == Some(Hit::OpenMods));
     if a.mods.is_empty() {
-        // A place to drop them, its arrow bobbing.
-        let zone = [l[0] + 24.0, l[1] + 62.0, l[2] - 24.0, l[1] + 62.0 + 80.0];
-        c.fill(zone, th.text, 0.03, 12.0);
-        c.outline(zone, th.text, 0.14, 12.0, 1.2);
-        let bob = (ms_since(a.tab_since) / 420.0).sin() * 3.0;
-        let (ax, ay) = (zone[0] + 44.0, (zone[1] + zone[3]) / 2.0);
-        c.disc(ax, ay, 20.0, th.accent, 0.12);
-        download_arrow(c, th.accent, ax, ay + bob * 0.6, 9.0, 2.0);
-        c.text(t("No mod yet"), [zone[0] + 80.0, zone[1] + 16.0, zone[2] - 16.0, zone[1] + 40.0], 14.0, 700, th.text, 1.0, Align::Left);
-        c.text(
-            t("Drop one on this window, or browse the mods site."),
-            [zone[0] + 80.0, zone[1] + 40.0, zone[2] - 16.0, zone[1] + 62.0],
-            13.0,
-            400,
-            th.soft,
-            1.0,
-            Align::Left,
-        );
+        empty_list(c, a, g.list, t("No mod yet"), t("Drop one on this window, or browse the mods site."));
     }
     let more = a.mods.len() - g.shown;
     for (i, m) in a.mods.iter().take(g.shown).enumerate() {
@@ -1755,10 +1935,11 @@ pub(crate) fn intro_place(a: &App, showing: &Showing) -> ([i32; 4], [i32; 4]) {
 pub(crate) fn dialog_place(a: &App, d: &crate::Dialog) -> ([i32; 4], Vec<[i32; 4]>) {
     let (pw, ph) = a.size;
     let w = 560.min(pw - 2 * PAD);
-    // About 7.4 pixels a character at 15 points.
+    // About 7.4 pixels a character at 15 points, twice that for those of Japanese, Korean, Chinese.
     let per_line = ((w - 64) as f32 / 7.4).max(10.0) as usize;
-    let lines: usize = d.text.split('\n').map(|l| l.chars().count().div_ceil(per_line).max(1)).sum();
-    let h = 130 + 21 * lines as i32;
+    let width = |line: &str| line.chars().map(|c| if c >= '\u{1100}' { 2 } else { 1 }).sum::<usize>();
+    let lines: usize = d.text.split('\n').map(|l| width(l).div_ceil(per_line).max(1)).sum();
+    let h = 142 + 21 * lines as i32;
     let (x, y) = ((pw - w) / 2, (ph - h) / 2);
     let foot = y + h - 24;
     let buttons = (0..d.buttons.len())
@@ -1865,8 +2046,12 @@ mod tests {
             let s = settings_page(w);
             assert!(inside(s.panel, w, h), "the settings panel in {w}x{h}");
             assert!(s.rows.iter().all(|r| r[3] <= s.panel[3] - 40), "the rows above the panel's note at {w}x{h}");
-            for r in saves_page(w) {
-                assert!(inside(r, w, h), "a saves card in {w}x{h}");
+            for count in [0, 3, 40] {
+                let g = saves_page(w, h, count);
+                assert!(inside(g.now, w, h) && inside(g.list, w, h) && inside(g.import, w, h), "the saves page with {count} copies in {w}x{h}");
+                for [row, load, bin] in (0..g.shown).map(|i| kept_row(g.list, i)) {
+                    assert!(row[3] <= g.list[3] && inside(load, w, h) && inside(bin, row[2], row[3]) && apart(load, bin), "a copy's row in the list");
+                }
             }
             let (summary, pc) = check_page(w, problems_room(h));
             assert!(inside(summary, w, h) && inside(pc, w, h), "the check page in {w}x{h}");

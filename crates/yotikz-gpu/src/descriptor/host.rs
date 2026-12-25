@@ -386,7 +386,7 @@ const STAGED: u32 = 1 << 18;
 /// an index a shader computes into the heap past the title's reads
 /// (`yotikz_shader::emit::set_view_title_limit`); the single slots and
 /// the staged views follow it.
-pub(super) fn title_end(size: u32) -> u32 {
+pub(crate) fn title_end(size: u32) -> u32 {
     size.saturating_sub(2 + SINGLES + STAGED)
 }
 
@@ -556,8 +556,9 @@ impl HostHeap {
             (SINGLES, end + 1)
         };
         let slots_end = if sampler { count } else { dynamic_base + SINGLES + STAGED };
-        // The dynamic slots that are never handed out.
-        let fixed = if cfg!(feature = "diagnostics") && yotikz_shader::emit::loop_report() { 2 } else { 1 };
+        // The dynamic slots that are never handed out: the heap view's, the
+        // loop report's, the constant windows'.
+        let fixed = 2 + yotikz_shader::emit::WINDOWS;
         let h = HostHeap {
             heap,
             cpu,
@@ -571,8 +572,9 @@ impl HostHeap {
             made: (0..MADE_LOCKS).map(|_| Mutex::new(vec![0; (count as usize).div_ceil(MADE_LOCKS)])).collect(),
             kept: (0..slots_end).map(|_| Mutex::new(None)).collect(),
             // (A view heap's first dynamic slot is the heap view's for good:
-            // `HostHeap::heap_view`; with the loop report its second is
-            // the report's, `crate::loopreport`.)
+            // `HostHeap::heap_view`; its second is the loop report's,
+            // `crate::loopreport`; then the constant windows,
+            // `HostHeap::windows`.)
             next: Mutex::new((0, (0..dynamic).map(|at| at < fixed).collect())),
             free: std::sync::atomic::AtomicU32::new(dynamic.saturating_sub(fixed)),
             too_long: std::sync::atomic::AtomicU32::new(u32::MAX),
@@ -1145,6 +1147,7 @@ impl HostHeap {
         *tried = true;
         let len = len.min(yotikz_shader::emit::CONSTANTS_REACH);
         self.raw_at(self.dynamic_base, &buffer, 0, len);
+        self.windows(&buffer, len);
         tracing::debug!(
             "heap view: a raw view of {from:#x}+{len:#x} of the title's graphics heap fed in the card's memory at \
              view heap slot {}; tables' constants there are read through it by offset",
@@ -1153,6 +1156,55 @@ impl HostHeap {
         range[0].store(from, Release);
         range[1].store(from + len, Release);
         within(from, from + len)
+    }
+
+    /// The constant windows (`yotikz_shader::emit::WINDOWS`) over the `len`
+    /// bytes of `buffer` the heap view shows, made with it: constant buffer
+    /// views of 64 KiB, one each 32 KiB, as many as there are slots for.
+    /// Their last is cut at the buffer's end.
+    fn windows(&self, buffer: &ID3D12Resource, len: u64) {
+        use yotikz_shader::emit::{WINDOW_BYTES, WINDOW_STEP, WINDOWS, windows_slot};
+        let n = len.div_ceil(u64::from(WINDOW_STEP)).min(u64::from(WINDOWS)) as u32;
+        for k in 0..n {
+            let from = u64::from(k) * u64::from(WINDOW_STEP);
+            // (A constant buffer view's size is a multiple of 256: the title
+            // heap's end is one of 64 KiB.)
+            let size = (len - from).min(u64::from(WINDOW_BYTES)) & !255;
+            self.constants_at(windows_slot() + k, buffer, from, size);
+        }
+        tracing::debug!(n, "constant windows: made over the title's graphics heap in the card's memory");
+    }
+
+    /// Makes slot `index` (a dynamic one) a constant buffer view of `len`
+    /// bytes (a multiple of 256, of which it shows 64 KiB at most) of
+    /// `buffer` from byte `offset` (on 256 bytes).
+    pub(crate) fn constants_at(&self, index: u32, buffer: &ID3D12Resource, offset: u64, len: u64) {
+        let Some(host) = host() else { return };
+        let desc = D3D12_CONSTANT_BUFFER_VIEW_DESC {
+            // SAFETY: a live buffer.
+            BufferLocation: unsafe { buffer.GetGPUVirtualAddress() } + offset,
+            SizeInBytes: len.min(u64::from(yotikz_shader::emit::WINDOW_BYTES)) as u32,
+        };
+        // SAFETY: a slot of our heap and a description of live memory.
+        unsafe { host.device.CreateConstantBufferView(Some(&desc), self.cpu(index)) };
+        self.set_shift(index, 0);
+        self.keep_shown(index, buffer);
+    }
+
+    /// Makes slot `index` (a dynamic one) a constant buffer view of zeros:
+    /// what a program that reads its constants so reads for no view. False
+    /// if there is no buffer of zeros.
+    pub(crate) fn zero_constants_at(&self, index: u32) -> bool {
+        let (Some(host), Some(zeros)) = (host(), crate::shadow::zeros()) else {
+            return false;
+        };
+        let desc = D3D12_CONSTANT_BUFFER_VIEW_DESC { BufferLocation: zeros, SizeInBytes: yotikz_shader::emit::WINDOW_BYTES };
+        // SAFETY: a slot of our heap and a description of memory that lives
+        // as long as the process.
+        unsafe { host.device.CreateConstantBufferView(Some(&desc), self.cpu(index)) };
+        self.set_shift(index, 0);
+        self.keep(index, None);
+        true
     }
 
     /// The null slot that ends the title's slots in a view heap, what a
@@ -2428,6 +2480,22 @@ pub(super) fn write_shift(shifts: Option<&Dwords>, index: u32, shift: u32) {
     let _stored = shifts.set(index, shift);
     #[cfg(feature = "diagnostics")]
     SHIFTS_SET[usize::from(!_stored)].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Where the layer puts values of its own for the programs it wrote
+/// (`shaders/replace`) and those whose translation asks for one: the dwords
+/// of the table of shifts from this one on, past every slot's (a view heap
+/// holds [`PORTABLE_VIEWS`] views). None of them is in a list's state.
+use yotikz_shader::emit::LAYER_VALUES;
+const _: () = assert!(LAYER_VALUES > PORTABLE_VIEWS && LAYER_VALUES + 16 <= yotikz_shader::emit::SLOT_STRIDES_COUNT);
+
+/// Puts `value` in the layer's dword `n` of `shifts` ([`LAYER_VALUES`]).
+/// The card reads the table as its lists run: a frame or two before this
+/// one's may see the value already.
+pub(super) fn write_value(shifts: Option<&Dwords>, n: u32, value: u32) {
+    if let Some(shifts) = shifts {
+        shifts.set(LAYER_VALUES + n, value);
+    }
 }
 
 /// The report's line (diagnostics builds).

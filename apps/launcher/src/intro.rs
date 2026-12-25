@@ -12,7 +12,7 @@ use std::path::Path;
 use std::time::Duration;
 
 /// The version whose news [`NEWS`] tells. Changed with the news, at each release.
-pub const RELEASE: &str = "4.2";
+pub const RELEASE: &str = "4.3";
 
 /// How long the card takes to go once closed.
 pub const OUT: Duration = Duration::from_millis(400);
@@ -34,19 +34,20 @@ pub struct Item {
 
 const WELCOME: [Item; 6] = [
     Item { title: "Finds your game", line: "and PLAY starts it, full screen" },
-    Item { title: "Settings made for your PC", line: "picked from your graphics card and memory" },
+    Item { title: "Settings made for your PC", line: "picked from your graphics card and your screen" },
     Item { title: "Shaders prepared once", line: "the first start takes a while, the next ones are quick" },
     Item { title: "Imports your saves", line: "from another launcher or an earlier Yotikz" },
     Item { title: "Checks your PC", line: "the card at the bottom right says what to fix" },
     Item { title: "In the game", line: "F10 for its settings, F9 for performance" },
 ];
 
-const NEWS: [Item; 5] = [
-    Item { title: "Cleaner sun shadows", line: "less of the grain on their soft edges" },
-    Item { title: "Sharper roads and walls", line: "16x texture filtering, on by default" },
-    Item { title: "Safer updates", line: "in the same folder, your saves do not move" },
-    Item { title: "PlayStation button icons", line: "in the game's prompts, for a PlayStation controller" },
-    Item { title: "Every F10 option explained", line: "point at the ? next to it" },
+const NEWS: [Item; 6] = [
+    Item { title: "A sharper picture", line: "rebuilt at your screen's own size, with less grain" },
+    Item { title: "Settings that fit your PC", line: "from its card's real speed, in the Settings tab" },
+    Item { title: "Your saves, safe", line: "a copy before each PLAY, go back in one click" },
+    Item { title: "Several games in turn", line: "start a new one, yours stays in the Saves tab" },
+    Item { title: "4K as a Series S", line: "the game no longer crashes as it starts" },
+    Item { title: "Your keys stay yours", line: "an import leaves the ones you set" },
 ];
 
 /// The card's small line on top, its title and the line under it, and its lines.

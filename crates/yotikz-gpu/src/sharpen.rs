@@ -1,15 +1,29 @@
 //! Sharpening of the upscaled picture, one strength for whichever upscaler
-//! answers the title's (the layer's settings, [`ask`]): FSR sharpens with
-//! its own RCAS, given the strength in its dispatch (`crate::fsr`); DLSS
-//! has no sharpening of its own, so an NVIDIA Image Scaling pass of ours in
-//! its sharpen-only mode runs on DLSS's output, in the title's list where
-//! the dispatch stands. With the title's own upscaler nothing is sharpened.
+//! answers the title's (the layer's settings, [`ask`]), [`DEFAULT`] where
+//! none is chosen. With the title's own upscaler nothing is sharpened.
+//!
+//! # In the final picture
+//!
+//! The title's last full-screen pass is the layer's own program
+//! (`shaders/replace/final_picture.hlsli`), and it sharpens DLSS's and FSR's
+//! picture as it reads it: four more texels around the pixel, where a pass of
+//! its own copies the output and reads 25 around each. It knows how light the
+//! pixel will be on the display, so it leaves what is dark alone, where
+//! sharpening shows mostly the grain of what has no history. The strength is
+//! the layer's value 0 (`crate::descriptor::stage::layer_value`), set as the
+//! program is bound ([`final_picture`]) and 0 unless the upscaler's last
+//! pictures were left to it ([`record`], [`for_fsr`]).
+//!
+//! Where frames come without that program (the replacements left out, a
+//! screen the title draws otherwise), FSR sharpens with its own RCAS, given
+//! the strength in its dispatch (`crate::fsr`); on DLSS's output, which has
+//! none of its own, an NVIDIA Image Scaling pass of ours in its sharpen-only
+//! mode runs in the title's list where the dispatch stands.
 //!
 //! The title sharpens neither: its FidelityFX dispatch asks for none (the
 //! FSR object's sharpness, 0 from its constructor), and its own sharpening
 //! pass runs only below upscaler mode 2, so never with TAA2 (6) or
-//! FidelityFX (7). Off
-//! by default, as on the console.
+//! FidelityFX (7).
 //!
 //! # The pass ([`record`])
 //!
@@ -58,8 +72,12 @@ use windows::core::Interface;
 use crate::barriers::{ACCESS_COPY_DEST, ACCESS_COPY_SOURCE, LAYOUT_COMMON, LAYOUT_UNORDERED_ACCESS};
 use crate::host::HostList;
 
+/// The strength where none is chosen, 0.4 in the end where a picture drawn at
+/// 1120x624 fills a screen of 2560x1440 ([`for_ratio`]).
+pub const DEFAULT: f64 = 0.2;
+
 /// The strength asked for, 0 (off) to 1, as an `f32`'s bits.
-static ASKED: AtomicU32 = AtomicU32::new(0);
+static ASKED: AtomicU32 = AtomicU32::new((DEFAULT as f32).to_bits());
 
 /// Asks for a strength, 0 (off) to 1; taken at the next dispatch.
 pub fn ask(strength: f64) {
@@ -98,6 +116,72 @@ static HDR: AtomicBool = AtomicBool::new(false);
 /// the start.
 static PASSES: AtomicU64 = AtomicU64::new(0);
 static MADE: AtomicU64 = AtomicU64::new(0);
+
+/// The title's two programs of its last full-screen pass (with the motion
+/// blur's picture and without), as the layer replaces them.
+const FINAL_PICTURE: [&str; 2] = ["6318f669e4f17d65", "7c649c422f6208e4"];
+/// The layer's value the program reads the strength from.
+const STRENGTH_VALUE: u32 = 0;
+/// The frame of the last draw of the final picture by the layer's program,
+/// and that of the last upscaled picture left to it to sharpen (0: none yet).
+static FINAL: AtomicU64 = AtomicU64::new(0);
+static LEFT: AtomicU64 = AtomicU64::new(0);
+/// The upscaler's pictures in a row with no such draw near them.
+static ALONE: AtomicU32 = AtomicU32::new(0);
+/// As many of those before a pass of ours sharpens instead: none runs for
+/// the first frames, before the title has drawn a final picture.
+const ALONE_MOST: u32 = 120;
+/// How many frames apart an upscaled picture and the draw of the final picture
+/// may be recorded and still belong together: the title records a frame's
+/// lists on several threads, a frame's beside the next one's.
+const NEAR: u64 = 8;
+
+/// Whether `shader` draws the final picture with the layer's own program,
+/// which sharpens.
+pub(crate) fn draws_final_picture(shader: &crate::pipeline::Shader) -> bool {
+    shader.stage == "pixel"
+        && FINAL_PICTURE.contains(&shader.hash.as_str())
+        && shader.translated().is_some_and(|t| t.replaced)
+}
+
+/// The final picture is being drawn by the layer's program: it is given the
+/// strength while the upscaler's pictures are left to it.
+pub(crate) fn final_picture() {
+    let frame = crate::frame::current().max(1);
+    FINAL.store(frame, Relaxed);
+    let left = LEFT.load(Relaxed);
+    let on = left != 0 && frame.saturating_sub(left) <= NEAR;
+    let strength = if on { for_ratio(strength(), crate::dlss::ratio()) } else { 0.0 };
+    crate::descriptor::stage::layer_value(STRENGTH_VALUE, strength.to_bits());
+}
+
+/// The strength the final picture's program is given for the one asked for,
+/// where the upscaler made `ratio` pixels of one along a line: the more it
+/// makes of one, the softer its picture. As the strength asked for, once per
+/// drawn pixel's width on the display: the same at 1, 0.4 for 0.2 where a
+/// picture 1120 wide fills 2560; never past 1, and 0 stays 0.
+fn for_ratio(strength: f32, ratio: f32) -> f32 {
+    let ratio = if ratio.is_finite() { ratio.clamp(1.0, 3.0) } else { 1.0 };
+    1.0 - (1.0 - strength.clamp(0.0, 1.0)).powf(ratio)
+}
+
+/// Whether the upscaled picture of `frame` is left to the final picture's
+/// program: that one is being drawn, or may still come.
+fn left_to_final_picture(frame: u64) -> bool {
+    let last = FINAL.load(Relaxed);
+    if last != 0 && frame.saturating_sub(last) <= NEAR {
+        ALONE.store(0, Relaxed);
+        LEFT.store(frame, Relaxed);
+        return true;
+    }
+    ALONE.fetch_add(1, Relaxed) < ALONE_MOST
+}
+
+/// The strength FSR's own sharpening is given in the dispatch being
+/// recorded: none while its picture is left to the final picture's program.
+pub(crate) fn for_fsr() -> f32 {
+    if left_to_final_picture(crate::frame::current().max(1)) { 0.0 } else { strength() }
+}
 
 fn give_up(why: String) {
     if GIVEN_UP.set(why.clone()).is_ok() {
@@ -380,12 +464,17 @@ fn usable(device: &ID3D12Device, format: DXGI_FORMAT) -> bool {
 
 /// A DLSS evaluation was recorded into `list` (`crate::dlss` `dispatch`),
 /// writing `output` (the host texture of the title's output) in linear HDR
-/// (`hdr`, the context's FFX_HDR) or not: where a strength is asked, the
-/// pass is recorded behind it (module comment), and the title's state is
+/// (`hdr`, the context's FFX_HDR) or not: its picture is left to the final
+/// picture's program where that one draws; else, where a strength is asked,
+/// the pass is recorded behind it (module comment), and the title's state is
 /// set again by its next draw or dispatch.
 pub(crate) fn record(list: &HostList, state: &mut crate::draw::State, output: *mut c_void, hdr: bool) {
-    LAST_DLSS.store(crate::frame::current().max(1), Relaxed);
+    let frame = crate::frame::current().max(1);
+    LAST_DLSS.store(frame, Relaxed);
     HDR.store(hdr, Relaxed);
+    if left_to_final_picture(frame) {
+        return;
+    }
     let strength = strength();
     if strength <= 0.0 || GIVEN_UP.get().is_some() {
         return;
@@ -456,18 +545,27 @@ pub fn status() -> String {
     if strength() <= 0.0 {
         return "Off.".to_owned();
     }
+    let (left, now, upscaler) = (LEFT.load(Relaxed), crate::frame::current(), crate::dlss::upscaler());
+    let name = match upscaler {
+        crate::dlss::DLSS => "DLSS",
+        crate::dlss::FSR => "FSR",
+        _ => return "The title's own upscaler is not sharpened.".to_owned(),
+    };
+    if left != 0 && now.saturating_sub(left) <= NEAR {
+        return format!("On {name}'s picture, in the final pass; what is dark is left as it is.");
+    }
+    if upscaler == crate::dlss::FSR {
+        return "FSR's own sharpening (RCAS).".to_owned();
+    }
     if let Some(why) = GIVEN_UP.get() {
         return format!("NVIDIA Image Scaling failed: {why}.");
     }
-    match crate::dlss::upscaler() {
-        crate::dlss::DLSS if LAST_DLSS.load(Relaxed) != 0 => {
-            let mode = if HDR.load(Relaxed) { "linear HDR" } else { "SDR" };
-            format!("NVIDIA Image Scaling on DLSS's picture ({mode}).")
-        }
-        crate::dlss::DLSS => "NVIDIA Image Scaling on DLSS's picture.".to_owned(),
-        crate::dlss::FSR => "FSR's own sharpening (RCAS).".to_owned(),
-        _ => "The title's own upscaler is not sharpened.".to_owned(),
-    }
+    let mode = match (LAST_DLSS.load(Relaxed), HDR.load(Relaxed)) {
+        (0, _) => "",
+        (_, true) => " (linear HDR)",
+        (_, false) => " (SDR)",
+    };
+    format!("NVIDIA Image Scaling on DLSS's picture{mode}.")
 }
 
 /// The report's line (diagnostics builds), once DLSS has evaluated.
@@ -484,4 +582,23 @@ pub(crate) fn report(frames: f64) {
         MADE.load(Relaxed),
         GIVEN_UP.get().map_or(String::new(), |why| format!("; given up: {why}")),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::for_ratio;
+
+    /// None asked for stays none and all stays all, whatever the upscaler
+    /// makes of a pixel; between them more where it makes more.
+    #[test]
+    fn the_strength_follows_the_enlargement() {
+        for ratio in [0.5, 1.0, 1.5, 2.2857, 3.0, 9.0, f32::NAN] {
+            assert_eq!(for_ratio(0.0, ratio), 0.0);
+            assert_eq!(for_ratio(1.0, ratio), 1.0);
+        }
+        assert!((for_ratio(0.2, 1.0) - 0.2).abs() < 1e-6);
+        assert!((for_ratio(0.2, 2560.0 / 1120.0) - 0.4).abs() < 0.01);
+        assert!(for_ratio(0.2, 1.5) > 0.2 && for_ratio(0.2, 1.5) < for_ratio(0.2, 2.0));
+        assert_eq!(for_ratio(0.5, 3.0), for_ratio(0.5, 9.0));
+    }
 }

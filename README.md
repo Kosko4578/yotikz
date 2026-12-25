@@ -19,7 +19,62 @@ comes with its own launcher: unpack it, start it, press PLAY.
 **This repository contains no game files, code or assets.** You need your own copy of the
 game. Yotikz is not affiliated with or endorsed by the game's developer or publisher.
 
-## What's new in v4.2
+## What's new in v4.3
+
+A sharper picture, more frames on NVIDIA cards, settings that fit your PC, and your saves in your hands:
+
+- **A picture made for your screen:** DLSS and FSR now bring the picture up to the size of your own
+  screen, whether 1080p, 1440p, 4K or ultrawide. On 8 GB cards it stopped at 1920x1080, and a larger
+  screen stretched it, which blurred everything. Your settings change by themselves at the first start,
+  once.
+- **Automatic settings that fit your PC:** they went by the graphics card's memory alone; they now go
+  by how fast the card is, and by your screen. Every PC keeps the fine options, a faster card draws a
+  larger picture, a slower one a slightly smaller one. They replace the ones an earlier launcher chose,
+  once, if you never changed them; **Settings, Automatic settings** puts them in whenever you like.
+- **About a tenth more frames on NVIDIA cards:** NVIDIA Reflex, which was on by default, left the graphics
+  card waiting between two frames: 34.8 ms a frame with it in town on our RTX 4060, 30.7 without. It is off
+  now unless you turn it on (F10, NVIDIA Reflex).
+- **Textures stay sharp while you drive fast:** from about 100 km/h (63 mph) the game itself stopped
+  sharpening what came into view, so cars, signs and the road stayed blurry until you slowed down. They
+  now load as at any speed (F10, Textures at speed).
+- **A clearer distance:** the game's haze blurs what lies behind it, by a blur made for a picture drawn
+  larger than yours. It is back to its right width (F10, Distance haze blur).
+- **Better sharpening, for less, and for everyone:** the last step of the picture is ours now: the same
+  picture in a third of the time, and DLSS's or FSR's sharpened as it goes, the more the more it was
+  enlarged, but for really dark places, where sharpening only brought out grain. On by default.
+- **Less grain in dark places,** and just behind what moves: the game's soft light is mixed with random
+  steps half as long (F10, Grain in the light).
+- **Shadows that hold still:** with nothing moving, the shade under a parked car grew darker and lighter
+  about once a second. The game's soft light is now evened out over the whole of its rays' pattern, for
+  no frame rate. What windows reflect stirs about half as much.
+- **Faster beside smoke and fire,** one to two frames a second beside a burning car on an RTX 4060, and
+  fewer freezes as a first fire or explosion appears.
+- **The best DLSS model for your card, by itself:** NVIDIA's newer, finer ones on RTX 40 and 50 cards,
+  where the picture is enlarged a lot; the light one elsewhere (F10, DLSS model, has them all).
+- **No more dark squares in the sun's shadows,** seen on some walls and grounds as the camera or the sun
+  moved, nor small ones on a burning car.
+- **Your saves, safe:** the launcher keeps a copy of your game before each PLAY, and whenever you ask.
+  The Saves tab lists them with the step of the story and the date, and loads one in a click.
+- **Several games in turn:** start a new game without losing yours. The game in use is always kept in
+  the list first, and the choices made in the game's own menus stay.
+- **4K as a Series S:** with the console set to Series S and the output size to 3840x2160, the game
+  crashed as it started. It starts now.
+- **A rare freeze as the town appears,** when two of the game's own threads prepared the same car at
+  once, no longer happens.
+- **Your keys stay yours:** bringing an earlier Yotikz over no longer replaces the key bindings you have
+  set.
+- **Focus and the camera on the keyboard:** C clicks both sticks at once, for Focus, and I, J, K and L
+  push the right stick, for the moments that ask to hold it. If you have set your own keys, add them in
+  `bindings.ini`.
+- **Closed for good:** the game went on unseen, its memory held, when another program closed its window
+  (Task Manager, `taskkill`). It now ends as with its own close button.
+- **The launcher's texts fit in all 14 languages:** some buttons, a tab's name and the last line of
+  some messages were cut.
+
+Nothing is prepared again after updating from v2.14 or later, on an NVIDIA card, nor from v4.2 on an
+AMD card.
+
+## What was new in v4.2
 
 A cleaner picture, steadier frames, and updates that keep your saves where they are:
 
@@ -205,8 +260,9 @@ Releases are numbered since v2.5: [all releases](https://github.com/Kosko4578/yo
 `Yotikz.exe` sets everything up and starts the game; no script, no terminal.
 
 - It finds the game's folder on its own.
-- It reads the graphics card and the RAM and picks the settings the PC can take. On an AMD
-  card it has the shaders made the way NVIDIA's take them (`amd_compatibility`).
+- It picks the settings the PC can take, from how fast the graphics card is, the memory and the
+  screen. **Settings, Automatic settings** puts them in again, and keeps yours in
+  `settings-before-automatic.ini`, beside `settings.ini` in `data`.
 - At its first start it finds an earlier Yotikz and offers to bring everything over (options,
   saves, settings, downloads, caches), then a short card says what it does, or what is new
   after an update.
@@ -219,9 +275,12 @@ Releases are numbered since v2.5: [all releases](https://github.com/Kosko4578/yo
   the game).
 - Its own look: tabs down the side, dark or light as Windows is (or as you choose), and 14
   languages, Windows' own first (Settings, Language).
+- **Your saves, safe** (Saves tab): a copy is kept by itself before each PLAY, and whenever you
+  ask, listed with the step of the story it is at and its date. One click goes back to a copy, or
+  starts a new game; the game in use is kept in the list first, so several can be played in turn.
 - **Import saves** brings the saves of another launcher of the game (larp, an earlier Yotikz,
   another fork), found on the PC or in a folder you pick, so you go on where you stopped.
-  Yotikz's own saves are copied aside first.
+  Yotikz's own saves are kept in the list first.
 - A light **check** (its own tab): the files the game needs, a folder it can write, free disk
   space, video memory and RAM. A missing file stops PLAY with what to do.
 - **Report an issue:** a GitHub issue already written with your PC, settings and the end of the
@@ -262,8 +321,8 @@ softer picture.
 
 ### Ultrawide screens
 
-The output sizes 2560x1080, 3440x1440, 3840x1600 and 5120x1440 (Settings, Output size). The
-game's view takes the screen's whole width, with the same height of view as on a 16:9 screen
+The output sizes 2560x1080, 3440x1440, 3840x1600 and 5120x1440 (Settings, Output size; "Your screen"
+takes yours by itself). The game's view takes the screen's whole width, with the same height of view as on a 16:9 screen
 and more on the sides; the game's interface stays 16:9, in the middle of the screen. A wider
 view draws more, so it costs the card more than a 16:9 one of the same height.
 
@@ -311,16 +370,18 @@ What frees the most with the least change to the picture, tried on an RTX 4060 8
 
 | Where | Setting | What it does |
 | --- | --- | --- |
+| Launcher | **Automatic settings** (Settings tab) | made for your card and screen: start there |
 | Launcher | Console: Series S | less memory for everything |
 | Launcher | Frame-rate cap: 30 | the game's own rate; steadier than chasing 60 |
-| Launcher | Output size: 1664x936 or 1280x720 | the game renders at half of it: less work, a softer picture |
+| Launcher | Output size: smaller than your screen | less work for the card; the picture is then stretched to the screen, and softer |
 | Launcher | Texture budget: 2500 MB | keeps a 6 to 8 GB card under its budget |
 | Launcher | Frame generation: off under 30 fps | under that, generated pictures smear edges and cost the processor |
-| F10, Picture | Upscaler mode: performance, or ultra performance | ultra performance is softer |
-| F10, Untested | Small object cull size: 2 (4 on a slow processor) | small far objects are not drawn |
-| F10, Untested | Particle shadows: off | hardly visible |
-| `options.ini` | `fast_math = on` | less work for the card in the heaviest draws, the same picture to the eye |
-| `options.ini` | `fast_math = max` | about 2.5% less again; go back to `on` if black or white specks show |
+| F10, Display | NVIDIA Reflex: off | on, it costs about a tenth of the frame rate |
+| F10, Upscaling | Upscaler mode: auto light, or ultra performance | fewer pixels drawn; ultra performance is softer |
+| F10, World | Small object cull size: 2 (4 on a slow processor) | small far objects are not drawn |
+| F10, Light & shadows | Particle shadows: off | hardly visible |
+| `options.ini` | `fast_math = on` | less work for the card in the heaviest draws, the same picture to the eye; the shaders are prepared again, once |
+| `options.ini` | `fast_math = max` | about 2.5% less again (new installs on NVIDIA cards start with it); go back to `on` if black or white specks show |
 
 Leave **Object detail distance** and the **texture distances** at their defaults: lower, they
 can break textures (the water's). The F10 menu's other pages: the right arrow key.

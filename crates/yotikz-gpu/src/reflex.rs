@@ -52,12 +52,21 @@
 //!
 //! The mode is asked for ([`set`]: off, on, or on with boost, which also
 //! holds the card at its highest clock whatever the load) by the layer's
-//! settings, at the start and from its menu while the title runs. What is
-//! asked for is given to the driver by the title's thread that next comes
-//! to a tick, an origin event or a present, so these calls are first made
-//! where the host device is sure to be there. Under Proton NVAPI is not
-//! loaded at all while the mode stays off; on Windows the driver profile
-//! has loaded it before the device (`crate::nvprofile`).
+//! settings, at the start and from its menu while the title runs.
+//!
+//! It is off unless asked for. A frame of this title goes through three
+//! threads one after the other before the card has all of it, and their
+//! times vary from frame to frame; with no frame in the queue to cover a
+//! late one, the card waits. Measured in town on an RTX 4060, both by
+//! turns in one run (2026-12-24, 18 turns): 34.8 ms a frame with the mode
+//! on, 4.1 less (give or take 0.6) with it off; the card is busy 84 to
+//! 92 % of the time with it on, 100 % without.
+//!
+//! What is asked for is given to the driver by the title's thread that next
+//! comes to a tick, an origin event or a present, so these calls are first
+//! made where the host device is sure to be there. Under Proton NVAPI is
+//! not loaded at all while the mode stays off; on Windows the driver
+//! profile has loaded it before the device (`crate::nvprofile`).
 
 use std::collections::VecDeque;
 use std::ffi::c_void;
@@ -138,7 +147,7 @@ pub enum Mode {
 static API: OnceLock<Result<Api, String>> = OnceLock::new();
 /// The mode asked for, the one last given to the driver (`NONE` before the
 /// first), and whether the driver has the mode on.
-static WANTED: AtomicU8 = AtomicU8::new(Mode::On as u8);
+static WANTED: AtomicU8 = AtomicU8::new(Mode::Off as u8);
 static GIVEN: AtomicU8 = AtomicU8::new(NONE);
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 const NONE: u8 = u8::MAX;

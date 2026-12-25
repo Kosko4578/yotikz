@@ -89,6 +89,7 @@ pub fn sources() -> &'static [&'static str] {
 /// The switches the translation of a shader reads (`YOTIKZ_...`): part of
 /// what a kept translation was made with.
 pub const SWITCHES: &[&str] = &[
+    "YOTIKZ_CONSTANT_WINDOWS",
     "YOTIKZ_FAST_MATH",
     "YOTIKZ_HOIST_HANDLES",
     "YOTIKZ_LOOP_REPORT",

@@ -223,7 +223,10 @@ pub(crate) fn use_region(
     });
     if made.is_err() {
         tracing::warn!("staged views: a second shader-visible view heap, the lists of its tables name single slots, not staged views");
+        return;
     }
+    crate::haze::put();
+    crate::grain::put();
 }
 
 /// Whether `heap` is the view heap that holds the staged views.
@@ -233,6 +236,14 @@ pub(crate) fn region_in(heap: &ID3D12DescriptorHeap) -> bool {
 
 fn heap() -> Option<&'static Heap> {
     REGION.get()
+}
+
+/// Puts `value` where the layer's own programs read its value number `n`
+/// (`super::host::write_value`); nothing before the title made its view heap.
+pub(crate) fn layer_value(n: u32, value: u32) {
+    if let Some(heap) = heap() {
+        super::host::write_value(heap.shifts.as_deref(), n, value);
+    }
 }
 
 /// The staging slot heap slot `index` is, numbered from 0 (`crate::draw`'s

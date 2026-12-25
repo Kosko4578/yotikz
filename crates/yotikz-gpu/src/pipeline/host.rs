@@ -405,6 +405,11 @@ pub(crate) struct TablePlan {
     /// view's bytes may be named by their place.
     pub(crate) slot_bits: Vec<u64>,
     pub(crate) every_slot: bool,
+    /// The entries whose constant view the shader reads through a constant
+    /// buffer (`yotikz_shader::emit::windowed`), in order, each once: one
+    /// that does not lie under the constant windows is given a constant
+    /// buffer view of its own (`crate::draw`).
+    pub(crate) windows: Vec<u32>,
     /// The constant views in the table the shader reads (`constant_reads`):
     /// dword of the view, end of its reads at fixed offsets, reads at
     /// computed ones. Diagnostics builds.
@@ -413,10 +418,15 @@ pub(crate) struct TablePlan {
 }
 
 impl Plan {
-    fn of(t: &Translated) -> Plan {
+    /// The plan of the program with this hash, translated as `t`.
+    fn of(t: &Translated, hash: &str) -> Plan {
         use yotikz_shader::RootType;
         use yotikz_shader::emit::{SLOT_MEMORY, SLOT_TABLES, USER_VIEW_BIAS, sites};
         let host = &t.host;
+        // (An A/B folder's code, `~b`, may read its constants either way: its
+        // interface serves both, `crate::ab`.)
+        let windowed =
+            hash.ends_with("~b") || u64::from_str_radix(hash, 16).is_ok_and(yotikz_shader::emit::windowed);
         let mut biased = [0u64; 4];
         for u in host.user_data.iter().filter(|u| u.root == RootType::Other(USER_VIEW_BIAS)) {
             biased[usize::from(u.slot / 64)] |= 1 << (u.slot % 64);
@@ -479,6 +489,13 @@ impl Plan {
                         bits
                     },
                     every_slot: host.slot_views.contains(&(slot, yotikz_shader::emit::EVERY_ENTRY)),
+                    windows: {
+                        let read = host.constant_reads.iter().filter(|r| windowed && r.0 == slot && r.2 > 0);
+                        let mut entries: Vec<u32> = read.map(|r| r.1 / 8).collect();
+                        entries.sort_unstable();
+                        entries.dedup();
+                        entries
+                    },
                     #[cfg(feature = "diagnostics")]
                     constant_reads: host
                         .constant_reads
@@ -544,6 +561,9 @@ pub(crate) struct HostPipeline {
     /// A quad mask variant (`super::quad_pipeline`) of a title pipeline with
     /// no pixel stage, which it was given (`super::quad_mask_stage`).
     pub(crate) quad_stage: bool,
+    /// Draws the final picture with the layer's own program, which sharpens
+    /// (`crate::sharpen::draws_final_picture`).
+    pub(crate) final_picture: bool,
     /// What the card's time spent in it goes under (`crate::cardzones::pipeline`): made at its
     /// first mark and kept for the run.
     pub(crate) card_name: std::sync::OnceLock<&'static str>,
@@ -638,7 +658,7 @@ impl HostPipeline {
                     && u64::from_str_radix(&shader.hash, 16).is_ok_and(yotikz_shader::emit::sites::listed),
                 heap_structures: crate::shader_replace::heap_structures(&shader.hash),
                 quad,
-                plan: Plan::of(translated),
+                plan: Plan::of(translated, &shader.hash),
             };
             let dwords = t.user_data_dwords();
             if dwords > 0 {
@@ -820,6 +840,7 @@ impl HostPipeline {
                 samples: 1,
                 sample_mask: u32::MAX,
                 quad_stage: false,
+                final_picture: false,
                 card_name: std::sync::OnceLock::new(),
             });
         }
@@ -882,6 +903,7 @@ impl HostPipeline {
                 samples: g.samples.Count.max(1),
                 sample_mask: g.sample_mask,
                 quad_stage: quad_stage.is_some(),
+                final_picture: false,
                 card_name: std::sync::OnceLock::new(),
             });
         }
@@ -1010,6 +1032,7 @@ impl HostPipeline {
             samples: g.samples.Count.max(1),
             sample_mask: g.sample_mask,
             quad_stage: quad_stage.is_some(),
+            final_picture: shaders.iter().any(|s| crate::sharpen::draws_final_picture(s)),
             card_name: std::sync::OnceLock::new(),
             state: {
                 let (d, r, b) = (&g.depth, &g.rasterizer, &g.blend.RenderTarget[0]);

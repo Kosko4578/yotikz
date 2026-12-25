@@ -418,10 +418,14 @@ pub(crate) struct State {
     /// Single dynamic slots the list took and has not used yet, and the
     /// title heap they are of.
     singles: (usize, Vec<u32>),
+    /// Pairs of them side by side, by their first ([`State::pair`]).
+    pairs: (usize, Vec<u32>),
     /// The raw view of each scratch chunk that holds lists, by the title
     /// heap and the chunk's buffer: its dynamic slot; under chunk 0, the
     /// slot that reads zeros for null constant views
-    /// ([`State::null_constants`]).
+    /// ([`State::null_constants`]); under chunk 1, the pair that does so
+    /// for a stage that reads them through a constant buffer
+    /// ([`State::window_entry`]).
     list_views: crate::host::FastMap<(usize, usize), u32>,
     /// The list ran and its dynamic slots were given back.
     tables_gone: bool,
@@ -808,6 +812,7 @@ impl State {
         self.table_slots.iter_mut().flatten().for_each(|s| s.built.made = false);
         self.persistent.iter_mut().for_each(|b| b.made = false);
         self.singles.1.clear();
+        self.pairs.1.clear();
         self.list_views.clear();
         self.tables_gone = true;
     }
@@ -1370,6 +1375,15 @@ fn piece_constants(list: &HostList, address: u64, size: u32) -> Option<Constants
         return None;
     }
     Some(Constants::At(buffer.to_owned(), offset))
+}
+
+/// Whether a list's word names constants that lie under one of the constant
+/// windows (`yotikz_shader::emit::WINDOWS`): in the heap view, below the
+/// windows' end. (The windows are made with the heap view, before any word
+/// names a place in it.)
+fn under_window(word: u32) -> bool {
+    use yotikz_shader::emit::{CONSTANTS_IN_HEAP, WINDOW_STEP, WINDOWS};
+    word & CONSTANTS_IN_HEAP != 0 && (word & 0x0fff_ffff) / (WINDOW_STEP / 16) < WINDOWS
 }
 
 /// Where a draw reads the constants of a table's constant view
@@ -1940,6 +1954,7 @@ impl State {
             persistent,
             lent: _,
             singles,
+            pairs,
             list_views,
             tables_gone,
             upload_blocks,
@@ -2002,6 +2017,8 @@ impl State {
         persistent.iter_mut().for_each(|b| b.made = false);
         singles.0 = 0;
         singles.1.reuse();
+        pairs.0 = 0;
+        pairs.1.reuse();
         list_views.reuse();
         *tables_gone = false;
         upload_blocks.reuse();
@@ -2960,6 +2977,9 @@ impl State {
             // SAFETY: an open list and a live pipeline.
             unsafe { l.SetPipelineState(&p.pso) };
             drop(_z);
+            if p.final_picture {
+                crate::sharpen::final_picture();
+            }
             let _z = yotikz_tracy::zone_fine!("bind: pipeline held");
             self.host_pipeline = p.pso.as_raw() as usize;
             // The title may release the pipeline before it submits the list:
@@ -4789,7 +4809,16 @@ impl State {
                 })
                 .filter_map(|&k| Some((k, entry_kind(*built.entries.get(usize::from(*built.at.get(k as usize)?).checked_sub(1)?)?))))
                 .collect();
-            if twins.is_empty() && viewed.is_empty() && reach as usize <= len {
+            // The constant views the stage reads through constant buffers
+            // (`yotikz_shader::emit::WINDOWS`) that do not lie under a
+            // window: each has a pair of slots of the stage's own list.
+            let apart: Vec<u32> = table_plan
+                .windows
+                .iter()
+                .copied()
+                .filter(|&k| !built.words.get(k as usize).is_some_and(|&w| under_window(w)))
+                .collect();
+            if twins.is_empty() && viewed.is_empty() && apart.is_empty() && reach as usize <= len {
                 starts.push(Placed { slot, source: Source::Table(at), len, chunk: built.chunk, offset: built.offset });
             } else {
                 if reach > built.count {
@@ -4826,6 +4855,12 @@ impl State {
                 }
                 if table_plan.every_slot {
                     crate::tablefill::add(crate::tablefill::N::ByteViewsEvery, viewed.len() as u64);
+                }
+                for k in apart {
+                    let word = self.window_entry(list, host, heap_key, table + u64::from(k) * 32)?;
+                    if let Some(w) = words.get_mut(start + k as usize) {
+                        *w = word;
+                    }
                 }
                 for (k, kind) in viewed {
                     let word = self.view_entry(list, host, heap_key, table + u64::from(k) * 32, kind)?;
@@ -5867,6 +5902,86 @@ impl State {
         crate::descriptor::host::drawstat::add(crate::descriptor::host::drawstat::LIST_SINGLES, u64::from(n));
         self.singles.1.extend((first + 1..first + n).rev());
         Some(first)
+    }
+
+    /// Two single dynamic slots side by side, the first's number: taken
+    /// [`SINGLES_AT_ONCE`] at a time and held as [`State::single`]'s are.
+    fn pair(&mut self, heap_key: usize, host: &crate::descriptor::host::HostHeap) -> Option<u32> {
+        if self.pairs.0 != heap_key {
+            self.pairs = (heap_key, Vec::new());
+        }
+        if let Some(index) = self.pairs.1.pop() {
+            return Some(index);
+        }
+        let (first, n) = match host.dynamic(SINGLES_AT_ONCE & !1) {
+            Some(first) => (first, SINGLES_AT_ONCE & !1),
+            None => (host.dynamic(2)?, 2),
+        };
+        self.dynamic.push((heap_key, first, n));
+        #[cfg(feature = "diagnostics")]
+        crate::descriptor::host::drawstat::add(crate::descriptor::host::drawstat::LIST_SINGLES, u64::from(n));
+        self.pairs.1.extend((first + 2..first + n).step_by(2).rev());
+        Some(first)
+    }
+
+    /// A list's entry for the constant view whose record is at `handle`,
+    /// for a stage that reads it through a constant buffer
+    /// (`yotikz_shader::emit::WINDOWS`) and whose table's list does not name
+    /// it under a window: the first of two slots of the stage's own list, a
+    /// raw view of its constants and a constant buffer view of them (zeros
+    /// where the record names no constants, or where they have no host
+    /// bytes). None if no pair of slots is free.
+    fn window_entry(
+        &mut self,
+        list: &HostList,
+        host: &crate::descriptor::host::HostHeap,
+        heap_key: usize,
+        handle: u64,
+    ) -> Option<u32> {
+        crate::tablefill::add(crate::tablefill::N::WindowPairs, 1);
+        let constants = match crate::descriptor::view(handle) {
+            Some(View::Constant(address, size)) if address != 0 && size != 0 => {
+                table_constants(list, host, &mut self.memo, address, size).map(|at| (at, address, size))
+            }
+            _ => None,
+        };
+        // (With the room a constant buffer view of them has: each source
+        // holds them on 256 bytes.)
+        let (buffer, offset, size) = match constants {
+            Some((Constants::InHeap(units), ..)) if under_window(yotikz_shader::emit::CONSTANTS_IN_HEAP | units) => {
+                return Some(yotikz_shader::emit::CONSTANTS_IN_HEAP | units);
+            }
+            // Past the windows' end (a title heap larger than they reach):
+            // the bytes title memory has, in the list's scratch memory.
+            Some((Constants::InHeap(_), address, size)) => {
+                let (buffer, offset, _, to) = list.scratch_view(u64::from(size))?;
+                // SAFETY: `size` bytes of the list's scratch memory, which
+                // it holds until its reset.
+                let into = unsafe { std::slice::from_raw_parts_mut(to, size as usize) };
+                if !crate::host::read_title(address as *const u8, into) {
+                    return None;
+                }
+                (buffer.to_owned(), offset, size)
+            }
+            Some((Constants::At(buffer, offset), _, size)) => (buffer, offset, size),
+            _ => {
+                if let Some(&index) = self.list_views.get(&(heap_key, 1)) {
+                    return Some(index);
+                }
+                let index = self.pair(heap_key, host)?;
+                host.null_raw_at(index);
+                if !host.zero_constants_at(index + 1) {
+                    return None;
+                }
+                self.list_views.insert((heap_key, 1), index);
+                return Some(index);
+            }
+        };
+        let index = self.pair(heap_key, host)?;
+        let len = u64::from(size).next_multiple_of(256);
+        host.raw_at(index, &buffer, offset, len);
+        host.constants_at(index + 1, &buffer, offset, len);
+        Some(index)
     }
 
     /// The first draws, at debug level: what they bind and read

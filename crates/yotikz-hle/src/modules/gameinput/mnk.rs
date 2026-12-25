@@ -674,3 +674,19 @@ pub(crate) fn window_message(hwnd: *mut std::ffi::c_void, message: u32, wparam: 
     }
     None
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// As the launcher's `bindings.ini` binds Focus (both sticks clicked at once) and the look keys.
+    #[test]
+    fn one_key_presses_several_buttons_and_keys_push_the_right_stick() {
+        let b = parse("LS = Ctrl, C # crouch\nRS = Mouse3, C\nLookUp = I\nLookLeft = J\n").unwrap();
+        let pressed = |vk: u8| b.buttons.iter().filter(|(k, _)| *k == vk).fold(0, |v, (_, bit)| v | bit);
+        assert_eq!(pressed(b'C'), LEFT_STICK | RIGHT_STICK);
+        assert_eq!((pressed(17), pressed(4)), (LEFT_STICK, RIGHT_STICK), "each alone");
+        assert_eq!((b.axes[9].as_slice(), b.axes[6].as_slice()), (&b"I"[..], &b"J"[..]));
+        assert!(parse("LS = Nothing").is_err());
+    }
+}

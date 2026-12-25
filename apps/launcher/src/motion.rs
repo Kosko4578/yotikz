@@ -25,10 +25,8 @@ struct Seen {
     since: Instant,
 }
 
-/// The note shown as a toast: its number (`App::note_number`), text and kind, since when, and
-/// since when it closes.
+/// The note shown as a toast: its text and kind, since when, and since when it closes.
 pub struct Toast {
-    number: u64,
     text: String,
     kind: Note,
     since: Instant,
@@ -132,7 +130,7 @@ pub fn note(number: u64, text: &str, kind: Note) {
         return;
     }
     TOAST.with(|t| {
-        *t.borrow_mut() = Some(Toast { number, text: text.to_owned(), kind, since: Instant::now(), closing: None });
+        *t.borrow_mut() = Some(Toast { text: text.to_owned(), kind, since: Instant::now(), closing: None });
     });
 }
 
@@ -178,12 +176,6 @@ pub fn set_toast_place(r: Option<Rect>) {
     TOAST_PLACE.set(r);
 }
 
-/// The number of the toast shown, if one is (tests).
-#[cfg(test)]
-fn toast_number() -> Option<u64> {
-    TOAST.with(|t| t.borrow().as_ref().map(|t| t.number))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -202,15 +194,16 @@ mod tests {
 
     #[test]
     fn a_new_note_opens_a_toast_and_the_same_note_does_not_again() {
+        let shown = || TOAST.with(|t| t.borrow().as_ref().map(|t| t.text.clone()));
         note(1, "Background set.", Note::Done);
-        assert_eq!(toast_number(), Some(1));
+        assert_eq!(shown().as_deref(), Some("Background set."));
         dismiss();
         note(1, "Background set.", Note::Done);
         assert!(toast().is_some(), "the same note's toast is closing, not opened again");
         note(2, "", Note::Info);
-        assert_eq!(toast_number(), Some(1), "an empty note opens none");
+        assert_eq!(shown().as_deref(), Some("Background set."), "an empty note opens none");
         note(3, "Background removed.", Note::Done);
-        assert_eq!(toast_number(), Some(3));
+        assert_eq!(shown().as_deref(), Some("Background removed."));
     }
 
     #[test]

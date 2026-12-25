@@ -130,20 +130,25 @@
     // bits; the walk at 0xd70 adds each light of the OR to the sums (v14, v18) of every lane
     // in EXEC.
     (0xce2378e5e8711aad, Rule::ConsoleBranches),
-    // ptfx_CS_lightAtlas_Sprite (64 x 1 x 1). Wave-wide values: the minimum and maximum of the
-    // lanes' z-bin bounds (0x36a0, 0x36f8: `WaveActiveMin` / `Max` expanded, into s62 and s10)
-    // give the words of the light mask to walk (0x3754-0x3764) and, per word, the bits inside
-    // the bounds (0x3938-0x3964); the OR of the lanes' mask words (0x38dc) ANDed with those
-    // bits is walked bit by bit (0x3978-0x6124), each lane working at its own bits
-    // (0x3990-0x3998). The minimum, maximum and OR are used as data, so each must be the
-    // console wave's: both host waves give theirs where every thread stands (the skips at
-    // 0x1cc, 0x24c, 0x33c, 0x13b4, 0x352c, 0x377c and the branches at 0x3970 and 0x612c taken
-    // by the console wave). The skip at 0x377c is kept: the word loop 0x3898-0x612c is left
-    // only by `v_cmp_eq_u32 vcc, s65, v66; s_cbranch_vccz 0x3898` (0x6128), which needs a lane
-    // in EXEC. The other first-lane reads are of values made of scalars (light records read
-    // with `s_buffer_load`, squared, normalised and converted in VGPRs: 0x35b8, 0x3824-0x3854,
-    // 0x38a0, 0x3960, 0x3980, 0x3ab0-0x3b00, 0x401c, 0x414c, 0x4168).
-    (0x2561_af95_77c4_7289, Rule::WaveWideMade),
+    // ptfx_CS_lightAtlas_Sprite (64 x 1 x 1). Its wave-wide values only say which lights the wave
+    // walks together: the minimum and maximum of the lanes' z-bin bounds (0x36a0, 0x36f8:
+    // `WaveActiveMin` / `Max` expanded, into s62 and s10) give the words of the light mask to
+    // walk (0x3754-0x3764) and, per word, the bits inside the bounds (0x3938-0x3964); the OR of
+    // the lanes' mask words (0x38dc) ANDed with those bits is walked bit by bit (0x3978-0x6124),
+    // each lane working at its own bits (0x3990-0x3998). A half's bounds hold those of each of
+    // its lanes: all it leaves out of the console wave's walk are lights of a lane's mask too
+    // near or too far in depth to reach that lane. The skips are kept: the word loop
+    // 0x3898-0x612c is left only by `v_cmp_eq_u32 vcc, s65, v66; s_cbranch_vccz 0x3898`
+    // (0x6128), which needs a lane in EXEC (0x377c). The other first-lane reads are of values
+    // made of scalars (light records read with `s_buffer_load`, squared, normalised and
+    // converted in VGPRs: 0x35b8, 0x3824-0x3854, 0x38a0, 0x3960, 0x3980, 0x3ab0-0x3b00, 0x401c,
+    // 0x414c, 0x4168).
+    //
+    // Compared on the card, this form and the console wave's one after the other on the same
+    // inputs (4,000 runs in town, an RTX 4060, 2026-12-25): both write the same 27,184 texels,
+    // with the same bits. It takes 0.03 ms a frame there against 0.47: the group barriers kept
+    // the two halves of each group in step through every round of the loops.
+    (0x2561_af95_77c4_7289, Rule::OwnWaves),
     // CS_DeferredFallbacksAlpha_SkyProbe (8 x 8 x 1). Wave-wide values: the OR over the wave of
     // the lanes' probe-mask words (0x1ff0 and 0x2d38: `WaveActiveBitOr` expanded, over the word
     // loop s59 = 0, 1), whose set bits the wave walks (0x2068-0x2324, 0x2db0-0x3054) with every

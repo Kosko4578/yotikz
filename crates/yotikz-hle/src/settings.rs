@@ -79,6 +79,7 @@ impl Opt {
             When::Reset if !yotikz_gpu::room_for_reset() => {
                 When::Start("the graphics card's memory is too full to change it now")
             }
+            When::Later(why) => When::Start(why),
             w => w,
         }
     }
@@ -132,34 +133,45 @@ static TURNED: Mutex<Vec<(usize, f64)>> = Mutex::new(Vec::new());
 /// Those to give the title at the manager's next update.
 static TO_TURN: Mutex<Vec<(usize, f64)>> = Mutex::new(Vec::new());
 
-/// Gives the title `options` (`option=number`) for a turn, in place of the
-/// turn's before, whose options go back to what this run gives. The file and
-/// the menu do not change.
+/// Gives the title `options` (`option=number`), or the layer those that are
+/// its own, for a turn, in place of the turn's before, whose options go back
+/// to what this run gives. The file and the menu do not change.
 fn turn(options: &[String]) {
     let guard = state();
     let Some(s) = guard.as_ref() else { return };
     let mut next = Vec::new();
     for word in options {
         let found = word.split_once('=').and_then(|(key, v)| {
-            let i = s.opts.iter().position(|o| o.def.key == key.trim() && o.def.target.in_block() && matches!(o.def.when, When::Now))?;
+            let i = s.opts.iter().position(|o| o.def.key == key.trim() && matches!(o.def.when, When::Now))?;
             Some((i, v.trim().parse::<f64>().ok()?))
         });
         match found {
             Some(t) => next.push(t),
-            None => tracing::warn!(word, "turns: not an option of the title's that takes effect at once, with a number; left out"),
+            None => tracing::warn!(word, "turns: not an option that takes effect at once, with a number; left out"),
         }
     }
     let mut turned = TURNED.lock().unwrap_or_else(|e| e.into_inner());
-    let mut give: Vec<(usize, f64)> = turned
-        .iter()
-        .filter(|(i, _)| !next.iter().any(|(j, _)| i == j))
-        .filter_map(|&(i, _)| Some((i, s.opts[i].written().or(s.opts[i].title)?)))
-        .collect();
-    give.extend(next.iter().copied());
+    let (mut give, mut own) = (Vec::new(), Vec::new());
+    for &(i, _) in turned.iter().filter(|(i, _)| !next.iter().any(|(j, _)| i == j)) {
+        let o = &s.opts[i];
+        if o.def.target.in_block() {
+            give.extend(o.written().or(o.title).map(|v| (i, v)));
+        } else {
+            own.push((o.def.target, o.written()));
+        }
+    }
+    for &(i, v) in &next {
+        let target = s.opts[i].def.target;
+        if target.in_block() { give.push((i, v)) } else { own.push((target, Some(v))) }
+    }
     *turned = next;
     if !give.is_empty() {
         TO_TURN.lock().unwrap_or_else(|e| e.into_inner()).extend(give);
         QUEUED.store(true, Ordering::Release);
+    }
+    drop((turned, guard));
+    for (target, value) in own {
+        ours(target, value);
     }
 }
 
@@ -192,11 +204,11 @@ fn env(s: &Setting) -> Option<(String, f64)> {
     let var = s.env?;
     let text = std::env::var(var).ok()?;
     let value = match s.target {
-        Target::UpscalerScale => text
-            .trim()
-            .parse::<f64>()
-            .ok()
-            .filter(|v| (0.33..=1.0).contains(v)),
+        // One of the option's own values, by its text, or a part of a side.
+        Target::UpscalerScale => match s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())) {
+            Some(c) => Some(c.value),
+            None => text.trim().parse::<f64>().ok().filter(|v| (0.33..=1.0).contains(v)),
+        },
         Target::Field { .. } => text
             .trim()
             .parse::<u32>()
@@ -211,6 +223,18 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             "1" => Some(1.0),
             "2" => Some(2.0),
             t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
+        },
+        // One of the option's own values, or a preset by its letter or its
+        // number.
+        Target::DlssModel => match text.trim() {
+            t if t.len() == 1 && matches!(t.to_ascii_uppercase().as_bytes()[0], b'A'..=b'O') => {
+                Some(f64::from(t.to_ascii_uppercase().as_bytes()[0] - b'A' + 1))
+            }
+            t => t
+                .parse::<u32>()
+                .ok()
+                .map(f64::from)
+                .or_else(|| s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value)),
         },
         // A strength from 0 to 1, or off.
         Target::Sharpening => match text.trim() {
@@ -243,6 +267,13 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             "2" => Some(2.0),
             t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
         },
+        // One of the option's own values, or its number.
+        Target::SpeedTextures | Target::HazeBlur | Target::LightGrain => match text.trim() {
+            "0" => Some(0.0),
+            "1" => Some(1.0),
+            "2" => Some(2.0),
+            t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
+        },
     };
     match value {
         Some(v) => Some((text.trim().to_owned(), v)),
@@ -259,18 +290,22 @@ fn ours(target: Target, value: Option<f64>) {
     use yotikz_gpu::reflex::{self, Mode};
     match target {
         Target::Reflex => reflex::set(match value {
-            Some(0.0) => Mode::Off,
+            Some(1.0) => Mode::On,
             Some(2.0) => Mode::Boost,
-            _ => Mode::On,
+            _ => Mode::Off,
         }),
         Target::FrameGeneration => {
             yotikz_gpu::dlssfg::ask(value.unwrap_or(0.0) as u32);
         }
         Target::Upscaler => yotikz_gpu::dlss::ask_upscaler(value.map(|v| v as u32)),
         Target::UpscalerScale => yotikz_gpu::dlss::ask_scale(value.unwrap_or(0.5)),
-        Target::Sharpening => yotikz_gpu::sharpen::ask(value.unwrap_or(0.0)),
+        Target::DlssModel => yotikz_gpu::dlss::ask_model(value.map(|v| v as u32)),
+        Target::Sharpening => yotikz_gpu::sharpen::ask(value.unwrap_or(yotikz_gpu::sharpen::DEFAULT)),
         Target::FrameGenerator => yotikz_gpu::dlssfg::ask_generator(value.map(|v| v as u32)),
         Target::TextureDetail => yotikz_gpu::cardmem::ask_texture_drop(value.unwrap_or(0.0) as u32),
+        Target::SpeedTextures => yotikz_gpu::cardmem::ask_speed_textures(value.unwrap_or(0.0) as u32),
+        Target::HazeBlur => yotikz_gpu::haze::ask(value.unwrap_or(0.0) as u32),
+        Target::LightGrain => yotikz_gpu::grain::ask(value.unwrap_or(0.0) as u32),
         Target::Anisotropy => yotikz_gpu::sampler::ask_anisotropy(value.unwrap_or(16.0) as u32),
         Target::Pacing => yotikz_gpu::pace::ask(value != Some(0.0)),
         Target::ButtonIcons => crate::button_icons::ask(value.unwrap_or(0.0) as u32),
@@ -285,9 +320,13 @@ fn ours_status(target: Target) -> String {
         Target::Reflex => yotikz_gpu::reflex::status(),
         Target::FrameGeneration => yotikz_gpu::dlssfg::status(),
         Target::Upscaler | Target::UpscalerScale => yotikz_gpu::dlss::status(),
+        Target::DlssModel => yotikz_gpu::dlss::model_status(),
         Target::Sharpening => yotikz_gpu::sharpen::status(),
         Target::FrameGenerator => yotikz_gpu::dlssfg::status(),
         Target::TextureDetail => yotikz_gpu::cardmem::texture_drop_status(),
+        Target::SpeedTextures => yotikz_gpu::cardmem::speed_textures_status(),
+        Target::HazeBlur => yotikz_gpu::haze::status(),
+        Target::LightGrain => String::new(),
         Target::Anisotropy => yotikz_gpu::sampler::anisotropy_status(),
         Target::Pacing => yotikz_gpu::pace::status(),
         Target::ButtonIcons => String::new(),
@@ -605,6 +644,10 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::FrameGeneration
             | Target::FrameGenerator
             | Target::TextureDetail
+            | Target::SpeedTextures
+            | Target::HazeBlur
+            | Target::LightGrain
+            | Target::DlssModel
             | Target::Anisotropy
             | Target::Pacing
             | Target::ButtonIcons => None,
@@ -634,6 +677,10 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::FrameGeneration
             | Target::FrameGenerator
             | Target::TextureDetail
+            | Target::SpeedTextures
+            | Target::HazeBlur
+            | Target::LightGrain
+            | Target::DlssModel
             | Target::Anisotropy
             | Target::Pacing
             | Target::ButtonIcons => {}

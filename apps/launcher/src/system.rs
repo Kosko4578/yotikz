@@ -1,8 +1,9 @@
-//! What the launcher learns of this PC and sets up in it: the graphics card and the memory (which
-//! pick the preset), the game's own settings a preset starts with, and NVIDIA's driver setting the
-//! layer needs (the layer's `nvprofile` command, as the package's `configure.ps1` ran it).
+//! What the launcher learns of this PC and sets up in it: the graphics card, the memory and the
+//! screen (which make its settings, [`crate::auto`]), the title's settings file, and NVIDIA's driver
+//! setting the layer needs (the layer's `nvprofile` command, as the package's `configure.ps1` ran
+//! it).
 
-use crate::options::Options;
+use crate::options::{Options, RESOLUTIONS, SCREEN};
 use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -10,7 +11,7 @@ use std::process::{Command, Stdio};
 /// No console window for the layer's commands (`CREATE_NO_WINDOW`).
 const NO_WINDOW: u32 = 0x0800_0000;
 
-/// This PC as the preset sees it.
+/// This PC as its settings see it.
 #[derive(Clone, Debug, Default)]
 pub struct Pc {
     /// The graphics card with the most memory of its own.
@@ -138,82 +139,6 @@ fn ram_mb() -> u64 {
     }
 }
 
-/// The quality this PC can take.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Preset {
-    /// 8 GB of video memory or 16 GB of RAM: the game sees a Series S, at 1920x1080 and 30 frames
-    /// a second, with [`MEDIUM_SETTINGS`].
-    Medium,
-    /// More of both: the game sees a Series X, with its own size and settings.
-    High,
-}
-
-/// The game's settings MEDIUM starts with, in the layer's settings file for the title: what held
-/// 30 frames a second with no texture faults on an RTX 4060 8 GB with 15 GB of RAM (2026-12-05,
-/// Series S, 1920x1080), textures at their high quality since the layer lowers the streaming
-/// budget as the card runs short (2026-12-19), and the sun's shadows at the game's own, medium:
-/// low, as before v4.2, made them coarser for no frame rate gained (2026-12-22).
-const MEDIUM_SETTINGS: &str = "\
-; Written by the launcher for a PC with 8 GB of video memory or 16 GB of RAM. The menu in the
-; game (F10) changes any of it and adds the other options here.
-[picture]
-upscaler_mode = balanced
-upscaler_sharpening = off
-
-[untested]
-mirror_quality = low
-texture_quality = high
-";
-
-/// The game's settings HIGH starts with: the game's own, and the upscaler above its default,
-/// performance (half the output's size each way).
-const HIGH_SETTINGS: &str = "\
-; Written by the launcher for a PC with more than 8 GB of video memory and 16 GB of RAM. The menu
-; in the game (F10) changes any of it and adds the other options here.
-[picture]
-upscaler_mode = balanced
-upscaler_sharpening = off
-";
-
-impl Preset {
-    /// HIGH with more than 8 GB of video memory and more than 16 GB of RAM: a card sold as 8 GB
-    /// shows about 8,000 MB of its own, a PC sold with 16 GB about 15,500 MB.
-    pub fn for_pc(vram_mb: u64, ram_mb: u64) -> Preset {
-        if vram_mb > 9 * 1024 && ram_mb > 20 * 1024 { Preset::High } else { Preset::Medium }
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Preset::Medium => "MEDIUM",
-            Preset::High => "HIGH",
-        }
-    }
-
-    /// The preset's console, frame rate and output size, in `o`.
-    pub fn apply(self, o: &mut Options) {
-        match self {
-            Preset::Medium => {
-                o.series_s = true;
-                o.frame_rate = 30;
-                o.resolution = Some("1920x1080".to_owned());
-            }
-            Preset::High => {
-                o.series_s = false;
-                o.frame_rate = 60;
-                o.resolution = None;
-            }
-        }
-    }
-
-    /// The layer's settings file for the title to start with.
-    pub fn title_settings(self) -> &'static str {
-        match self {
-            Preset::Medium => MEDIUM_SETTINGS,
-            Preset::High => HIGH_SETTINGS,
-        }
-    }
-}
-
 /// The title's id, from the manifest beside its program (`MicrosoftGame.config`, `<TitleId>`,
 /// hexadecimal), as the layer names its data folder.
 pub fn title_id(game_dir: &Path) -> Option<u32> {
@@ -241,15 +166,15 @@ pub fn seed_title_settings(data: &Path, game_dir: &Path, seed: &str) -> Result<b
     Ok(true)
 }
 
-/// The upscaler mode a start with no mode chosen gets, as the presets: between performance (the
-/// layer's own default) and quality, which v4.1 put in and which took too many frames from the
-/// cards it was meant for.
+/// The upscaler mode v4.1.1 gave a start with no mode chosen: between performance (the layer's own
+/// default) and quality, which v4.1 put in and which took too many frames from the cards it was
+/// meant for.
 const MODE: &str = "balanced";
 
-/// Once per data folder: a settings file from before v4.0 brought to what the presets start with
-/// now, for those who update. Only what the player did not choose changes: an upscaler mode the
-/// file does not name (the layer then renders at performance), and `texture_quality = low` in a
-/// file the launcher wrote (the first presets' value). Where v4.1 had its turn (its
+/// Once per data folder: a settings file from before v4.0 brought to what v4.1.1 started with, for
+/// those who update. Only what the player did not choose changes: an upscaler mode the file does not
+/// name (the layer then renders at performance), and `texture_quality = low` in a file the launcher
+/// wrote (its first versions' value). Where v4.1 had its turn (its
 /// `picture-4.1.txt` is there), quality goes back to [`MODE`]. Then, once too, the sun's shadows
 /// ([`shadows_lifted`]). Whether the file changed.
 pub fn lift_old_picture(data: &Path, game_dir: &Path) -> Result<bool, String> {
@@ -260,9 +185,101 @@ pub fn lift_old_picture(data: &Path, game_dir: &Path) -> Result<bool, String> {
     Ok(picture || shadows)
 }
 
+/// The primary screen's size in pixels, as Windows has it now.
+pub fn screen_size() -> Option<(u32, u32)> {
+    use windows_sys::Win32::Graphics::Gdi::{DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW};
+    // SAFETY: a plain structure whose size is set before the call; no name is the primary screen.
+    unsafe {
+        let mut mode: DEVMODEW = std::mem::zeroed();
+        mode.dmSize = size_of::<DEVMODEW>() as u16;
+        let read = EnumDisplaySettingsW(std::ptr::null(), ENUM_CURRENT_SETTINGS, &mut mode) != 0;
+        (read && mode.dmPelsWidth > 0 && mode.dmPelsHeight > 0).then_some((mode.dmPelsWidth, mode.dmPelsHeight))
+    }
+}
+
+/// `size`, one of [`RESOLUTIONS`], as width and height.
+pub(crate) fn sides(size: &str) -> (u32, u32) {
+    size.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))).unwrap_or((0, 0))
+}
+
+/// The output size for a screen of `screen`: of the game's own sizes that fit it (to a twentieth
+/// over: 1664x936 on 1600x900) those of the shape nearest the screen's, and the largest of them;
+/// the smallest size where none fits.
+pub fn output_for(screen: (u32, u32)) -> &'static str {
+    let shape = |(w, h): (u32, u32)| (f64::from(w) / f64::from(h.max(1))).ln();
+    let off = |size: &str| (shape(sides(size)) - shape(screen)).abs();
+    let fits = |size: &&&str| {
+        let (w, h) = sides(size);
+        w * 20 <= screen.0 * 21 && h * 20 <= screen.1 * 21
+    };
+    let nearest = RESOLUTIONS.iter().filter(fits).map(|s| off(s)).fold(f64::MAX, f64::min);
+    RESOLUTIONS
+        .iter()
+        .filter(fits)
+        .filter(|s| off(s) <= nearest + 0.03)
+        .max_by_key(|s| sides(s).0 * sides(s).1)
+        .copied()
+        .unwrap_or("1280x720")
+}
+
+/// Once per data folder: the picture made at the screen's own size by DLSS or FSR, for those whose
+/// output size is smaller, chosen or a Series S's own, which was stretched to the screen after them.
+/// The upscaler's mode becomes the one that renders as many pixels as before, or the next lighter
+/// one ([`same_work`]). Whether the options changed (`o`, for the caller to keep).
+pub fn lift_to_screen(data: &Path, game_dir: &Path, o: &mut Options, screen: Option<(u32, u32)>) -> Result<bool, String> {
+    let Some(file) = title_settings_file(data, game_dir) else { return Ok(false) };
+    let Some(screen) = screen else { return Ok(false) };
+    if file.with_file_name("picture-4.3.txt").exists() {
+        return Ok(false);
+    }
+    let old = match o.resolution.as_deref() {
+        Some(SCREEN) => None,
+        Some(size) => Some(sides(size)),
+        None => o.series_s.then_some((1920, 1080)),
+    };
+    let new = sides(output_for(screen));
+    let old = old.filter(|old| old.0 * old.1 < new.0 * new.1);
+    lift_once(&file, "4.3", |text| match old {
+        Some(old) => with_setting(text, "picture", "upscaler_mode", same_work(setting_in(text, "upscaler_mode").as_deref(), old, new)),
+        None => text.to_owned(),
+    })?;
+    if old.is_some() {
+        o.resolution = Some(SCREEN.to_owned());
+    }
+    Ok(old.is_some())
+}
+
+/// The layer's upscaler modes (`yotikz_game::settings`, "upscaler_mode") by the part of each side
+/// they draw, the largest first.
+pub(crate) const MODES: [(&str, f64); 4] =
+    [("quality", 2.0 / 3.0), ("balanced", 0.58), ("performance", 0.5), ("ultra performance", 1.0 / 3.0)];
+
+fn pixels((w, h): (u32, u32)) -> f64 {
+    f64::from(w) * f64::from(h).max(1.0)
+}
+
+/// The part of each side the mode "auto" draws of an output of `output`: what balanced draws of
+/// 1920x1080, a third at the least (`yotikz_gpu::dlss::AUTO`).
+pub(crate) fn auto_part(output: (u32, u32)) -> f64 {
+    (0.58 * (pixels((1920, 1080)) / pixels(output).max(1.0)).sqrt()).clamp(1.0 / 3.0, 0.58)
+}
+
+/// The upscaler mode that renders of an output of `new` the pixels `mode` renders of the smaller
+/// `old`, or the next lighter; auto, the least part of a side there is, where none is light enough.
+fn same_work(mode: Option<&str>, old: (u32, u32), new: (u32, u32)) -> &'static str {
+    // The layer's default is performance.
+    let part = MODES.iter().find(|(name, _)| Some(*name) == mode).map_or(0.5, |p| p.1);
+    let same = part * (pixels(old) / pixels(new)).sqrt() * 1.02;
+    let auto = auto_part(new);
+    if auto <= same && MODES.iter().all(|&(_, p)| p > same || p <= auto) {
+        return "auto";
+    }
+    MODES.iter().find(|(_, p)| *p <= same).map_or("auto", |p| p.0)
+}
+
 /// Writes what `lift` makes of settings file `file`, once: `picture-<version>.txt` beside it says
 /// it was done, so a choice made later stays. Whether the file changed.
-fn lift_once(file: &Path, version: &str, lift: impl Fn(&str) -> String) -> Result<bool, String> {
+pub(crate) fn lift_once(file: &Path, version: &str, lift: impl Fn(&str) -> String) -> Result<bool, String> {
     let done = file.with_file_name(format!("picture-{version}.txt"));
     if done.exists() {
         return Ok(false);
@@ -294,7 +311,7 @@ fn shadows_lifted(text: &str) -> String {
     }
 }
 
-/// `text` with the presets' picture; `by_4_1` if v4.1 changed it before.
+/// `text` with v4.1.1's picture; `by_4_1` if v4.1 changed it before.
 fn lifted(text: &str, by_4_1: bool) -> String {
     let mut new = text.to_owned();
     if setting_in(&new, "upscaler_mode").is_none_or(|v| v == "default" || by_4_1 && v == "quality") {
@@ -306,7 +323,7 @@ fn lifted(text: &str, by_4_1: bool) -> String {
     new
 }
 
-/// Once per data folder, on an AMD card: the title's own quality values, which the presets and the
+/// Once per data folder, on an AMD card: the title's own quality values, which the launcher and the
 /// menu had changed (the section `[untested]` taken out), and no frame generation, which takes the
 /// card's time from the game's own frames. The upscaler and every other choice stay. The file as it
 /// was is kept beside it as `settings-before-4.2.ini`; `amd-4.2.txt` says it was done, so a choice
@@ -356,7 +373,7 @@ fn titles_own(text: &str) -> String {
 }
 
 /// The layer's settings file for the title of `game_dir`: `settings.ini` in its folder of `data`.
-fn title_settings_file(data: &Path, game_dir: &Path) -> Option<std::path::PathBuf> {
+pub(crate) fn title_settings_file(data: &Path, game_dir: &Path) -> Option<std::path::PathBuf> {
     Some(data.join(format!("{:08X}", title_id(game_dir)?)).join("settings.ini"))
 }
 
@@ -382,7 +399,7 @@ pub fn set_title_setting(data: &Path, game_dir: &Path, section: &str, key: &str,
 }
 
 /// The value of `key` in a settings file's `text` (the last line with it; any section).
-fn setting_in(text: &str, key: &str) -> Option<String> {
+pub(crate) fn setting_in(text: &str, key: &str) -> Option<String> {
     text.lines()
         .rev()
         .filter_map(|l| l.split_once('='))
@@ -394,7 +411,7 @@ fn setting_in(text: &str, key: &str) -> Option<String> {
 /// `text` with `key = value` in `[section]`: the key's line there replaced, else added after the
 /// section's last setting, the section added at the end if the text has none. Its line ends are
 /// the text's own.
-fn with_setting(text: &str, section: &str, key: &str, value: &str) -> String {
+pub(crate) fn with_setting(text: &str, section: &str, key: &str, value: &str) -> String {
     let end = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
     let line = format!("{key} = {value}");
@@ -507,27 +524,69 @@ mod tests {
         assert_eq!(setting_in("[picture]\n", "frame_generation"), None);
     }
 
-    /// HIGH needs more of both; a card sold as 8 GB or a PC sold with 16 GB gets MEDIUM.
     #[test]
-    fn the_pc_picks_the_preset() {
-        assert_eq!(Preset::for_pc(8_000, 15_500), Preset::Medium);
-        assert_eq!(Preset::for_pc(12_000, 15_500), Preset::Medium);
-        assert_eq!(Preset::for_pc(8_000, 32_000), Preset::Medium);
-        assert_eq!(Preset::for_pc(12_000, 32_000), Preset::High);
-        assert_eq!(Preset::for_pc(0, 0), Preset::Medium, "a PC not read is taken as the smallest");
+    fn the_screen_picks_the_output_size() {
+        for (screen, size) in [
+            ((1920, 1080), "1920x1080"),
+            ((2560, 1440), "2560x1440"),
+            ((3840, 2160), "3840x2160"),
+            ((3440, 1440), "3440x1440"),
+            ((5120, 1440), "5120x1440"),
+            // The game has no such size: the largest of its own that fits.
+            ((1920, 1200), "1920x1080"),
+            ((2560, 1600), "2560x1440"),
+            ((2880, 1800), "2560x1440"),
+            ((5120, 2880), "3840x2160"),
+            ((5120, 2160), "3840x1600"),
+            ((1600, 900), "1664x936"),
+            ((1366, 768), "1280x720"),
+            ((1024, 768), "1280x720"),
+            ((0, 0), "1280x720"),
+        ] {
+            assert_eq!(output_for(screen), size, "{screen:?}");
+        }
+    }
+
+    /// The card's work stays, or gets lighter, but at a third of each side, the least there is.
+    #[test]
+    fn a_larger_output_keeps_the_cards_work() {
+        let (small, screen, uhd) = ((1920, 1080), (2560, 1440), (3840, 2160));
+        assert_eq!(same_work(Some("balanced"), small, screen), "auto");
+        assert_eq!(same_work(Some("quality"), small, screen), "performance");
+        assert_eq!(same_work(Some("performance"), small, screen), "ultra performance");
+        assert_eq!(same_work(None, small, screen), "ultra performance", "the layer's default is performance");
+        assert_eq!(same_work(Some("balanced"), small, uhd), "auto");
+        assert_eq!(same_work(Some("quality"), small, uhd), "auto", "a third of each side, as ultra performance");
+        assert_eq!(same_work(Some("balanced"), (1280, 720), small), "ultra performance");
+        assert_eq!(same_work(Some("balanced"), screen, uhd), "auto");
     }
 
     #[test]
-    fn a_preset_sets_the_console_rate_and_size() {
-        let mut o = Options::default();
-        Preset::Medium.apply(&mut o);
-        assert!(o.series_s);
-        assert_eq!((o.frame_rate, o.resolution.as_deref()), (30, Some("1920x1080")));
-        Preset::High.apply(&mut o);
-        assert!(!o.series_s);
-        assert_eq!((o.frame_rate, o.resolution), (60, None));
-        assert!(Preset::Medium.title_settings().contains("\ntexture_quality = high\n"));
-        assert!(Preset::High.title_settings().contains("\nupscaler_mode = balanced\n"));
+    fn a_small_picture_goes_to_the_screens_size_once() {
+        let dir = std::env::temp_dir().join(format!("yotikz-screen-{}", std::process::id()));
+        let (game, data) = (dir.join("game"), dir.join("data"));
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(game.join("MicrosoftGame.config"), "<Game><TitleId>1A2B3C4D</TitleId></Game>").unwrap();
+        let file = data.join("1A2B3C4D").join("settings.ini");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "[picture]\nupscaler_mode = balanced\n").unwrap();
+        let mut o = Options { resolution: Some("1920x1080".to_owned()), ..Options::default() };
+        assert_eq!(lift_to_screen(&data, &game, &mut o, None), Ok(false), "a screen not read changes nothing");
+        assert_eq!(lift_to_screen(&data, &game, &mut o, Some((2560, 1440))), Ok(true));
+        assert_eq!(o.resolution.as_deref(), Some(SCREEN));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "[picture]\nupscaler_mode = auto\n");
+        // A size chosen after that stays.
+        o.resolution = Some("1280x720".to_owned());
+        assert_eq!(lift_to_screen(&data, &game, &mut o, Some((2560, 1440))), Ok(false));
+        assert_eq!(o.resolution.as_deref(), Some("1280x720"));
+        // A picture as large as the screen, and a Series X's own size, are left alone.
+        for own in [Some("1920x1080".to_owned()), None] {
+            std::fs::remove_file(file.with_file_name("picture-4.3.txt")).unwrap();
+            let mut o = Options { resolution: own.clone(), ..Options::default() };
+            assert_eq!(lift_to_screen(&data, &game, &mut o, Some((1920, 1080))), Ok(false));
+            assert_eq!(o.resolution, own);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -574,15 +633,16 @@ mod tests {
 
     #[test]
     fn a_settings_file_already_there_is_kept() {
+        const SEED: &str = "[picture]\nupscaler_mode = auto\n";
         let dir = std::env::temp_dir().join(format!("launcher-seed-{}", std::process::id()));
         let (game, data) = (dir.join("game"), dir.join("data"));
         std::fs::create_dir_all(&game).unwrap();
         std::fs::write(game.join("MicrosoftGame.config"), "<Game><TitleId>1234ABCD</TitleId></Game>").unwrap();
-        assert_eq!(seed_title_settings(&data, &game, MEDIUM_SETTINGS), Ok(true));
+        assert_eq!(seed_title_settings(&data, &game, SEED), Ok(true));
         let file = data.join("1234ABCD").join("settings.ini");
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), MEDIUM_SETTINGS);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), SEED);
         std::fs::write(&file, "[picture]\nresolution = 1280x720\n").unwrap();
-        assert_eq!(seed_title_settings(&data, &game, MEDIUM_SETTINGS), Ok(false));
+        assert_eq!(seed_title_settings(&data, &game, SEED), Ok(false));
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "[picture]\nresolution = 1280x720\n");
         let _ = std::fs::remove_dir_all(&dir);
     }

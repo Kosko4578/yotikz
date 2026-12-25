@@ -100,7 +100,7 @@ mod alike;
 pub mod amd;
 mod bitcode;
 pub(crate) mod by_hash;
-pub use by_hash::{code_key, rules_for};
+pub use by_hash::{code_key, rules_for, windowed};
 pub mod sites;
 mod container;
 mod counted;
@@ -124,9 +124,9 @@ pub use sampler::StaticSampler;
 pub use lower::{host_uses_wave32, set_host_max_wave};
 pub use rect::rect_list_gs;
 pub use shader::{
-    BYTES_IN_HEAP, CONSTANTS_IN_HEAP, CONSTANTS_REACH, MEMORY_FAULTS, MEMORY_PAGES, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_FAULTS, SLOT_MEMORY, SLOT_SHIFTS, SLOT_STRIDES,
+    BYTES_IN_HEAP, CONSTANTS_IN_HEAP, CONSTANTS_REACH, LAYER_VALUES, MEMORY_FAULTS, MEMORY_PAGES, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_FAULTS, SLOT_MEMORY, SLOT_SHIFTS, SLOT_STRIDES,
     SLOT_STRIDES_COUNT, SLOT_TABLES, USER_DATA_SPACE, USER_GROUP_BASE, USER_MEMORY_BASE, USER_QUAD_MASK,
-    USER_VIEW_ADDRESS, USER_VIEW_BIAS, heap_view_slot, set_view_heap_limit, set_view_title_limit, view_heap_limit, view_title_limit,
+    USER_VIEW_ADDRESS, USER_VIEW_BIAS, WINDOW_BYTES, WINDOW_STEP, WINDOWS, heap_view_slot, windows_slot, set_view_heap_limit, set_view_title_limit, view_heap_limit, view_title_limit,
 };
 pub use shader::{LOOP_REPORT_ENTRIES, loop_report_read, loop_report_slot};
 
@@ -277,7 +277,9 @@ pub struct HostShader {
     /// the view in its table, the end of the bytes it reads there at
     /// offsets fixed in its code, and the number of its reads at offsets
     /// the code computes. For the host's diagnostics: the reads past a
-    /// view's size.
+    /// view's size; and, of a program that reads them through constant
+    /// buffers ([`windowed`]), the places whose view it reads so (those read
+    /// at offsets fixed in its code).
     pub constant_reads: Vec<(u8, u32, u32, u32)>,
     /// The table entries (root parameter, entry) whose dword the program
     /// takes as a view's heap slot alone: it reads the view's descriptor as
@@ -556,6 +558,18 @@ fn emit_forms(
         let local = lower::with_local_waves(|| emit_program(c, native, p, st, io, res));
         if matches!(&local, Ok((_, wave)) if *wave != Some(64)) {
             return local.map(|(shader, _)| shader);
+        }
+    }
+    // A program named in [`by_hash`]: each host wave as a wave of its own, whatever its
+    // wave-wide values are for (the entry says why half a console wave's do as well).
+    if by_hash::rule(c) == Some(by_hash::Rule::OwnWaves)
+        && native.stage == HwStage::Cs
+        && native.wave64
+        && host_uses_wave32()
+    {
+        let own = lower::with_local_waves_any(|| emit_program(c, native, p, st, io, res));
+        if matches!(&own, Ok((_, wave)) if *wave != Some(64)) {
+            return own.map(|(shader, _)| shader);
         }
     }
     let original = emit_program(c, native, p, st, io, res);

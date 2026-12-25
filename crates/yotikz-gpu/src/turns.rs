@@ -12,9 +12,10 @@
 //! held at the frame rate's limit, where nothing can differ. `YOTIKZ_WAYS` names what
 //! runs in every frame, whichever is the default.
 //!
-//! A word `option=number` is one of the title's own options that take effect
-//! at once (the F10 menu's keys, `yotikz_game::settings`), given to the title
-//! for the block and taken back after it; the options file is not touched.
+//! A word `option=number` is one of the F10 menu's options that take effect
+//! at once (its keys, `yotikz_game::settings`), given to the title, or to the
+//! layer where it is its own, for the block and taken back after it; the
+//! options file is not touched.
 //! `YOTIKZ_TURNS_BLOCK` is the frames of a block, where what a change starts
 //! (objects streamed in) takes longer to come. `YOTIKZ_TURNS_PICTURES=<n>` saves
 //! a picture of each of `n` blocks in a row, named by its turn ([`picture`]).

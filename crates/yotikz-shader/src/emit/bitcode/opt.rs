@@ -701,7 +701,10 @@ impl Module {
         };
         let name = self.funcs[*f as usize].name.as_str();
         let name = name.strip_prefix("dx.op.").unwrap_or(name);
-        if !(name.starts_with("rawBufferLoad") || name.starts_with("bufferLoad")) {
+        if !(name.starts_with("rawBufferLoad")
+            || name.starts_with("bufferLoad")
+            || self.windows && name.starts_with("cbufferLoad"))
+        {
             return false;
         }
         if every {
