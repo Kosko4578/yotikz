@@ -32,8 +32,7 @@ A sharper picture, more frames on NVIDIA cards, settings that fit your PC, and y
   larger picture, a slower one a slightly smaller one. They replace the ones an earlier launcher chose,
   once, if you never changed them; **Settings, Automatic settings** puts them in whenever you like.
 - **About a tenth more frames on NVIDIA cards:** NVIDIA Reflex, which was on by default, left the graphics
-  card waiting between two frames: 34.8 ms a frame with it in town on our RTX 4060, 30.7 without. It is off
-  now unless you turn it on (F10, NVIDIA Reflex).
+  card waiting between two frames. It is off now unless you turn it on (F10, NVIDIA Reflex).
 - **Textures stay sharp while you drive fast:** from about 100 km/h (63 mph) the game itself stopped
   sharpening what came into view, so cars, signs and the road stayed blurry until you slowed down. They
   now load as at any speed (F10, Textures at speed).
@@ -56,7 +55,8 @@ A sharper picture, more frames on NVIDIA cards, settings that fit your PC, and y
 - **Your saves, safe:** the launcher keeps a copy of your game before each PLAY, and whenever you ask.
   The Saves tab lists them with the step of the story and the date, and loads one in a click.
 - **Several games in turn:** start a new game without losing yours. The game in use is always kept in
-  the list first, and the choices made in the game's own menus stay.
+  the list first, and the choices made in the game's own menus stay. Thank you to **Quaii** for the
+  idea of the Saves tab (#18).
 - **4K as a Series S:** with the console set to Series S and the output size to 3840x2160, the game
   crashed as it started. It starts now.
 - **A rare freeze as the town appears,** when two of the game's own threads prepared the same car at

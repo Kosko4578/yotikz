@@ -15,6 +15,8 @@ General Public License, version 3 or later. Thank you to them, and to everyone l
 
 - **Skywind** ([codysk](https://github.com/codysk)): FSR frame generation's pacing, both pictures
   of a frame put at the present and held for their share of it (pull request #1).
+- **Quaii**: the idea of the launcher's Saves tab, several games kept side by side and changed in a
+  click (pull request #18), and four more proposals we tried and measured (#19 to #22).
 
 **[MFG Unlocker](https://github.com/dashdogy/MFG-Unlocker)** by dashdogy (MIT) lets DLSS generate 3x to 6x on RTX 20, 30 and 40 cards; the launcher downloads its release and checks it, and none of its code is in Yotikz.
 

@@ -29,10 +29,9 @@ press PLAY. You need your own copy of the game. The first start prepares the gam
   like, and keeps yours in a file beside them. The other cards are placed by their known speed next to
   ours, not tried here: too heavy or too light on your PC? Tell us its card.
 - **About a tenth more frames on NVIDIA cards:** NVIDIA Reflex was on by default. It answers your buttons a
-  little sooner, but in this game the graphics card then waits between two frames. In town on our RTX 4060,
-  both ways by turns in one run: 34.8 ms a frame with it, 30.7 without, so about 29 and 33 frames a second.
-  It is off now unless you turn it on (F10, NVIDIA Reflex); if you had chosen it yourself, it stays. DLSS
-  frame generation needs it, and still turns it on.
+  little sooner, but in this game the graphics card then waits between two frames (compared by turns in one
+  run, in town, on our RTX 4060). It is off now unless you turn it on (F10, NVIDIA Reflex); if you had
+  chosen it yourself, it stays. DLSS frame generation needs it, and still turns it on.
 - **Textures stay sharp while you drive fast:** from about 100 km/h (63 mph) the game itself stopped
   sharpening what came into view, so cars, signs and the road stayed blurry until you slowed down.
   They now load as at any speed. F10, Textures at speed, has the game's own way back.
@@ -71,7 +70,8 @@ press PLAY. You need your own copy of the game. The first start prepares the gam
   The Saves tab lists them with the step of the story and the date, and loads one in a click. Every
   copy is checked against the original as it is made.
 - **Several games in turn:** start a new game without losing yours. The game in use is always kept in
-  the list first, and the choices made in the game's own menus stay.
+  the list first, and the choices made in the game's own menus stay. Thank you to **Quaii** for the
+  idea of the Saves tab (#18).
 - **Focus and the camera on the keyboard:** C clicks both sticks at once, for Focus, and I, J, K and L
   push the right stick, for the moments that ask to hold it (asked for in #10). Keys you have set
   yourself are left as they are: to have these too, write `LS = Ctrl, C`, `RS = Mouse3, C`,
