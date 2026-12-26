@@ -4,6 +4,66 @@
 
 # --- What is new (intro.rs) -----------------------------------------------------------------------
 
+= Automatic settings for everyone
+fr Réglages automatiques pour tous
+de Automatische Einstellungen für alle
+es Ajustes automáticos para todos
+it Impostazioni automatiche per tutti
+pt Configurações automáticas para todos
+pl Ustawienia automatyczne dla wszystkich
+ru Автоматические настройки для всех
+uk Автоматичні налаштування для всіх
+tr Herkes için otomatik ayarlar
+nl Automatische instellingen voor iedereen
+ja 全員に自動設定を適用
+ko 모두에게 자동 설정 적용
+zh 为所有人启用自动设置
+
+= put in once by this update, your old ones are kept
+fr mis une fois par cette mise à jour, les anciens sont gardés
+de einmal mit diesem Update, die alten bleiben aufbewahrt
+es puestos una vez con esta actualización, se guardan los antiguos
+it messe una volta con questo aggiornamento, le vecchie restano salvate
+pt aplicadas uma vez por esta atualização, as antigas ficam guardadas
+pl wprowadzone raz tą aktualizacją, stare są zachowane
+ru включены один раз этим обновлением, старые сохранены
+uk увімкнено один раз цим оновленням, старі збережено
+tr bu güncellemeyle bir kez uygulanır, eskiler saklanır
+nl eenmalig door deze update, je oude blijven bewaard
+ja この更新で一度だけ適用、以前の設定は保存
+ko 이번 업데이트에서 한 번 적용, 이전 설정은 보관
+zh 本次更新时应用一次，旧设置会保留
+
+= Sharper textures
+fr Textures plus nettes
+de Schärfere Texturen
+es Texturas más nítidas
+it Texture più nitide
+pt Texturas mais nítidas
+pl Ostrzejsze tekstury
+ru Более чёткие текстуры
+uk Чіткіші текстури
+tr Daha net dokular
+nl Scherpere texturen
+ja テクスチャがより鮮明に
+ko 더 선명한 텍스처
+zh 纹理更清晰
+
+= finer ones are used, as the game asks for them
+fr de plus fines sont utilisées, comme le jeu le demande
+de feinere werden verwendet, wie das Spiel es verlangt
+es se usan más finas, como pide el juego
+it se ne usano di più fini, come chiede il gioco
+pt são usadas mais finas, como o jogo pede
+pl używane są dokładniejsze, tak jak prosi gra
+ru используются более детальные, как того требует игра
+uk використовуються детальніші, як того вимагає гра
+tr oyunun istediği gibi daha ayrıntılıları kullanılır
+nl er worden fijnere gebruikt, zoals het spel vraagt
+ja ゲームの要求どおり、より細かいものを使用
+ko 게임이 요구하는 대로 더 세밀한 것을 사용
+zh 按游戏的要求使用更精细的纹理
+
 = Better on AMD cards
 fr Mieux sur les cartes AMD
 de Besser auf AMD-Karten
@@ -123,66 +183,6 @@ nl auto's en voetgangers kosten de kaart minder
 ja 車や人の描画負荷を軽減
 ko 차량과 사람의 카드 부담 감소
 zh 车辆和行人占用显卡更少
-
-= Light that lets go
-fr Une lumière qui ne colle plus
-de Licht, das nicht haften bleibt
-es Luz que ya no se queda pegada
-it Luce che non resta attaccata
-pt Luz que não fica grudada
-pl Światło, które nie zostaje
-ru Свет больше не прилипает
-uk Світло більше не прилипає
-tr Yapışıp kalmayan ışık
-nl Licht dat niet blijft hangen
-ja 光が残らない
-ko 남지 않는 빛
-zh 光线不再残留
-
-= a lamp's glow no longer stays on clothes
-fr la lueur d'un lampadaire ne reste plus sur les habits
-de der Schein einer Laterne bleibt nicht mehr auf Kleidung
-es el brillo de una farola ya no queda en la ropa
-it il bagliore di un lampione non resta sui vestiti
-pt o brilho de um poste não fica mais na roupa
-pl blask latarni nie zostaje już na ubraniu
-ru отсвет фонаря больше не остаётся на одежде
-uk відблиск ліхтаря більше не лишається на одязі
-tr sokak lambasının ışığı giysilerde kalmıyor
-nl de gloed van een lantaarn blijft niet op kleding
-ja 街灯の光が服に残らなくなりました
-ko 가로등 빛이 옷에 남지 않음
-zh 路灯的光不再停留在衣服上
-
-= A word before heavy settings
-fr Un avertissement si c'est trop lourd
-de Hinweis bei zu hohen Einstellungen
-es Un aviso si los ajustes pesan demasiado
-it Un avviso se è troppo pesante
-pt Um aviso se estiver pesado demais
-pl Ostrzeżenie przed ciężkimi ustawieniami
-ru Предупреждение о тяжёлых настройках
-uk Попередження про важкі налаштування
-tr Ağır ayarlardan önce uyarı
-nl Een waarschuwing bij zware instellingen
-ja 重い設定の前にお知らせ
-ko 무거운 설정 전에 알림
-zh 设置过高时会提醒
-
-= before PLAY, if they are too much for your PC
-fr avant JOUER, si les réglages dépassent votre PC
-de vor SPIELEN, wenn sie deinen PC überfordern
-es antes de JUGAR, si son demasiado para tu PC
-it prima di GIOCA, se sono troppo per il tuo PC
-pt antes de JOGAR, se forem demais para o seu PC
-pl przed GRAJ, jeśli to za dużo dla twojego PC
-ru перед запуском, если они не по силам вашему ПК
-uk перед запуском, якщо вони заважкі для вашого ПК
-tr OYNA'dan önce, bilgisayarınıza fazlaysa
-nl vóór SPELEN, als ze te veel zijn voor je pc
-ja PC に負担が大きすぎる場合、開始前に表示
-ko PC에 너무 무거우면 시작 전에 알려 줌
-zh 若超出电脑能力，开始前会提示
 
 # --- Tabs and sidebar ---------------------------------------------------------------------------
 

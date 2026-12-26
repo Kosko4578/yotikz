@@ -19,13 +19,21 @@ comes with its own launcher: unpack it, start it, press PLAY.
 **This repository contains no game files, code or assets.** You need your own copy of the
 game. Yotikz is not affiliated with or endorsed by the game's developer or publisher.
 
-## What's new in v4.4.2
+## What's new in v4.4.3
+
+- **Automatic settings for everyone:** this update puts in, once, the settings made for your graphics card and your
+  screen, also over those of an earlier version. Your tastes stay (frame rate, frame generation, upscaler, blur),
+  the graphics settings you had are kept beside the new ones, and what you change after that stays.
+- **Sharper textures, on every card:** the game asks for finer textures when it draws a smaller picture and enlarges
+  it. Yotikz now passes that on.
+
+## What was new in v4.4.2
 
 A quick fix for AMD cards, and for 8 GB cards that other programs fill:
 
 - **AMD cards:** the camera's focus blur is off, and can be set on any card (F10 > Display > Camera focus blur).
   Settings that make the game rebuild its picture wait for the next start, as changing them in the middle of the
-  game could make the card stop answering. The finer settings are given once to those who did not get them.
+  game could make the card stop answering.
 - **8 GB cards:** the room for textures goes by the memory that is really free when other programs hold a lot.
 - **Automatic settings** keep your choice for the haze's blur and the camera's focus blur.
 

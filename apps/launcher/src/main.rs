@@ -422,6 +422,15 @@ impl App {
                 Err(e) => self.tell(Note::Warn, e),
             }
         }
+        // Everyone's: once, the automatic settings, also over the player's own.
+        match auto::renew_everyone(&data, &game_dir, &mut self.options, &automatic) {
+            Ok(true) => {
+                self.save();
+                self.tell(Note::Done, t("New automatic settings, made for this PC, are in place."));
+            }
+            Ok(false) => {}
+            Err(e) => self.tell(Note::Warn, e),
+        }
     }
 }
 

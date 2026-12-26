@@ -35,19 +35,27 @@ fn anisotropy(asked: u32) -> u32 {
     if asked > 1 { asked.max(least) } else { asked }
 }
 
-/// The samplers written with more anisotropy than the title's, by their
-/// slot, with the title's own: kept only for [`turn`].
+/// The samplers written with more anisotropy than the title's or with a second LOD bias ([`bias`]),
+/// by their slot, as the title gave them: kept only for [`turn`].
 static RAISED: std::sync::Mutex<std::collections::BTreeMap<usize, [u32; 27]>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
 
 /// The sampler of `words` was written at `at` (kept for [`turn`], where it is
 /// among what takes turns).
 pub(crate) fn wrote(at: D3D12_CPU_DESCRIPTOR_HANDLE, words: &[u32; 27]) {
-    if !crate::turns::takes(crate::turns::Way::TitleAnisotropy) {
+    use crate::turns::{Way, takes};
+    let second = f32::from_bits(words[12]);
+    if second != 0.0 {
+        static SAID: AtomicU32 = AtomicU32::new(0);
+        if SAID.swap(words[12], Relaxed) != words[12] {
+            tracing::info!("textures: the title's samplers take a second LOD bias of {second:.3} (first {:.3}), added", f32::from_bits(words[11]));
+        }
+    }
+    if !takes(Way::TitleAnisotropy) && !takes(Way::FirstBias) {
         return;
     }
     let mut raised = RAISED.lock().unwrap_or_else(|e| e.into_inner());
-    if words[13] > 1 && words[13] < LEAST.load(Relaxed) {
+    if words[13] > 1 && words[13] < LEAST.load(Relaxed) || second != 0.0 {
         raised.insert(at.ptr, *words);
     } else {
         raised.remove(&at.ptr);
@@ -55,11 +63,13 @@ pub(crate) fn wrote(at: D3D12_CPU_DESCRIPTOR_HANDLE, words: &[u32; 27]) {
 }
 
 /// A development tool's turn (`crate::turns`): every sampler of [`RAISED`]
-/// written again, with the title's own anisotropy (`own`) or the player's.
+/// written again, with the title's own anisotropy (`own`) or the player's,
+/// and with its first LOD bias alone (`first`) or both.
 /// The card may read a slot meanwhile: it finds one or the other.
-pub(crate) fn turn(own: bool) {
-    static OWN: AtomicBool = AtomicBool::new(false);
-    if OWN.swap(own, Relaxed) == own {
+pub(crate) fn turn(own: bool, first: bool) {
+    static NOW: AtomicU32 = AtomicU32::new(0);
+    let now = u32::from(own) | u32::from(first) << 1;
+    if NOW.swap(now, Relaxed) == now {
         return;
     }
     let Some(host) = crate::host::host() else { return };
@@ -69,11 +79,14 @@ pub(crate) fn turn(own: bool) {
         if own {
             desc.MaxAnisotropy = words[13].clamp(1, 16);
         }
+        if first {
+            desc.MipLODBias = bias(f32::from_bits(words[11]), 0.0);
+        }
         // SAFETY: a slot of our sampler heap, which stays for the run.
         unsafe { host.device.CreateSampler(&desc, D3D12_CPU_DESCRIPTOR_HANDLE { ptr: at }) };
     }
     static SAID: std::sync::Once = std::sync::Once::new();
-    SAID.call_once(|| tracing::info!(samplers = raised.len(), "turns: samplers whose anisotropy takes turns"));
+    SAID.call_once(|| tracing::info!(samplers = raised.len(), "turns: samplers whose anisotropy or LOD bias takes turns"));
 }
 
 /// The fields both forms share.
@@ -142,6 +155,14 @@ impl Fields {
     }
 }
 
+/// The LOD bias of a sampler with the two the console's has, which the hardware adds. The title leaves the first
+/// at 0 and gives the second what its upscaler asks for (-1.58 for 1712 pixels drawn of 2560): up to v4.4.2 only the
+/// first was taken, and every texture away from the camera was read that many levels too coarse.
+fn bias(first: f32, second: f32) -> f32 {
+    let sum = first + second;
+    if sum.is_finite() { sum.clamp(D3D12_MIP_LOD_BIAS_MIN, D3D12_MIP_LOD_BIAS_MAX) } else { 0.0 }
+}
+
 /// The console's sampler description (27 words): flags, magnification,
 /// minification, mip and depth filters, filter mode, three address modes,
 /// minimum and maximum LOD, LOD bias, secondary bias, anisotropy, its bias
@@ -156,10 +177,30 @@ pub(crate) fn console(words: &[u32; 27]) -> D3D12_SAMPLER_DESC {
         address: [words[6], words[7], words[8]],
         min_lod: f(9),
         max_lod: f(10),
-        bias: f(11),
+        bias: bias(f(11), f(12)),
         anisotropy: words[13],
         compare: words[16],
         border: [f(17), f(18), f(19), f(20)],
     }
     .host()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The title's textures' sampler, as an RX 9060 XT's player had it at 1712 of 2560 pixels.
+    #[test]
+    fn both_lod_biases_count() {
+        let mut words = [0u32; 27];
+        (words[1], words[2], words[3], words[13]) = (3, 3, 2, 8);
+        words[10] = 15.0f32.to_bits();
+        words[12] = (-1.58f32).to_bits();
+        assert_eq!(console(&words).MipLODBias, -1.58);
+        words[11] = 0.5f32.to_bits();
+        assert_eq!(console(&words).MipLODBias, -1.08);
+        words[12] = 0;
+        assert_eq!(console(&words).MipLODBias, 0.5);
+        assert_eq!((bias(f32::NAN, 0.0), bias(-20.0, -1.0)), (0.0, D3D12_MIP_LOD_BIAS_MIN));
+    }
 }

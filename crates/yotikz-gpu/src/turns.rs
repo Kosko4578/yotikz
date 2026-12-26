@@ -93,9 +93,13 @@ pub(crate) enum Way {
     /// The title's own checkerboard program for its sun's shadows, not the
     /// one with every pixel (`crate::pipeline::HALF_SHADOWS`).
     HalfShadows = 24,
+    /// The samplers with the title's first LOD bias alone, as up to v4.4.2
+    /// ([`crate::sampler::turn`]): coarser textures.
+    FirstBias = 25,
 }
 
-const WAYS: [(&str, Way); 25] = [
+const WAYS: [(&str, Way); 26] = [
+    ("firstbias", Way::FirstBias),
     ("precise", Way::Precise),
     ("nouav", Way::NoUnordered),
     ("noglobal", Way::NoGlobal),
@@ -259,8 +263,8 @@ pub(crate) fn presented(micros: u32) {
     let turn = (next % 2 == 1).then(|| &turns[(next / 2) as usize % turns.len()]);
     NOW.store(always | turn.map_or(0, |t| t.mask), Relaxed);
     tracing::info!("turns: now {}", turn.map_or("without", |t| &t.name));
-    if takes(Way::TitleAnisotropy) {
-        crate::sampler::turn(on(Way::TitleAnisotropy));
+    if takes(Way::TitleAnisotropy) || takes(Way::FirstBias) {
+        crate::sampler::turn(on(Way::TitleAnisotropy), on(Way::FirstBias));
     }
     if turns.iter().any(|t| !t.options.is_empty())
         && let Some(give) = OPTIONS.get()

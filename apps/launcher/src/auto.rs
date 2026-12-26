@@ -361,15 +361,8 @@ pub fn renew(data: &Path, game_dir: &Path, o: &mut Options, auto: &Automatic) ->
 pub fn renew_amd(data: &Path, game_dir: &Path, o: &mut Options, auto: &Automatic) -> Result<bool, String> {
     let Some(file) = system::title_settings_file(data, game_dir) else { return Ok(false) };
     let done = file.with_file_name("amd-4.4.txt");
-    // Once, for those who had v4.4: the finer quality made for this card, where the file names none
-    // of its own. A player's RX 9060 XT was found without it (2026-12-26), why is not known.
-    let filled = |text: &str| {
-        let missing = auto.quality().into_iter().filter(|(key, _)| system::setting_in(text, key).is_none());
-        missing.fold(text.to_owned(), |new, (key, value)| system::with_setting(&new, "untested", key, value))
-    };
-    const MARK: &str = "4.4.2-amd";
     if done.exists() {
-        return system::lift_once(&file, MARK, filled);
+        return Ok(false);
     }
     let old = std::fs::read_to_string(&file).unwrap_or_default();
     put(data, game_dir, o, auto)?;
@@ -381,8 +374,50 @@ pub fn renew_amd(data: &Path, game_dir: &Path, o: &mut Options, auto: &Automatic
     }
     o.amd_compatibility = true;
     std::fs::write(&done, "The settings made for an AMD card were put in once.\n").map_err(|e| failed(&done, e))?;
-    system::lift_once(&file, MARK, str::to_owned)?;
     Ok(true)
+}
+
+/// What stays of a player's own file besides [`TASTE`] when [`renew_everyone`] puts the automatic
+/// settings in: how the picture is made of the drawn one, and what answers to the hand.
+const KEPT: [&str; 5] = ["dlss_model", "frame_generation", "reflex", "upscaler", "upscaler_sharpening"];
+
+/// Once per data folder, on every PC: the automatic settings, also over a file the player changed.
+/// Two players' files with choices of earlier versions ran far worse than with these, and they had
+/// to find the button (an RTX 5060's and an RX 9060 XT's, 2026-12-26). [`TASTE`], [`KEPT`], the frame
+/// rate and frame generation stay; the file before is kept as [`put`] keeps it, and what is chosen
+/// after this stays. Whether anything changed.
+pub fn renew_everyone(data: &Path, game_dir: &Path, o: &mut Options, auto: &Automatic) -> Result<bool, String> {
+    let Some(file) = system::title_settings_file(data, game_dir) else { return Ok(false) };
+    let done = file.with_file_name("automatic-4.4.3.txt");
+    if done.exists() {
+        return Ok(false);
+    }
+    let failed = |p: &Path, e: std::io::Error| format!("{} could not be written: {e}", p.display());
+    let old = match std::fs::read_to_string(&file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(format!("{} could not be read: {e}", file.display())),
+    };
+    let new = KEPT.iter().fold(over(&old, auto), |text, key| match system::setting_in(&old, key) {
+        // Off was the launcher's own doing, up to v4.2 ([`given_back`]).
+        Some(value) if !(*key == "upscaler_sharpening" && value == "off") => system::with_setting(&text, "picture", key, &value),
+        _ => text,
+    });
+    let before = o.clone();
+    auto.apply(o);
+    (o.frame_rate, o.frame_generation) = (before.frame_rate, before.frame_generation);
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| failed(dir, e))?;
+    }
+    if new != old {
+        if !old.trim().is_empty() {
+            let kept = file.with_file_name("settings-before-automatic.ini");
+            std::fs::write(&kept, &old).map_err(|e| failed(&kept, e))?;
+        }
+        std::fs::write(&file, &new).map_err(|e| failed(&file, e))?;
+    }
+    std::fs::write(&done, "The automatic settings were put in once.\n").map_err(|e| failed(&done, e))?;
+    Ok(new != old || *o != before)
 }
 
 #[cfg(test)]
@@ -630,22 +665,48 @@ mod tests {
         let _ = std::fs::remove_dir_all(&f.dir);
     }
 
-    /// An AMD card's file without the finer quality is given it once; what it names stays, as does
-    /// the haze's blur when the automatic settings are asked for.
+    /// A player's own file, an RTX 5060's of v4.4.1: the automatic settings once, the tastes kept.
     #[test]
-    fn an_amd_card_is_given_the_quality_it_lacks() {
-        let auto = Automatic::for_pc(&pc("AMD Radeon RX 9060 XT", 16, 15), Some(QHD));
-        let f = Folders::new("amd-lacks");
-        std::fs::write(&f.file, "[picture]\nupscaler_mode = performance\nhaze_blur = off\n\n[untested]\ntexture_quality = high\n").unwrap();
-        std::fs::write(f.file.with_file_name("amd-4.4.txt"), "").unwrap();
-        let mut o = Options::default();
-        assert_eq!(renew_amd(&f.data, &f.game, &mut o, &auto), Ok(true));
-        for (key, value) in [("upscaler_mode", "performance"), ("texture_quality", "high"), ("reflection_quality", "high"), ("tessellation", "high")] {
-            assert_eq!(system::setting_in(&f.text(), key).as_deref(), Some(value), "{key}");
+    fn everyone_is_given_the_automatic_settings_once() {
+        let auto = Automatic::for_pc(&pc("NVIDIA GeForce RTX 5060", 8, 32), Some(QHD));
+        let f = Folders::new("everyone");
+        let mine = "[picture]\nupscaler_mode = quality\nupscaler_sharpening = 0.4\nreflex = on\nhaze_blur = off\nframe_generation = 2x\n\n\
+                    [untested]\ntexture_quality = medium\nlod_scale = 0.75\n";
+        std::fs::write(&f.file, mine).unwrap();
+        let mut o = Options {
+            series_s: false,
+            frame_rate: 40,
+            frame_generation: true,
+            resolution: Some("1920x1080".to_owned()),
+            ..Options::default()
+        };
+        assert_eq!(renew_everyone(&f.data, &f.game, &mut o, &auto), Ok(true));
+        assert!(o.series_s && o.frame_generation);
+        assert_eq!((o.frame_rate, o.resolution.as_deref()), (40, Some(SCREEN)));
+        for (key, value) in [
+            ("upscaler_mode", Some("auto")),
+            ("texture_quality", Some("ultra")),
+            ("lod_scale", None),
+            ("upscaler_sharpening", Some("0.4")),
+            ("reflex", Some("on")),
+            ("haze_blur", Some("off")),
+            ("frame_generation", Some("2x")),
+        ] {
+            assert_eq!(system::setting_in(&f.text(), key).as_deref(), value, "{key}");
         }
-        assert_eq!(renew_amd(&f.data, &f.game, &mut o, &auto), Ok(false));
-        put(&f.data, &f.game, &mut o, &auto).unwrap();
-        assert_eq!(system::setting_in(&f.text(), "haze_blur").as_deref(), Some("off"));
+        let kept = f.file.with_file_name("settings-before-automatic.ini");
+        assert_eq!(std::fs::read_to_string(&kept).unwrap(), mine);
+        // What is chosen after that stays.
+        std::fs::write(&f.file, mine).unwrap();
+        assert_eq!(renew_everyone(&f.data, &f.game, &mut o, &auto), Ok(false));
+        assert_eq!(f.text(), mine);
+        // Settings that are the automatic ones already: nothing to say, nothing put aside.
+        let f = Folders::new("everyone-new");
+        let mut o = Options::default();
+        auto.apply_first(&mut o);
+        std::fs::write(&f.file, auto.settings()).unwrap();
+        assert_eq!(renew_everyone(&f.data, &f.game, &mut o, &auto), Ok(false));
+        assert!(!f.file.with_file_name("settings-before-automatic.ini").exists());
     }
 
     #[test]

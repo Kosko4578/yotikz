@@ -1,20 +1,35 @@
 <p align="center"><img src="https://raw.githubusercontent.com/Kosko4578/yotikz/main/.github/logo.png" alt="Yotikz" width="110"></p>
 
-**v4.4.2: a quick fix for AMD cards (the camera's focus blur, a freeze) and for 8 GB cards that other
-programs fill. Everything of v4.4 and v4.4.1 is in it.**
+**v4.4.3: the automatic settings, made for your PC, are put in for everyone, and textures are sharper.
+Everything of v4.4.2 is in it.**
 
 **Download** `yotikz-<version>-windows-x64.zip`, unpack it anywhere, start `Yotikz.exe` and
 press PLAY. You need your own copy of the game. The first start prepares the game's shaders
 (15 to 30 minutes, the progress at the top of the screen); later starts take under a minute.
 
-**Updating:** open the launcher's **Update** tab and click **Update to 4.4.2**.
+**Updating:** open the launcher's **Update** tab and click **Update to 4.4.3**.
 
 - From v4.2 or newer, the update goes into the same folder: nothing else to do.
 - From v4.1.1 or older, the old launcher puts it into a new folder beside the old one: answer **Yes**
   when it offers to bring everything over. The earlier version is then deleted, once your saves have
   been read again in the new one. Make your desktop shortcut again, this once.
 
-## New in v4.4.2
+## New in v4.4.3
+
+- **Automatic settings for everyone:** players with settings from earlier versions got much better frame rates or a
+  finer picture with the **Automatic settings** button, and had to find it. This update puts them in for you, once,
+  picked from your graphics card and your screen. What you change after that stays.
+- **What stays yours:** the frame rate, frame generation, Reflex, the upscaler, its sharpening and DLSS's model, motion
+  blur, the haze's blur, the camera's focus blur, brightness and button icons. The graphics settings you had are kept
+  in `data\7952987A\settings-before-automatic.ini`.
+
+- **Sharper textures, on every card:** the game draws a smaller picture, enlarges it, and asks for finer textures to
+  make up for it. Yotikz did not pass that on, so textures were read one to two steps too coarse, most of all
+  away from the camera. Distance still blurred? Send us the log and a picture of the place.
+
+Nothing is prepared again after updating from v4.4 or newer.
+
+# From v4.4.2
 
 - **AMD cards, the camera's focus blur:** the game's camera has a focus, like a real one, and blurs what is nearer
   or farther. A player with an RX 9060 XT saw the distance blurred all the time. That blur is now off on AMD cards.
@@ -23,14 +38,10 @@ press PLAY. You need your own copy of the game. The first start prepares the gam
 - **AMD cards, a freeze avoided:** changing the upscaler or its mode in the middle of the game could make the card
   stop answering some seconds later. On AMD cards, the settings that make the game rebuild its picture now wait
   for the next start; the F10 menu says so.
-- **AMD cards, the finer settings:** those who updated without getting them (reflections, textures, shadows) are
-  given them once. What you chose yourself stays.
 - **8 GB cards that other programs fill:** v4.4.1 still gave the textures too much room when other programs held
   more than about 1.3 GB. It goes by the memory that is really free now. If the game is slow, look in `logs\play.log` for
   "card memory by program": screen recording and sharing tools can hold several GB.
 - **Automatic settings** keep your choice for the haze's blur and the camera's focus blur.
-
-Nothing is prepared again after updating from v4.4 or v4.4.1.
 
 # From v4.4.1
 
