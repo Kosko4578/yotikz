@@ -210,7 +210,7 @@ fn lower_budget() {
             *c = unsafe { ((t.categories + i * 8) as *const u64).read_volatile() };
         }
         let start = match asked {
-            0 => start_budget().map_or(own, |s| s.min(own)) & !0xFFFF,
+            0 => start_budget().map_or(own, |s| beside_others(s, others_hold(), own).min(own)) & !0xFFFF,
             _ => own,
         };
         if start < own {
@@ -264,6 +264,30 @@ fn lower_budget() {
 fn start_budget() -> Option<u64> {
     std::env::var("YOTIKZ_STREAM_START").ok()?.trim().parse::<u64>().ok().filter(|mb| (512..=65_536).contains(mb)).map(|mb| mb << 20)
 }
+
+/// What the other programs hold of the card's memory now, in bytes ([`crate::neighbours::whole_card`] less our own).
+fn others_hold() -> u64 {
+    let Some(host) = crate::host::host() else { return 0 };
+    // SAFETY: a plain query of a live device.
+    let luid = unsafe { host.device.GetAdapterLuid() };
+    let ours = host.video_memory().map_or(0, |m| m[1]);
+    let others = crate::neighbours::whole_card(luid.HighPart, luid.LowPart).map_or(0, |all| all.saturating_sub(ours));
+    tracing::info!("card memory: other programs hold {} MB at the start; the system takes it off the game's budget once the card fills", others >> 20);
+    others
+}
+
+/// The start budget `start` ([`start_budget`]) with `others` held by other programs: less by what they hold over
+/// [`OTHERS_USUAL`], and never under the least [`wanted`] goes to by itself. An RTX 5060 with 1.8 GB held beside the
+/// game (v4.4, 2026-12-26) began at 3000 MB, filled 3127, and ran 0.4 GB past its budget for its four minutes,
+/// though [`wanted`] had the budgets at 2 GB within twenty seconds.
+fn beside_others(start: u64, others: u64, full: u64) -> u64 {
+    let least = (full / 2).max(1 << 30).min(start);
+    start.saturating_sub(others.saturating_sub(OTHERS_USUAL)).max(least)
+}
+
+/// What the desktop and small programs hold beside a game at most on a PC where the start budgets fit (1003 MB on
+/// the RTX 4060 they were measured on).
+const OTHERS_USUAL: u64 = 1280 << 20;
 
 /// Writes the title's category budgets: `of` in the ratio of `budget` to `full`.
 fn write_categories(of: &[u64; CATEGORIES], budget: u64, full: u64) {
@@ -320,6 +344,25 @@ fn wanted(card: u64, used: u64, spare: u64, now: u64, full: u64, pool: u64) -> u
     }) & !0xFFFF
 }
 
+/// How long the world has to have been drawn before the budgets are raised.
+const WORLD_STANDS: std::time::Duration = std::time::Duration::from_secs(12);
+
+/// Whether the world has been drawn for [`WORLD_STANDS`] (a look every two seconds): only then does the card's
+/// free memory say what is left for textures. While the game loads the card looks empty: on an RTX 5060
+/// (v4.4, 2026-12-26) the budget rose from 2500 to 3012 MB in the six seconds before the world's first frame,
+/// which brought 2.2 GB more with it, and the system took 1.4 GB of the card's budget away in the same seconds.
+/// What the pool has filled does not come back ([`start_budget`]): that game stayed 0.9 GB past its budget.
+fn world_stands() -> bool {
+    static SINCE: OnceLock<std::time::Instant> = OnceLock::new();
+    if crate::submitzones::last_present().2 >= WORLD_DRAWS {
+        SINCE.get_or_init(std::time::Instant::now);
+    }
+    SINCE.get().is_some_and(|at| at.elapsed() >= WORLD_STANDS)
+}
+
+/// Draws of a frame of the world: menus and loading screens take fewer.
+const WORLD_DRAWS: u64 = 1500;
+
 /// The card's memory as the layer goes by it now: its budget `card`, the use
 /// `used`, and the use the layer aims under, `target` (`crate::cardmem`
 /// `Figures::target`). The title's pool and category budgets follow it
@@ -360,6 +403,9 @@ pub(crate) fn follow_card(card: u64, used: u64, target: u64, spare: u64) {
     let pool = unsafe { (t.used as *const u64).read_volatile() };
     let now = NOW.load(Relaxed);
     let mut want = wanted(card, used, spare, now, full, pool);
+    if want > now && !world_stands() {
+        want = now;
+    }
     if want < now && lowered.is_some_and(|at| at.elapsed() < SETTLES) {
         want = now;
     }
@@ -1217,6 +1263,18 @@ pub(crate) fn line(frames: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The start budget gives way to what other programs hold past the usual, down to half the title's own.
+    #[test]
+    fn the_start_budget_leaves_the_others_their_part() {
+        const MB: u64 = 1 << 20;
+        let start = |mb: u64, others: u64| beside_others(mb * MB, others * MB, 3977 * MB) / MB;
+        assert_eq!(start(3000, 0), 3000);
+        assert_eq!(start(3000, 1003), 3000, "a usual desktop changes nothing");
+        assert_eq!(start(3000, 1843), 2437);
+        assert_eq!(start(3000, 6000), 1988, "half at least");
+        assert_eq!(start(1500, 6000), 1500, "never raised");
+    }
 
     /// An 8 GB card with 5.9 GB of budget: lowered from what the title holds, not from a budget
     /// it never filled, down to half; given back with room; left alone in between.

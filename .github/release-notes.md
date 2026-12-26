@@ -1,20 +1,39 @@
 <p align="center"><img src="https://raw.githubusercontent.com/Kosko4578/yotikz/main/.github/logo.png" alt="Yotikz" width="110"></p>
 
-**v4.4: smoother in town, more frames on NVIDIA cards, and AMD cards put right: the fog is drawn again,
-the picture is larger, the shaders are the most tried ones.**
+**v4.4.1: a quick fix for 8 GB graphics cards that other programs already use a part of. Everything of
+v4.4 is in it.**
 
 **Download** `yotikz-<version>-windows-x64.zip`, unpack it anywhere, start `Yotikz.exe` and
 press PLAY. You need your own copy of the game. The first start prepares the game's shaders
 (15 to 30 minutes, the progress at the top of the screen); later starts take under a minute.
 
-**Updating:** open the launcher's **Update** tab and click **Update to 4.4**.
+**Updating:** open the launcher's **Update** tab and click **Update to 4.4.1**.
 
 - From v4.2 or newer, the update goes into the same folder: nothing else to do.
 - From v4.1.1 or older, the old launcher puts it into a new folder beside the old one: answer **Yes**
   when it offers to bring everything over. The earlier version is then deleted, once your saves have
   been read again in the new one. Make your desktop shortcut again, this once.
 
-## New in v4.4
+## New in v4.4.1
+
+- **Room for your other programs:** Windows tells a game that nearly the whole graphics card is free, and takes
+  back what other programs use only once the town appears. On cards of less than 10 GB, Yotikz went by the first
+  figure. A player's RTX 5060, with about 1.8 GB in use outside the game, stayed past its limit for the whole
+  session, which slows the game down. Yotikz now looks at what is really in use as it starts, and begins with
+  fewer textures in memory if other programs hold a lot. Distant textures can then be a little less sharp;
+  they get their room back when the card has it. On a card that is free, nothing changes.
+- **Nothing added while the town loads:** the room for textures used to grow just before the town arrived and
+  filled the card. It now waits until the town has been there for some seconds.
+- **The log says who uses the card:** `logs\play.log` now names the programs that hold 200 MB or more of the
+  graphics card's memory. Look through it before you post it if you would rather not show them.
+
+If the game is slow on an 8 GB card, close what records or shares your screen, and your browser: what they hold is
+missing from the game. Still slow? Send us the log.
+
+Nothing is prepared again after updating from v4.4.
+
+# From v4.4
+
 
 - **Smoother in town:** about every five seconds, Yotikz made the game wait until the graphics card had
   finished everything, to clear away what was no longer used: a small jerk, again and again. It clears

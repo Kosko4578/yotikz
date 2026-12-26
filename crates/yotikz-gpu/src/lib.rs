@@ -36,6 +36,7 @@ mod heaps;
 mod sparse;
 pub mod cardmem;
 mod hostmem;
+mod neighbours;
 mod poolheap;
 mod feedlater;
 pub mod heapfeed;

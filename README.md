@@ -19,7 +19,18 @@ comes with its own launcher: unpack it, start it, press PLAY.
 **This repository contains no game files, code or assets.** You need your own copy of the
 game. Yotikz is not affiliated with or endorsed by the game's developer or publisher.
 
-## What's new in v4.4
+## What's new in v4.4.1
+
+A quick fix for 8 GB graphics cards that other programs already use a part of:
+
+- **Room for your other programs:** on cards of less than 10 GB, Yotikz looks at what is really in use on the
+  card as it starts, and begins with fewer textures in memory if other programs hold a lot, instead of going past
+  the limit Windows sets once the town appears.
+- **Nothing added while the town loads:** the room for textures grows only once the town has been there for some
+  seconds.
+- **The log says who uses the card:** `logs\play.log` names the programs that hold 200 MB or more of its memory.
+
+## What was new in v4.4
 
 Smoother in town, more frames on NVIDIA cards, and AMD cards put right:
 

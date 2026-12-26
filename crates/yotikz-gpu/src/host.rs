@@ -1928,8 +1928,8 @@ pub(crate) static ALIVE: [std::sync::atomic::AtomicU64; 8] = [const { std::sync:
 /// makes at its start).
 pub(crate) static LISTS: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
 
-/// The process's private bytes (around the making of lists).
-#[cfg(feature = "diagnostics")]
+/// The process's private bytes, in physical memory or not (around the making of lists, and in the frame line:
+/// a list of the layer's that grows without end shows there first).
 pub(crate) fn private_bytes() -> u64 {
     use windows_sys::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
@@ -13266,9 +13266,10 @@ impl Meter {
                 .map(|&(pool, bytes)| format!("{} {:.2}", pool.name(), bytes as f64 / 1e9))
                 .collect();
             let memory = format!(
-                "{memory}; RAM {:.2} GB, the PC's free {:.2} GB; the layer's objects in the PC's memory {:.2} GB ({})",
+                "{memory}; RAM {:.2} GB, the PC's free {:.2} GB; {:.2} GB committed; the layer's objects in the PC's memory {:.2} GB ({})",
                 private_resident() as f64 / 1e9,
                 pc_free_memory() as f64 / 1e9,
+                private_bytes() as f64 / 1e9,
                 account.total(crate::hostmem::Place::Pc) as f64 / 1e9,
                 pools.join(", ")
             );
@@ -13855,6 +13856,13 @@ impl Host {
                 last[2] >> 20
             );
             self.log_video_memory("right after that change");
+            crate::neighbours::say(format!(
+                "as the system moved the game's budget from {} to {} MB",
+                last[0] >> 20,
+                own.Budget >> 20
+            ));
+        } else if last[0] == 0 {
+            crate::neighbours::say(format!("at the start (budget {} MB)", own.Budget >> 20));
         }
         Some([own.Budget, own.CurrentUsage, shared.Budget, shared.CurrentUsage])
     }

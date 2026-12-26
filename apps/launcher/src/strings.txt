@@ -34,6 +34,36 @@ ja 霧が戻り、映像をより大きく描画
 ko 안개가 돌아오고 화면을 더 크게 그림
 zh 雾效回归，画面以更大尺寸绘制
 
+= Fits a crowded graphics card
+fr S'adapte à une carte déjà occupée
+de Passt sich einer belegten Grafikkarte an
+es Se adapta a una tarjeta ya ocupada
+it Si adatta a una scheda già occupata
+pt Adapta-se a uma placa já ocupada
+pl Dopasowuje się do zajętej karty
+ru Подстраивается под занятую видеокарту
+uk Підлаштовується під зайняту відеокарту
+tr Dolu ekran kartına uyum sağlar
+nl Past zich aan een bezette kaart aan
+ja 使用中のグラフィックカードにも対応
+ko 이미 사용 중인 그래픽 카드에 맞춤
+zh 适应已被占用的显卡
+
+= leaves room for what your other programs use
+fr laisse la place que prennent vos autres programmes
+de lässt Platz für das, was andere Programme nutzen
+es deja sitio para lo que usan sus otros programas
+it lascia spazio a ciò che usano gli altri programmi
+pt deixa espaço para o que os outros programas usam
+pl zostawia miejsce na to, czego używają inne programy
+ru оставляет место для других программ
+uk залишає місце для інших програм
+tr diğer programların kullandığına yer bırakır
+nl laat ruimte voor wat andere programma's gebruiken
+ja 他のプログラムが使う分の空きを残します
+ko 다른 프로그램이 쓰는 만큼 자리를 남김
+zh 为其他程序占用的部分留出空间
+
 = Smoother in town
 fr Plus fluide en ville
 de Flüssiger in der Stadt
