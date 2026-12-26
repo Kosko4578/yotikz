@@ -19,7 +19,14 @@ comes with its own launcher: unpack it, start it, press PLAY.
 **This repository contains no game files, code or assets.** You need your own copy of the
 game. Yotikz is not affiliated with or endorsed by the game's developer or publisher.
 
-## What's new in v4.5
+## What's new in v4.5.1
+
+- **Full graphics cards:** on a card whose memory is full (8 GB with frame generation, for one), the game's textures
+  no longer take the last of it, are cut back, and are read all over again.
+- **Texture budget:** one set higher than the game's own no longer fills a small card from the start.
+- **Reports that help:** the **Report** button now sends what stopped the game.
+
+## What was new in v4.5
 
 - **Fits your processor:** where the processor holds the game back, Yotikz compares a few ways of sharing out its
   work while you play, and keeps another one only if your own frames come out faster. The picture is the same.

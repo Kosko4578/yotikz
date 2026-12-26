@@ -1,20 +1,30 @@
 <p align="center"><img src="https://raw.githubusercontent.com/Kosko4578/yotikz/main/.github/logo.png" alt="Yotikz" width="110"></p>
 
-**v4.5: Yotikz finds by itself how to share the work of your processor. The picture is the same.
-Everything of v4.4.3 is in it.**
+**v4.5.1: less work for the processor on graphics cards whose memory is full. Everything of v4.5 is in it.**
 
 **Download** `yotikz-<version>-windows-x64.zip`, unpack it anywhere, start `Yotikz.exe` and
 press PLAY. You need your own copy of the game. The first start prepares the game's shaders
 (15 to 30 minutes, the progress at the top of the screen); later starts take under a minute.
 
-**Updating:** open the launcher's **Update** tab and click **Update to 4.5**.
+**Updating:** open the launcher's **Update** tab and click **Update to 4.5.1**.
 
 - From v4.2 or newer, the update goes into the same folder: nothing else to do.
 - From v4.1.1 or older, the old launcher puts it into a new folder beside the old one: answer **Yes**
   when it offers to bring everything over. The earlier version is then deleted, once your saves have
   been read again in the new one. Make your desktop shortcut again, this once.
 
-## New in v4.5
+## New in v4.5.1
+
+- **Full graphics cards:** on a card whose memory is full, such as an 8 GB one with frame generation, Yotikz gave the
+  game's textures the last of it, went past the limit, cut them back and began again. Textures were read over and
+  over, which keeps the processor busy. It now stops before the limit. On such a card some distant textures may be a
+  little less fine than at the highest moments before; cards with room see no change. We do not know yet how many
+  frames it gives.
+- **Texture budget:** one set higher than the game's own no longer fills a small card from the start.
+- **Shorter waits** between the threads that bring textures in.
+- **Reports that help:** the launcher's report now holds what stopped the game, in place of lines that say nothing.
+
+# From v4.5
 
 - **Fits your processor:** on some PCs the processor holds the game back, not the graphics card. While you play in
   town, Yotikz now compares a few ways of sharing out the processor's work, for a few seconds each, and keeps

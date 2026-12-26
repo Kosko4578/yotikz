@@ -67,7 +67,9 @@ pub fn stream_budget(o: &Options, _vram_mb: Option<u64>, _frame_generation: bool
 /// the memory of an RTX 5060 (2026-12-22).
 fn stream_start(o: &Options, vram_mb: Option<u64>, frame_generation: bool) -> Option<u64> {
     const ROOMY_MB: u64 = 10 * 1024;
-    let mb = vram_mb.filter(|&mb| o.stream_budget.is_none() && mb < ROOMY_MB)?;
+    const OWN_MB: u64 = 3977;
+    // (One chosen at the game's own or over it is the game's own.)
+    let mb = vram_mb.filter(|&mb| o.stream_budget.is_none_or(|b| b >= OWN_MB) && mb < ROOMY_MB)?;
     let begins = if mb < 7 * 1024 { 2000 } else { 3000 };
     Some(if frame_generation { begins - 500 } else { begins })
 }
@@ -421,7 +423,9 @@ mod tests {
         assert_eq!(stream_start(&o, Some(6000), true), Some(1500));
         assert_eq!(stream_start(&o, Some(16_000), true), None);
         assert_eq!(stream_start(&o, None, true), None);
-        assert_eq!(stream_start(&chosen, Some(8000), true), None);
+        assert_eq!(stream_start(&chosen, Some(6000), true), Some(1500), "over the game's own: the game's own");
+        let less = Options { stream_budget: Some(2000), ..o.clone() };
+        assert_eq!(stream_start(&less, Some(8000), true), None);
         // Frame generation is the game's setting, which its menu changes: never fixed by a variable.
         let fg = Options { frame_generation: true, ..o };
         let env: Vec<&str> = env(&layout(), &fg, false).into_iter().map(|(k, _)| k).collect();

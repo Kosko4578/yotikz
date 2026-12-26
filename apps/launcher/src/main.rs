@@ -1517,7 +1517,7 @@ fn report(hwnd: HWND) {
     let copied = std::fs::read_to_string(&log).ok().filter(|l| !l.is_empty()).is_some_and(|l| {
         // As much of its end as a GitHub comment takes, the user's folder taken out of its paths.
         let profile = std::env::var("USERPROFILE").unwrap_or_default();
-        let lines: Vec<String> = l.lines().map(|line| without(line, &profile, "%USERPROFILE%")).collect();
+        let lines: Vec<String> = telling(&l).iter().map(|line| without(line, &profile, "%USERPROFILE%")).collect();
         let mut text = format!("```\n{}\n```\n", lines.join("\n"));
         if text.len() > LOG_MOST {
             let mut cut = text.len() - LOG_MOST;
@@ -1605,12 +1605,23 @@ fn report_body(a: &App) -> String {
     );
     let log = std::fs::read_to_string(a.layout.log()).unwrap_or_default();
     let profile = std::env::var("USERPROFILE").unwrap_or_default();
+    let lines = telling(&log);
+    let short = |line: &str| -> String { without(line, &profile, "%USERPROFILE%").chars().take(LINE_MOST).collect() };
+    let stopped = stopped(&lines);
+    if !stopped.is_empty() {
+        body.push_str("**What stopped it**\n\n```\n");
+        for line in stopped {
+            body.push_str(&short(line));
+            body.push('\n');
+        }
+        body.push_str("```\n\n");
+    }
     let head = "**End of the last log** (the whole log is play.log in the logs folder: drag it here)\n\n```\n";
     let room = REPORT_MOST.saturating_sub(encoded(&body).len() + encoded(head).len() + encoded("```\n").len());
     let mut tail: Vec<String> = Vec::new();
     let mut used = 0;
-    for line in log.lines().rev() {
-        let line = without(line, &profile, "%USERPROFILE%");
+    for line in lines.iter().rev() {
+        let line = short(line);
         let cost = encoded(&line).len() + 3;
         if used + cost > room {
             break;
@@ -1628,6 +1639,35 @@ fn report_body(a: &App) -> String {
         body.push_str("```\n");
     }
     body
+}
+
+/// The most characters of a log's line in an issue's own text.
+const LINE_MOST: usize = 260;
+
+/// `log`'s lines without the colours of a console, and without those of the game's own crash reporter: 37 of them
+/// follow a crash and say nothing of it, and in four players' reports they were all there was (issues #28 to #31).
+fn telling(log: &str) -> Vec<String> {
+    log.lines()
+        .map(|line| {
+            let mut out = String::with_capacity(line.len());
+            let mut parts = line.split("\u{1b}[");
+            out.push_str(parts.next().unwrap_or(""));
+            for part in parts {
+                out.push_str(part.trim_start_matches(|c: char| c.is_ascii_digit() || c == ';').strip_prefix('m').unwrap_or(part));
+            }
+            out
+        })
+        .filter(|line| !line.contains("BacktraceBreakpad:"))
+        .collect()
+}
+
+/// The last fault that ended the game, as the log has it: its line and the calls that led there.
+fn stopped(lines: &[String]) -> &[String] {
+    let Some(at) = lines.iter().rposition(|l| l.contains("unhandled exception") || l.contains("panicked at")) else {
+        return &[];
+    };
+    let more = lines[at + 1..].iter().take(10).take_while(|l| l.starts_with(' ')).count();
+    &lines[at..=at + more]
 }
 
 /// `text` with `what` (any case) put as `with`.
@@ -2293,6 +2333,18 @@ mod tests {
         assert!(look_due(false, true, Duration::ZERO), "the game has ended");
         assert!(!look_due(false, false, LOOK_EVERY - Duration::from_secs(1)));
         assert!(look_due(false, false, LOOK_EVERY));
+    }
+
+    #[test]
+    fn a_report_holds_what_stopped_the_game() {
+        let log = "\u{1b}[2m2026Z\u{1b}[0m \u{1b}[32m INFO\u{1b}[0m a line\nyotikz: unhandled exception 0x80000003 at a.dll+0x10\n  \
+                   rax 0x0\n  #0  a.dll+0x10\n2026Z INFO title: BacktraceBreakpad:c:\\x.cc:488:parameter `guid`\n2026Z INFO last\n";
+        let lines = telling(log);
+        assert_eq!(lines[0], "2026Z  INFO a line");
+        assert_eq!(lines.last().map(String::as_str), Some("2026Z INFO last"));
+        assert!(!lines.iter().any(|l| l.contains("Breakpad")));
+        assert_eq!(stopped(&lines), ["yotikz: unhandled exception 0x80000003 at a.dll+0x10", "  rax 0x0", "  #0  a.dll+0x10"]);
+        assert!(stopped(&lines[..1]).is_empty());
     }
 
     /// Each settings row goes through all its values and comes back, and every value is one

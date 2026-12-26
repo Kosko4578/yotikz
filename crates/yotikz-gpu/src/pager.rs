@@ -209,9 +209,10 @@ fn lower_budget() {
             // SAFETY: the title's ten budgets, eight bytes each, in its mapped image.
             *c = unsafe { ((t.categories + i * 8) as *const u64).read_volatile() };
         }
-        let start = match asked {
-            0 => start_budget().map_or(own, |s| beside_others(s, others_hold(), own).min(own)) & !0xFFFF,
-            _ => own,
+        let start = {
+            // (One asked for over the title's own is the title's own: on a 6 GB card 6000 MB asked for began at
+            // all of it, issue #29.)
+            start_budget().map_or(own, |s| beside_others(s, others_hold(), own).min(own)) & !0xFFFF
         };
         if start < own {
             write_categories(&categories, start, own);
@@ -344,16 +345,23 @@ const SETTLES: std::time::Duration = std::time::Duration::from_secs(4);
 /// textures and the free space of their heaps, `crate::mips`): it gives way
 /// to the title's, so it does not hold the budget down. Counted as use, a
 /// session stood at 3512 MB of 3977 for ten minutes beside 1.2 GB of it.
+/// But [`KEPT_ROOM`] of it stays the layer's.
 fn wanted(card: u64, used: u64, spare: u64, now: u64, full: u64, pool: u64) -> u64 {
     let least = (full / 2).max(1 << 30).min(full);
     (if used > card {
         now.min(pool).saturating_sub((used - card).min(512 << 20)).max(least).min(now)
-    } else if used.saturating_sub(spare) + (512 << 20) < card && pool + (256 << 20) > now {
+    } else if used.saturating_sub(spare) + (512 << 20) + KEPT_ROOM.min(spare) < card && pool + (256 << 20) > now {
         (now + (128 << 20)).min(full)
     } else {
         now
     }) & !0xFFFF
 }
+
+/// Of what the layer keeps for later, what a rise of the title's budget leaves it. An RTX 5060 with frame generation
+/// (v4.5, 2026-12-26) was raised to 3780 MB with its last 341 MB counted as free: the use went past the card's budget,
+/// the title's was cut to 3024 MB, raised again, cut again, and with nothing kept every texture that came back was read
+/// and detiled anew, 100 to 140 a frame (17 to 50 on an RTX 4060 that keeps 700 MB), on a processor already full.
+const KEPT_ROOM: u64 = 512 << 20;
 
 /// How long the world has to have been drawn before the budgets are raised.
 const WORLD_STANDS: std::time::Duration = std::time::Duration::from_secs(12);
@@ -1297,6 +1305,19 @@ mod tests {
         };
         assert_eq!((next(5418, 731, true), next(5418, 731, false)), (2244, 2372));
         assert_eq!(next(5200, 749, true), 2372, "real room is still given");
+    }
+
+    /// The looks of an RTX 5060 with frame generation (v4.5): the last of the kept textures' room is not given to the
+    /// title; an RTX 4060's look, with 947 MB kept, still raises.
+    #[test]
+    fn a_rise_leaves_the_kept_textures_their_room() {
+        const MB: u64 = 1 << 20;
+        let next = |card: u64, used: u64, spare: u64, now: u64, pool: u64| {
+            wanted(card * MB, used * MB, spare * MB, now * MB, 3977 * MB, pool * MB) / MB
+        };
+        assert_eq!(next(6799, 6424, 1122, 2500, 2499), 2628);
+        assert_eq!(next(6790, 6570, 341, 3652, 3515), 3652, "was 3780, past the card's budget");
+        assert_eq!(next(6878, 6493, 947, 2756, 2755), 2884);
     }
 
     /// An 8 GB card with 5.9 GB of budget: lowered from what the title holds, not from a budget
