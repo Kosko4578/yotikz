@@ -2179,6 +2179,7 @@ fn create() -> windows::core::Result<Host> {
         enhanced_barriers(&device)?;
         // Before any pipeline is made or loaded.
         background_work(&device);
+        crate::cores::watch();
         // the widest wave the GPU runs: 32 (NVIDIA) gets console wave64 compute programs whose
         // cross-lane code stays in 32-lane halves translated for waves of 32. `YOTIKZ_HOST_MAX_WAVE`
         // (the launcher's 32 on an AMD card with `amd_compatibility`) translates as for a card of
@@ -4897,6 +4898,12 @@ impl ReadSettle {
 /// the submission that swept waited for every flight to land first: the
 /// card ran dry, and one frame every 5 s took 14 to 44 ms more.)
 const SWEEP_MS: u64 = 5000;
+/// The same with nothing in the air. (Until 2026-12-26 every submission that
+/// found it so swept: where the processor limits, the whole table of kept
+/// views was gone through every four frames on the submitting thread, 0.6 ms
+/// a frame and up to 4.8 at once, on a Ryzen 7 5800X; 0.02 where the card
+/// limits.)
+const SWEEP_IDLE_MS: u64 = 1000;
 
 /// What the flights in the air may write: [`Line`]'s `written` and
 /// `by_copy`.
@@ -9480,7 +9487,8 @@ impl Host {
         // and goes when every submission running now has finished
         // ([`retire`]).
         static SWEPT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        if !(late && flying()) || now_ms() > SWEPT.load(Ordering::Relaxed) + SWEEP_MS {
+        let every = if late && flying() { SWEEP_MS } else { SWEEP_IDLE_MS };
+        if now_ms() > SWEPT.load(Ordering::Relaxed) + every {
             sweep();
             SWEPT.store(now_ms(), Ordering::Relaxed);
         }
@@ -12948,6 +12956,7 @@ impl Meter {
             self.intervals.push((now - before).as_micros().min(u128::from(u32::MAX)) as u32);
             crate::pipeline::presented(now - before);
             crate::turns::presented((now - before).as_micros().min(u128::from(u32::MAX)) as u32);
+            crate::recorders::presented((now - before).as_micros().min(u128::from(u32::MAX)) as u32, crate::draw::drawn());
             crate::submitzones::presented(
                 (now - before).as_micros() as u64,
                 CARD_IDLE_US.load(Ordering::Relaxed),

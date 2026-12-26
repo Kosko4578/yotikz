@@ -31,6 +31,7 @@ pub use yotikz_gpu::dlssfg;
 pub use yotikz_gpu::ffx;
 pub use yotikz_gpu::framewaits;
 pub use yotikz_gpu::fsr;
+pub use yotikz_gpu::recorders;
 pub use yotikz_gpu::sharpen;
 pub use yotikz_gpu::console;
 pub use yotikz_gpu::copyback;

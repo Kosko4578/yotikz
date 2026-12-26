@@ -5,8 +5,9 @@
 //! and presents. Recording a submission's small lists and preparing its sends
 //! is about 2 ms between the last recording and the present, in a town.
 //!
-//! Off unless the turn `apart` is on ([`crate::turns`]): a call made while it
-//! is off first waits for what was given to the thread, so the order holds
+//! On where the title's frames are found faster with it ([`crate::recorders`]),
+//! or while the turn `apart` is on ([`crate::turns`]): a call made while it is
+//! off first waits for what was given to the thread, so the order holds
 //! across a change.
 //!
 //! What the title may touch as soon as its call returns, which the thread has
@@ -85,7 +86,8 @@ thread_local! {
 /// Whether the title's queue calls are given to the thread now. If not, what
 /// was given before has been made when this returns: the caller makes its own.
 pub(crate) fn apart() -> bool {
-    if crate::turns::on(crate::turns::Way::Apart) && crate::host::late() && started() {
+    let wanted = crate::turns::on(crate::turns::Way::Apart) || crate::recorders::apart();
+    if wanted && crate::host::late() && started() {
         return true;
     }
     drain();

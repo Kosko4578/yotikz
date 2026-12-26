@@ -436,8 +436,18 @@ extern "system" fn run_phases(list: usize, b: usize, c: usize, d: usize) -> u64 
     });
     // SAFETY: the address the detour stored, of the function's moved start.
     let original: extern "system" fn(usize, usize, usize, usize) -> u64 = unsafe { std::mem::transmute(RUN_PHASES.load(Ordering::Acquire)) };
+    // (Here alone: the batch reads it more than once.)
+    let taking = TAKING.load(Ordering::Relaxed);
+    if taking != 0 {
+        // SAFETY: four bytes of ours for good, read by this thread's calls only.
+        unsafe { (taking as *mut u32).write_volatile(yotikz_hle::recorders::now()) };
+    }
     original(list, b, c, d)
 }
+
+/// Where a batch reads how many recording threads take part in it
+/// (`count_reads`): four bytes near the image.
+static TAKING: AtomicUsize = AtomicUsize::new(0);
 
 /// The function of `reset` as it was.
 static RESET: AtomicUsize = AtomicUsize::new(0);
@@ -817,6 +827,16 @@ fn place(s: &'static Subrender, base: usize, tls: u32, threads: usize) -> Result
     patch("the contexts' slot mask", s.context_slots.rva, s.context_slots.old, &with_last(&s.context_slots, &[((1u32 << threads) - 1) as u8]))?;
     detour("frame_run_render_phases", s.run_phases, run_phases as *const () as usize, &RUN_PHASES)?;
     patch("async compute's switch", s.async_compute.rva, s.async_compute.old, &with_last(&s.async_compute, &[0]))?;
+    let taking = yotikz_loader::near_data(base + s.count_reads[0].rva, 4).map_err(|e| format!("no room for the count of a batch: {e}"))?;
+    // SAFETY: four bytes of ours.
+    unsafe { (taking as *mut u32).write_volatile(threads as u32) };
+    for read in &s.count_reads {
+        let next = base + read.rva + read.old.len();
+        let to = i32::try_from(taking as i64 - next as i64).map_err(|_| "the count of a batch is out of reach".to_owned())?;
+        patch("a batch's reading of the count", read.rva, read.old, &with_last(read, &to.to_le_bytes()))?;
+    }
+    TAKING.store(taking, Ordering::Relaxed);
+    yotikz_hle::recorders::made(threads as u32);
     patch("the count", s.count.rva, s.count.old, &with_last(&s.count, &(threads as u32).to_le_bytes()))?;
     Ok(s.replay.len())
 }

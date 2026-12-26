@@ -4,6 +4,36 @@
 
 # --- What is new (intro.rs) -----------------------------------------------------------------------
 
+= Fits your processor
+fr S'adapte à votre processeur
+de Passt sich Ihrem Prozessor an
+es Se adapta a tu procesador
+it Si adatta al tuo processore
+pt Adapta-se ao seu processador
+pl Dopasowuje się do procesora
+ru Подстраивается под ваш процессор
+uk Підлаштовується під ваш процесор
+tr İşlemcinize uyum sağlar
+nl Past zich aan uw processor aan
+ja プロセッサに合わせて調整
+ko 프로세서에 맞춰 조정
+zh 适应您的处理器
+
+= finds by itself, as you play, the quickest way to share its work
+fr trouve seul, pendant le jeu, la façon la plus rapide de répartir son travail
+de findet beim Spielen selbst die schnellste Aufteilung seiner Arbeit
+es encuentra solo, mientras juegas, la forma más rápida de repartir su trabajo
+it trova da solo, mentre giochi, il modo più rapido di dividerne il lavoro
+pt encontra sozinho, enquanto joga, a forma mais rápida de dividir o trabalho
+pl sam znajduje podczas gry najszybszy podział jego pracy
+ru сам находит во время игры самый быстрый способ распределить его работу
+uk сам знаходить під час гри найшвидший спосіб розподілити його роботу
+tr oynarken işini paylaştırmanın en hızlı yolunu kendisi bulur
+nl vindt tijdens het spelen zelf de snelste verdeling van het werk
+ja プレイ中に最も速い処理の分担を自動で見つけます
+ko 플레이하는 동안 가장 빠른 작업 분배를 스스로 찾습니다
+zh 在游戏过程中自动找到最快的任务分配方式
+
 = Automatic settings for everyone
 fr Réglages automatiques pour tous
 de Automatische Einstellungen für alle
@@ -153,36 +183,6 @@ nl de hapering om de vijf seconden is weg
 ja 5 秒ごとの引っかかりを解消
 ko 5초마다 생기던 끊김이 사라짐
 zh 每五秒一次的卡顿已消除
-
-= More frames on NVIDIA cards
-fr Plus d'images sur les cartes NVIDIA
-de Mehr Bilder auf NVIDIA-Karten
-es Más fotogramas en tarjetas NVIDIA
-it Più fotogrammi sulle schede NVIDIA
-pt Mais quadros em placas NVIDIA
-pl Więcej klatek na kartach NVIDIA
-ru Больше кадров на картах NVIDIA
-uk Більше кадрів на картах NVIDIA
-tr NVIDIA kartlarda daha çok kare
-nl Meer beelden op NVIDIA-kaarten
-ja NVIDIA カードでフレーム増
-ko NVIDIA 카드에서 프레임 증가
-zh NVIDIA 显卡帧数更高
-
-= cars and people cost the card less
-fr voitures et passants coûtent moins à la carte
-de Autos und Passanten kosten die Karte weniger
-es coches y peatones cuestan menos a la tarjeta
-it auto e passanti pesano meno sulla scheda
-pt carros e pedestres pesam menos na placa
-pl auta i przechodnie mniej obciążają kartę
-ru машины и прохожие меньше нагружают карту
-uk машини й перехожі менше навантажують карту
-tr arabalar ve insanlar kartı daha az yoruyor
-nl auto's en voetgangers kosten de kaart minder
-ja 車や人の描画負荷を軽減
-ko 차량과 사람의 카드 부담 감소
-zh 车辆和行人占用显卡更少
 
 # --- Tabs and sidebar ---------------------------------------------------------------------------
 

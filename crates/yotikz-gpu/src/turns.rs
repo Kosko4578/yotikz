@@ -96,10 +96,18 @@ pub(crate) enum Way {
     /// The samplers with the title's first LOD bias alone, as up to v4.4.2
     /// ([`crate::sampler::turn`]): coarser textures.
     FirstBias = 25,
+    /// Five, six or seven of the title's recording threads in a frame, where
+    /// more are made ([`crate::recorders`]); the picture is the same.
+    Recorders5 = 26,
+    Recorders6 = 27,
+    Recorders7 = 28,
 }
 
-const WAYS: [(&str, Way); 26] = [
+const WAYS: [(&str, Way); 29] = [
     ("firstbias", Way::FirstBias),
+    ("rec5", Way::Recorders5),
+    ("rec6", Way::Recorders6),
+    ("rec7", Way::Recorders7),
     ("precise", Way::Precise),
     ("nouav", Way::NoUnordered),
     ("noglobal", Way::NoGlobal),

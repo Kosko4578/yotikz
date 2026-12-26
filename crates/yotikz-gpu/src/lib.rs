@@ -73,6 +73,7 @@ pub mod copyback;
 mod constcheck;
 #[cfg(feature = "diagnostics")]
 pub mod passrec;
+mod cores;
 #[cfg(feature = "diagnostics")]
 mod copystat;
 pub mod descriptor;
@@ -103,6 +104,7 @@ pub mod query;
 pub mod queue;
 mod queues;
 mod submitter;
+pub mod recorders;
 mod tape;
 pub mod reflex;
 pub mod streamline;

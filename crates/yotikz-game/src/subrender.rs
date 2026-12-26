@@ -172,6 +172,11 @@ pub struct Subrender {
     pub run_phases: usize,
     /// `mov [count], 5`: the immediate is the instruction's last four bytes.
     pub count: Site,
+    /// The two places in it that read the count for one batch: `mov edx,
+    /// [count]` (the threads its per-thread budget is shared by) and `mov
+    /// eax, [count]` (the threads it wakes, and waits for at the end). The
+    /// displacement is the instruction's last four bytes.
+    pub count_reads: [Site; 2],
     /// In `frame_subrender_worker_main`, `mov byte [rax + flag], 1` with the
     /// thread's number in sil and its TLS block in rax; rsi is not read
     /// again.
@@ -237,6 +242,10 @@ pub(crate) const SUBRENDER: Subrender = Subrender {
     dirty_words: DIRTY_TABLE,
     run_phases: 0x43C_38A0,
     count: Site { rva: 0x43C_38DC, old: &[0xC7, 0x05, 0x7A, 0x9D, 0x87, 0x05, 0x05, 0x00, 0x00, 0x00] },
+    count_reads: [
+        Site { rva: 0x43C_3A29, old: &[0x8B, 0x15, 0x31, 0x9C, 0x87, 0x05] },
+        Site { rva: 0x43C_405C, old: &[0x8B, 0x05, 0xFE, 0x95, 0x87, 0x05] },
+    ],
     index_store: Site { rva: 0x43C_41DB, old: &[0xC6, 0x80, 0x10, 0x11, 0x00, 0x00, 0x01] },
     tag_index: Site { rva: 0x3_7A5D, old: &[0x44, 0x0F, 0xB6, 0x90, 0x94, 0x12, 0x00, 0x00] },
     rank_bounds: [

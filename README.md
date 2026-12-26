@@ -19,7 +19,14 @@ comes with its own launcher: unpack it, start it, press PLAY.
 **This repository contains no game files, code or assets.** You need your own copy of the
 game. Yotikz is not affiliated with or endorsed by the game's developer or publisher.
 
-## What's new in v4.4.3
+## What's new in v4.5
+
+- **Fits your processor:** where the processor holds the game back, Yotikz compares a few ways of sharing out its
+  work while you play, and keeps another one only if your own frames come out faster. The picture is the same.
+- **Less housekeeping** on those PCs: once a second, not every few frames.
+- **A log that says why it is slow:** `logs\play.log` now says what keeps the processor busy. It stays on your PC.
+
+## What was new in v4.4.3
 
 - **Automatic settings for everyone:** this update puts in, once, the settings made for your graphics card and your
   screen, also over those of an earlier version. Your tastes stay (frame rate, frame generation, upscaler, blur),

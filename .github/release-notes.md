@@ -1,20 +1,40 @@
 <p align="center"><img src="https://raw.githubusercontent.com/Kosko4578/yotikz/main/.github/logo.png" alt="Yotikz" width="110"></p>
 
-**v4.4.3: the automatic settings, made for your PC, are put in for everyone, and textures are sharper.
-Everything of v4.4.2 is in it.**
+**v4.5: Yotikz finds by itself how to share the work of your processor. The picture is the same.
+Everything of v4.4.3 is in it.**
 
 **Download** `yotikz-<version>-windows-x64.zip`, unpack it anywhere, start `Yotikz.exe` and
 press PLAY. You need your own copy of the game. The first start prepares the game's shaders
 (15 to 30 minutes, the progress at the top of the screen); later starts take under a minute.
 
-**Updating:** open the launcher's **Update** tab and click **Update to 4.4.3**.
+**Updating:** open the launcher's **Update** tab and click **Update to 4.5**.
 
 - From v4.2 or newer, the update goes into the same folder: nothing else to do.
 - From v4.1.1 or older, the old launcher puts it into a new folder beside the old one: answer **Yes**
   when it offers to bring everything over. The earlier version is then deleted, once your saves have
   been read again in the new one. Make your desktop shortcut again, this once.
 
-## New in v4.4.3
+## New in v4.5
+
+- **Fits your processor:** on some PCs the processor holds the game back, not the graphics card. While you play in
+  town, Yotikz now compares a few ways of sharing out the processor's work, for a few seconds each, and keeps
+  another one only if your own frames come out faster, twice in a row. Where the graphics card is the limit, as on
+  our RTX 4060, nothing changes. We do not know yet how much it gives on other PCs: `logs\play.log` says what was
+  found, in the lines "recording threads".
+- **Less housekeeping:** where the processor is the limit, Yotikz cleared away what is no longer used every few
+  frames. Once a second is enough.
+- **A log that says why it is slow:** every 30 seconds, `logs\play.log` now says what keeps the processor busy: the
+  game's own threads, and other programs that take a good part of it. It also names the processor, a few Windows
+  settings that weigh on it, and the libraries other programs put into the game (overlays). It takes about three
+  thousandths of a second each time, beside the game. The log stays on your PC: nothing is sent. Look through it
+  before you post it.
+
+**Slow on your PC, though the graphics card is not at 100 %?** Play five minutes in town with this version, close the
+game, and send us `logs\play.log`.
+
+Nothing is prepared again after updating from v4.4 or newer.
+
+# From v4.4.3
 
 - **Automatic settings for everyone:** players with settings from earlier versions got much better frame rates or a
   finer picture with the **Automatic settings** button, and had to find it. This update puts them in for you, once,
