@@ -33,6 +33,11 @@ static SENT: [Tally<2>; NAMES.len()] = [const { Tally::new() }; NAMES.len()];
 pub(crate) fn sent(by: By, bytes: u64) {
     SENT[by as usize].add(0, 1);
     SENT[by as usize].add(1, bytes);
+    match by {
+        By::Pieces => crate::submitzones::came(crate::submitzones::Came::Pieces, bytes),
+        By::Textures => crate::submitzones::came(crate::submitzones::Came::Textures, bytes),
+        _ => {}
+    }
 }
 
 /// The line, over `frames` frames.

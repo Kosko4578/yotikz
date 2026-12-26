@@ -100,7 +100,7 @@ mod alike;
 pub mod amd;
 mod bitcode;
 pub(crate) mod by_hash;
-pub use by_hash::{code_key, rules_for, windowed};
+pub use by_hash::{code_key, rules_for, set_host_vendor, travels_in_pairs, windowed};
 pub mod sites;
 mod container;
 mod counted;
@@ -350,6 +350,28 @@ pub fn translate_quad_masked(container: &[u8]) -> Result<HostShader, ShaderError
     lower::with_quad_mask(|| translate(container))
 }
 
+/// [`translate`] of a mesh or pixel program's container, as the variant that hands the 16-bit
+/// values between them over two to a scalar (`lower::with_paired_halves`): the two variants
+/// only go with each other. Without such values it is the program's plain translation.
+pub fn translate_paired(container: &[u8]) -> Result<HostShader, ShaderError> {
+    lower::with_paired_halves(|| translate(container))
+}
+
+/// Whether every input of the pixel program `ps` that a mesh program gives is an output of `ms` of
+/// the same name, register, type and columns (translations' containers): a host takes two that
+/// are not without a word.
+pub fn signatures_agree(ms: &[u8], ps: &[u8]) -> bool {
+    let part = |container, name| -> Option<Vec<container::SigElement>> {
+        signature(Container::parse(container).ok()?.part(name)?.data).ok()
+    };
+    let (Some(outputs), Some(inputs)) = (part(ms, FourCC::OSG1), part(ps, FourCC::ISG1)) else { return false };
+    inputs.iter().filter(|i| i.kind == 0).all(|i| {
+        outputs.iter().any(|o| {
+            (&o.name, o.index, o.kind, o.comp, o.row, o.col) == (&i.name, i.index, i.kind, i.comp, i.row, i.col) && o.cols >= i.cols
+        })
+    })
+}
+
 /// The pixel stage of the quad mask variant of a pipeline that has none (depth or
 /// stencil only): it reads the position the first stage writes (`first`, its
 /// translation's container, at the same row of its signature), kills the pixels
@@ -517,16 +539,33 @@ pub fn emit(
     res: &resource::Resources,
 ) -> Result<HostShader, ShaderError> {
     let _zone = yotikz_tracy::zone!("shader: emit");
-    ir::with_gone(by_hash::stripped_gone(c), || {
-        match emit_forms(c, native, p, st, io, res) {
-            // A descriptor only measured: once more with eight-dword loads taken for 2D
-            // images ([`lower::with_measured_descriptors`]).
-            Err(ShaderError::Unsupported { what, .. }) if what == lower::ONLY_DATA => {
-                lower::with_measured_descriptors(|| emit_forms(c, native, p, st, io, res))
+    let make = || {
+        ir::with_gone(by_hash::stripped_gone(c), || {
+            match emit_forms(c, native, p, st, io, res) {
+                // A descriptor only measured: once more with eight-dword loads taken for 2D
+                // images ([`lower::with_measured_descriptors`]).
+                Err(ShaderError::Unsupported { what, .. }) if what == lower::ONLY_DATA => {
+                    lower::with_measured_descriptors(|| emit_forms(c, native, p, st, io, res))
+                }
+                r => r,
             }
-            r => r,
+        })
+    };
+    match make() {
+        // On a host with waves of 64 (an AMD card), a program that needs every lane of its wave
+        // where not every lane runs: as for a host of waves of 32, whose other forms
+        // ([`emit_forms`]) give it that. Without it four programs were left out on an RX 9060 XT
+        // (2026-12-26), two of them the volumetric fog's.
+        Err(ShaderError::Unsupported { what, .. })
+            if native.stage == HwStage::Cs
+                && native.wave64
+                && lower::needs_every_lane(what)
+                && lower::host_uses_wave64() =>
+        {
+            lower::with_half_waves(make)
         }
-    })
+        r => r,
+    }
 }
 
 /// [`emit`]: the forms tried.
@@ -1162,4 +1201,43 @@ fn signature(part: &[u8]) -> Result<Vec<container::SigElement>, ShaderError> {
         });
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod paired_tests {
+    use super::container::SigElement;
+    use super::{shader::Shader, signatures_agree};
+
+    fn element(name: &str, comp: u8, row: u32, col: u8, cols: u8) -> SigElement {
+        SigElement { name: name.into(), index: 0, kind: 0, comp, interp: 0, row: Some(row), col, cols, usage: 0, half: false }
+    }
+
+    fn container(elements: Vec<SigElement>, input: bool) -> Vec<u8> {
+        let mut s = Shader::new(input);
+        if input { s.inputs = elements } else { s.outputs = elements }
+        let b = s.entry;
+        s.m.terminate(b, super::bitcode::Term::Ret);
+        s.finish()
+    }
+
+    /// What two programs hand over must match in place, type and columns; one may give more.
+    #[test]
+    fn a_pair_runs_only_where_its_programs_agree() {
+        let gives = container(vec![element("COLOR", 5, 0, 0, 2), element("TEXCOORD", 9, 1, 0, 4)], false);
+        let takes = |e: Vec<SigElement>| signatures_agree(&gives, &container(e, true));
+        assert!(takes(vec![element("COLOR", 5, 0, 0, 2)]));
+        assert!(takes(vec![element("COLOR", 5, 0, 0, 1), element("TEXCOORD", 9, 1, 0, 2)]));
+        assert!(!takes(vec![element("COLOR", 9, 0, 0, 2)]), "whole floats taken from pairs");
+        assert!(!takes(vec![element("COLOR", 5, 2, 0, 2)]), "another register");
+        assert!(!takes(vec![element("TEXCOORD", 9, 1, 0, 4), element("NORMAL", 9, 2, 0, 3)]), "one nobody gives");
+        assert!(!signatures_agree(&[], &gives));
+    }
+
+    #[test]
+    fn a_pair_is_listed_once() {
+        let mut all = super::by_hash::PAIRED.to_vec();
+        all.sort_unstable();
+        all.dedup();
+        assert_eq!(all.len(), super::by_hash::PAIRED.len());
+    }
 }

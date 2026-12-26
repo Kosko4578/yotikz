@@ -1503,8 +1503,8 @@ pub(crate) fn let_go_idle() {
     for shadow in gone {
         LET_GO[0].fetch_add(1, Ordering::Relaxed);
         LET_GO[1].fetch_add(shadow.len, Ordering::Relaxed);
-        // Nothing runs now and nothing names it: freed at once unless a
-        // submission is running after all.
+        // Nothing names it: freed once the submissions running now have
+        // finished.
         crate::host::retire(shadow);
     }
 }

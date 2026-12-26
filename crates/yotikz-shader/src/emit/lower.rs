@@ -2263,6 +2263,39 @@ thread_local! {
     static LANE_PAIRS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// See [`with_quad_mask`].
     static QUAD_MASK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// See [`with_paired_halves`].
+    static PAIRED_HALVES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f` with mesh and pixel programs lowered as their paired-halves variant
+/// ([`super::translate_paired`]): the 16-bit values between them travel two to a scalar, as
+/// the console packs them, where the plain translation widens each to a float of its own. A
+/// host card keeps room for a mesh group's outputs by their scalars: fewer of them, more
+/// groups at once. The pixel program takes each pair at the triangle's vertices and
+/// interpolates its halves itself, with the barycentrics of the mode it asked for.
+pub(super) fn with_paired_halves<R>(f: impl FnOnce() -> R) -> R {
+    let was = PAIRED_HALVES.replace(true);
+    let r = f();
+    PAIRED_HALVES.set(was);
+    r
+}
+
+/// Whether element `e` travels in pairs in the variant ([`with_paired_halves`]). Told from the
+/// element alone, so that the program that writes it and the one that reads it agree.
+fn travels_paired(e: &SigElement) -> bool {
+    static ASKED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    // `YOTIKZ_PAIR_HALVES`: every program as the variant, to write them out and compare.
+    let asked = || *ASKED.get_or_init(|| std::env::var_os("YOTIKZ_PAIR_HALVES").is_some());
+    (PAIRED_HALVES.get() || asked()) && e.half && e.kind == 0 && e.comp == 9 && e.row.is_some()
+}
+
+/// The elements as the variant declares them: a constant uint for every two halves.
+fn declare_pairs(elements: &mut [SigElement]) {
+    for e in elements.iter_mut().filter(|e| travels_paired(e)) {
+        e.comp = 5;
+        e.cols = e.cols.div_ceil(2);
+        e.interp = 1;
+    }
 }
 
 /// Runs `f` with pixel programs lowered as their quad mask variant
@@ -2331,7 +2364,26 @@ pub fn host_uses_wave32() -> bool {
     if LANE_PAIRS.get() {
         return false;
     }
-    HOST_MAX_WAVE.load(std::sync::atomic::Ordering::Relaxed) == 32
+    HALF_WAVES.get() || HOST_MAX_WAVE.load(std::sync::atomic::Ordering::Relaxed) == 32
+}
+
+thread_local! {
+    /// [`with_half_waves`].
+    static HALF_WAVES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether the host runs a console wave of 64 as one of its own (an AMD card): each such card
+/// runs waves of 32 too.
+pub(super) fn host_uses_wave64() -> bool {
+    !host_uses_wave32() && HOST_MAX_WAVE.load(std::sync::atomic::Ordering::Relaxed) >= 64
+}
+
+/// `f`, its lowerings made as for a host whose widest wave is 32 lanes.
+pub(super) fn with_half_waves<R>(f: impl FnOnce() -> R) -> R {
+    let was = HALF_WAVES.replace(true);
+    let made = f();
+    HALF_WAVES.set(was);
+    made
 }
 
 pub(super) fn reads_mask_as_data(st: &Structured, i: &Inst) -> bool {
@@ -3727,6 +3779,10 @@ impl<'a> Lower<'a> {
         let root_uavs = self.s.root_uavs.iter().map(|r| r.0).collect();
         let cmp_samplers = self.s.cmp_samplers;
         let wave_size = self.s.wave_size;
+        declare_pairs(&mut self.s.inputs);
+        if self.s.mesh.is_some() {
+            declare_pairs(&mut self.s.outputs);
+        }
         let dxil = {
             let _zone = yotikz_tracy::zone!("shader: write DXIL");
             self.s.finish()
@@ -12569,6 +12625,9 @@ impl<'a> Lower<'a> {
         let (id, col) = self
             .find_input(row, ch)
             .ok_or("an input the signature lacks")?;
+        if travels_paired(&self.s.inputs[id]) {
+            return self.eval_paired(id, col, eval);
+        }
         let mode = match eval {
             Eval::Mode(mode) => mode,
             Eval::Weights { .. } => 1,
@@ -12598,6 +12657,65 @@ impl<'a> Lower<'a> {
         }
         let acc = acc.ok_or("an interpolation")?;
         Ok(self.as_int(acc))
+    }
+
+    /// [`Self::eval_channel`] of a half that travels with another ([`with_paired_halves`]).
+    fn eval_paired(&mut self, id: usize, col: u8, eval: Eval) -> Result<V, Why> {
+        let (p0, i, j) = match eval {
+            Eval::Mode(1) => (true, None, None),
+            Eval::Mode(mode) => {
+                let kind = BARYCENTRICS
+                    .into_iter()
+                    .find(|&k| interp_mode(k) == Some(mode))
+                    .ok_or("a pair of halves in this interpolation mode")?;
+                let mut ij = [None; 2];
+                for (index, w) in ij.iter_mut().enumerate() {
+                    let x = match self.barycentric(kind, index as u8) {
+                        Val::I32(x) => x,
+                        Val::Missing(w) => return Err(w),
+                        Val::Bit(_) => unreachable!(),
+                    };
+                    *w = Some(self.as_float(x));
+                }
+                (true, ij[0], ij[1])
+            }
+            Eval::Weights { p0, i, j } => (p0, i, j),
+        };
+        let v0 = self.paired_input(id, col, 0);
+        let c = self.cur;
+        let mut acc = p0.then_some(v0);
+        for (k, w) in [(1, i), (2, j)] {
+            let Some(w) = w else { continue };
+            let vk = self.paired_input(id, col, k);
+            let d = self.s.m.bin(c, Bin::Sub, vk, v0);
+            acc = Some(match acc {
+                Some(a) => self.fmad(w, d, a),
+                None => self.s.m.bin(c, Bin::Mul, w, d),
+            });
+        }
+        let acc = acc.ok_or("an interpolation")?;
+        Ok(self.as_int(acc))
+    }
+
+    /// Half `col` of paired input element `id` at vertex `k`, as a float.
+    fn paired_input(&mut self, id: usize, col: u8, k: u8) -> V {
+        self.s.inputs[id].usage |= 1 << (col / 2);
+        self.s.flags |= flags::BARYCENTRICS;
+        let entry = self.s.entry;
+        let args = [
+            self.s.m.i32(id as u32),
+            self.s.m.i32(0),
+            self.s.m.i8(col / 2),
+            self.s.m.i8(k),
+        ];
+        let i32t = self.s.t.i32;
+        let mut x = self.s.op(entry, "attributeAtVertex.i32", Attr::ReadNone, i32t, 137, &args);
+        if col % 2 == 1 {
+            let k16 = self.s.m.i32(16);
+            x = self.s.m.bin(entry, Bin::LShr, x, k16);
+        }
+        let f32t = self.s.t.f32;
+        self.s.op(entry, "legacyF16ToF32", Attr::ReadNone, f32t, 131, &[x])
     }
 
     /// Vertex `k` (0 the provoking vertex, as `barycentric` orders them)
@@ -14144,6 +14262,30 @@ impl<'a> Lower<'a> {
         {
             return Err("a 16-bit output the stage data does not mark");
         }
+        // (element, scalar, its low half's value and whether that is the value's high half, the
+        // same of its high half, none past the element's end)
+        type Half = (Value, bool);
+        let mut pairs: Vec<(usize, u8, Half, Option<Half>)> = Vec::new();
+        if mesh && !primitive {
+            let halves = |id: usize, col: u8| stores.iter().find(|s| s.0 == id && s.1 == col).and_then(|s| Some((s.2, s.3?)));
+            for &(id, col, value, half) in &stores {
+                let e = &self.s.outputs[id];
+                if !travels_paired(e) {
+                    continue;
+                }
+                let high = half.ok_or("a 16-bit output the stage data does not mark")?;
+                if col % 2 == 1 {
+                    halves(id, col - 1).ok_or("a half exported without the one before it")?;
+                    continue;
+                }
+                let next = halves(id, col + 1);
+                if next.is_none() && col + 1 < e.cols {
+                    return Err("a half exported without the one after it");
+                }
+                pairs.push((id, col / 2, (value, high), next));
+            }
+            stores.retain(|s| !travels_paired(&self.s.outputs[s.0]));
+        }
         // A mesh lane writes its own vertex or primitive, where it exports.
         let at = if mesh {
             let flat = self.mesh_thread();
@@ -14176,6 +14318,34 @@ impl<'a> Lower<'a> {
             (true, false) => ("storeVertexOutput", 171),
             (true, true) => ("storePrimitiveOutput", 172),
         };
+        for (id, col, low, high) in pairs {
+            let c = self.cur;
+            let k16 = self.s.m.i32(16);
+            let x = if high == Some((low.0, true)) && !low.1 {
+                // both halves of the dword the program made
+                self.i32_of(low.0)?
+            } else {
+                let mut x = self.i32_of(low.0)?;
+                if low.1 {
+                    x = self.s.m.bin(c, Bin::LShr, x, k16);
+                }
+                if let Some((value, of_high)) = high {
+                    let mut y = self.i32_of(value)?;
+                    if of_high {
+                        y = self.s.m.bin(c, Bin::LShr, y, k16);
+                    }
+                    let mask = self.s.m.i32(0xffff);
+                    x = self.s.m.bin(c, Bin::And, x, mask);
+                    y = self.s.m.bin(c, Bin::Shl, y, k16);
+                    x = self.s.m.bin(c, Bin::Or, x, y);
+                }
+                x
+            };
+            self.s.outputs[id].usage |= 1 << col;
+            let args = [self.s.m.i32(id as u32), self.s.m.i32(0), self.s.m.i8(col), x, self.mesh_thread()];
+            let void = self.s.t.void;
+            self.s.op(self.cur, "storeVertexOutput.i32", Attr::NoUnwind, void, 171, &args);
+        }
         for (id, col, value, half) in stores {
             let mut x = self.i32_of(value)?;
             if let Some(high) = half {
@@ -14837,6 +15007,16 @@ impl<'a> Lower<'a> {
 
 /// The DXIL interpolation mode of a kind of barycentrics (none for the
 /// pull model).
+/// The barycentrics with a host interpolation mode ([`interp_mode`]).
+const BARYCENTRICS: [Barycentric; 6] = [
+    Barycentric::PerspectiveCenter,
+    Barycentric::PerspectiveCentroid,
+    Barycentric::PerspectiveSample,
+    Barycentric::LinearCenter,
+    Barycentric::LinearCentroid,
+    Barycentric::LinearSample,
+];
+
 fn interp_mode(kind: Barycentric) -> Option<u8> {
     Some(match kind {
         Barycentric::PerspectiveCenter => 2,

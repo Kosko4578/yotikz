@@ -508,8 +508,9 @@ struct Mips {
 
 static MIPS: Mutex<Option<Mips>> = Mutex::new(None);
 
+#[track_caller]
 fn with_mips<R>(f: impl FnOnce(&mut Mips) -> R) -> R {
-    let mut g = MIPS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut g = crate::contention::held(&MIPS, crate::contention::MIPS);
     f(g.get_or_insert_with(Mips::default))
 }
 
@@ -1974,10 +1975,18 @@ pub(crate) fn emptied_line() -> String {
 /// The store's look at the card's memory once a submission
 /// (`Host::mips_send`).
 pub(crate) fn submission() {
-    with_mips(|m| {
-        m.store.trim();
-        empty_a_heap(m);
-    });
+    // Another thread has the handles: the look is at the next submission (a
+    // frame in town has ten). Driving (2026-12-26) the submission waited up
+    // to 23.6 ms here for the threads that read levels in; of the 17 stretches
+    // of 5 s where this step took 3 ms or more at once, 11 were that wait.
+    let mut g = match MIPS.try_lock() {
+        Ok(g) => g,
+        Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return,
+    };
+    let m = g.get_or_insert_with(Mips::default);
+    m.store.trim();
+    empty_a_heap(m);
 }
 
 /// Diagnostics builds with `YOTIKZ_KEPT_CHECK=1` (read once): a change

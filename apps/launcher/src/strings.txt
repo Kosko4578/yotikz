@@ -4,65 +4,155 @@
 
 # --- What is new (intro.rs) -----------------------------------------------------------------------
 
-= A sharper picture
-fr Une image plus nette
-de Ein schärferes Bild
-es Una imagen más nítida
-it Un'immagine più nitida
-pt Uma imagem mais nítida
-pl Ostrzejszy obraz
-ru Более чёткая картинка
-uk Чіткіша картинка
-tr Daha net görüntü
-nl Een scherper beeld
-ja より鮮明な映像
-ko 더 선명한 화면
-zh 更清晰的画面
+= Better on AMD cards
+fr Mieux sur les cartes AMD
+de Besser auf AMD-Karten
+es Mejor en tarjetas AMD
+it Meglio sulle schede AMD
+pt Melhor em placas AMD
+pl Lepiej na kartach AMD
+ru Лучше на картах AMD
+uk Краще на картах AMD
+tr AMD kartlarda daha iyi
+nl Beter op AMD-kaarten
+ja AMD カードで改善
+ko AMD 카드에서 개선
+zh AMD 显卡表现更好
 
-= rebuilt at your screen's own size, with less grain
-fr refaite à la taille de votre écran, avec moins de grain
-de in der Größe deines Bildschirms, mit weniger Rauschen
-es a la resolución de tu pantalla y con menos grano
-it alla risoluzione del tuo schermo, con meno grana
-pt na resolução da sua tela, com menos granulação
-pl w rozdzielczości twojego ekranu, z mniejszym ziarnem
-ru в разрешении вашего экрана, с меньшим зерном
-uk у роздільній здатності вашого екрана, з меншим зерном
-tr ekranınızın kendi boyutunda, daha az grenli
-nl op het formaat van je scherm, met minder ruis
-ja 画面と同じ解像度で、ざらつきも少なく
-ko 화면과 같은 해상도로, 노이즈는 더 적게
-zh 按屏幕原生分辨率重建，颗粒更少
+= the fog is back, and the picture is drawn larger
+fr le brouillard est revenu, l'image est dessinée plus grande
+de der Nebel ist zurück, das Bild wird größer gezeichnet
+es vuelve la niebla y la imagen se dibuja más grande
+it torna la nebbia e l'immagine è disegnata più grande
+pt a névoa voltou e a imagem é desenhada maior
+pl mgła wróciła, a obraz jest rysowany większy
+ru туман вернулся, картинка рисуется крупнее
+uk туман повернувся, картинка малюється більшою
+tr sis geri geldi, görüntü daha büyük çiziliyor
+nl de mist is terug en het beeld wordt groter getekend
+ja 霧が戻り、映像をより大きく描画
+ko 안개가 돌아오고 화면을 더 크게 그림
+zh 雾效回归，画面以更大尺寸绘制
 
-= Settings that fit your PC
-fr Des réglages adaptés à votre PC
-de Einstellungen, die zu deinem PC passen
-es Ajustes a la medida de tu PC
-it Impostazioni adatte al tuo PC
-pt Configurações na medida do seu PC
-pl Ustawienia dopasowane do twojego PC
-ru Настройки, подходящие вашему ПК
-uk Налаштування, що пасують вашому ПК
-tr Bilgisayarınıza uyan ayarlar
-nl Instellingen die bij je pc passen
-ja PC に合った設定
-ko PC에 맞는 설정
-zh 适合你电脑的设置
+= Smoother in town
+fr Plus fluide en ville
+de Flüssiger in der Stadt
+es Más fluido en la ciudad
+it Più fluido in città
+pt Mais fluido na cidade
+pl Płynniej w mieście
+ru Плавнее в городе
+uk Плавніше в місті
+tr Şehirde daha akıcı
+nl Soepeler in de stad
+ja 街中がより滑らかに
+ko 도시에서 더 부드럽게
+zh 城市中更流畅
 
-= from its card's real speed, in the Settings tab
-fr d'après la vraie puissance de sa carte, onglet Paramètres
-de nach dem echten Tempo der Karte, im Reiter Einstellungen
-es según la potencia real de su tarjeta, en Ajustes
-it dalla vera potenza della scheda, nella scheda Impostazioni
-pt pela potência real da placa, na aba Configurações
-pl według prawdziwej szybkości karty, w zakładce Ustawienia
-ru по реальной скорости видеокарты, вкладка «Настройки»
-uk за реальною швидкістю відеокарти, вкладка «Налаштування»
-tr kartın gerçek hızına göre, Ayarlar sekmesinde
-nl naar de echte snelheid van de kaart, op het tabblad Instellingen
-ja カードの実際の速さから。設定タブで
-ko 그래픽 카드의 실제 성능에 맞춰, 설정 탭에서
-zh 依据显卡的实际性能，在“设置”标签页
+= the jerk every five seconds is gone
+fr la saccade toutes les cinq secondes a disparu
+de der Ruckler alle fünf Sekunden ist weg
+es adiós al tirón cada cinco segundos
+it sparito lo scatto ogni cinque secondi
+pt o tranco a cada cinco segundos sumiu
+pl zniknęło szarpnięcie co pięć sekund
+ru рывок каждые пять секунд исчез
+uk ривок кожні п'ять секунд зник
+tr her beş saniyedeki takılma gitti
+nl de hapering om de vijf seconden is weg
+ja 5 秒ごとの引っかかりを解消
+ko 5초마다 생기던 끊김이 사라짐
+zh 每五秒一次的卡顿已消除
+
+= More frames on NVIDIA cards
+fr Plus d'images sur les cartes NVIDIA
+de Mehr Bilder auf NVIDIA-Karten
+es Más fotogramas en tarjetas NVIDIA
+it Più fotogrammi sulle schede NVIDIA
+pt Mais quadros em placas NVIDIA
+pl Więcej klatek na kartach NVIDIA
+ru Больше кадров на картах NVIDIA
+uk Більше кадрів на картах NVIDIA
+tr NVIDIA kartlarda daha çok kare
+nl Meer beelden op NVIDIA-kaarten
+ja NVIDIA カードでフレーム増
+ko NVIDIA 카드에서 프레임 증가
+zh NVIDIA 显卡帧数更高
+
+= cars and people cost the card less
+fr voitures et passants coûtent moins à la carte
+de Autos und Passanten kosten die Karte weniger
+es coches y peatones cuestan menos a la tarjeta
+it auto e passanti pesano meno sulla scheda
+pt carros e pedestres pesam menos na placa
+pl auta i przechodnie mniej obciążają kartę
+ru машины и прохожие меньше нагружают карту
+uk машини й перехожі менше навантажують карту
+tr arabalar ve insanlar kartı daha az yoruyor
+nl auto's en voetgangers kosten de kaart minder
+ja 車や人の描画負荷を軽減
+ko 차량과 사람의 카드 부담 감소
+zh 车辆和行人占用显卡更少
+
+= Light that lets go
+fr Une lumière qui ne colle plus
+de Licht, das nicht haften bleibt
+es Luz que ya no se queda pegada
+it Luce che non resta attaccata
+pt Luz que não fica grudada
+pl Światło, które nie zostaje
+ru Свет больше не прилипает
+uk Світло більше не прилипає
+tr Yapışıp kalmayan ışık
+nl Licht dat niet blijft hangen
+ja 光が残らない
+ko 남지 않는 빛
+zh 光线不再残留
+
+= a lamp's glow no longer stays on clothes
+fr la lueur d'un lampadaire ne reste plus sur les habits
+de der Schein einer Laterne bleibt nicht mehr auf Kleidung
+es el brillo de una farola ya no queda en la ropa
+it il bagliore di un lampione non resta sui vestiti
+pt o brilho de um poste não fica mais na roupa
+pl blask latarni nie zostaje już na ubraniu
+ru отсвет фонаря больше не остаётся на одежде
+uk відблиск ліхтаря більше не лишається на одязі
+tr sokak lambasının ışığı giysilerde kalmıyor
+nl de gloed van een lantaarn blijft niet op kleding
+ja 街灯の光が服に残らなくなりました
+ko 가로등 빛이 옷에 남지 않음
+zh 路灯的光不再停留在衣服上
+
+= A word before heavy settings
+fr Un avertissement si c'est trop lourd
+de Hinweis bei zu hohen Einstellungen
+es Un aviso si los ajustes pesan demasiado
+it Un avviso se è troppo pesante
+pt Um aviso se estiver pesado demais
+pl Ostrzeżenie przed ciężkimi ustawieniami
+ru Предупреждение о тяжёлых настройках
+uk Попередження про важкі налаштування
+tr Ağır ayarlardan önce uyarı
+nl Een waarschuwing bij zware instellingen
+ja 重い設定の前にお知らせ
+ko 무거운 설정 전에 알림
+zh 设置过高时会提醒
+
+= before PLAY, if they are too much for your PC
+fr avant JOUER, si les réglages dépassent votre PC
+de vor SPIELEN, wenn sie deinen PC überfordern
+es antes de JUGAR, si son demasiado para tu PC
+it prima di GIOCA, se sono troppo per il tuo PC
+pt antes de JOGAR, se forem demais para o seu PC
+pl przed GRAJ, jeśli to za dużo dla twojego PC
+ru перед запуском, если они не по силам вашему ПК
+uk перед запуском, якщо вони заважкі для вашого ПК
+tr OYNA'dan önce, bilgisayarınıza fazlaysa
+nl vóór SPELEN, als ze te veel zijn voor je pc
+ja PC に負担が大きすぎる場合、開始前に表示
+ko PC에 너무 무거우면 시작 전에 알려 줌
+zh 若超出电脑能力，开始前会提示
 
 # --- Tabs and sidebar ---------------------------------------------------------------------------
 
@@ -714,6 +804,21 @@ nl De automatische instellingen gebruiken?\n\nZe zijn gemaakt voor deze pc ({0})
 ja 自動設定にしますか？\n\nこの PC（{0}）に合わせた設定です。レベル：{1}\n\nコンソール、フレームレート、出力解像度、選択したグラフィック設定が置き換わります。以前の設定は settings-before-automatic.ini として新しい設定の隣に残ります。セーブとキー設定は変わりません。
 ko 자동 설정을 적용할까요?\n\n이 PC({0})에 맞춘 설정입니다: 단계 {1}.\n\n콘솔, 프레임 속도, 출력 해상도, 직접 고른 그래픽 설정을 대신합니다. 이전 설정은 새 설정 옆에 settings-before-automatic.ini로 보관됩니다. 저장 데이터와 키는 바뀌지 않습니다.
 zh 使用自动设置吗？\n\n它是为这台电脑（{0}）定制的：档位 {1}。\n\n它会替换主机型号、帧率、输出分辨率以及你选择的画面设置。原来的设置会保留在新设置旁边的 settings-before-automatic.ini 中。你的存档和按键不会改变。
+
+= These settings are too heavy for this PC ({0}).\n\nThe game would run at about {1} frames a second in town. With the automatic settings, about {2}.\n\nPut the automatic settings in before it starts? With No, it starts with yours.
+fr Ces réglages sont trop lourds pour ce PC ({0}).\n\nLe jeu tournerait à environ {1} images par seconde en ville. Avec les réglages automatiques, environ {2}.\n\nMettre les réglages automatiques avant de lancer ? Avec Non, le jeu démarre avec les vôtres.
+de Diese Einstellungen sind zu hoch für diesen PC ({0}).\n\nDas Spiel würde in der Stadt mit etwa {1} Bildern pro Sekunde laufen. Mit den automatischen Einstellungen etwa {2}.\n\nVor dem Start die automatischen Einstellungen übernehmen? Mit Nein startet es mit deinen.
+es Estos ajustes son demasiado pesados para este PC ({0}).\n\nEl juego iría a unos {1} fotogramas por segundo en la ciudad. Con los ajustes automáticos, unos {2}.\n\n¿Poner los ajustes automáticos antes de empezar? Con No, empieza con los tuyos.
+it Queste impostazioni sono troppo pesanti per questo PC ({0}).\n\nIl gioco andrebbe a circa {1} fotogrammi al secondo in città. Con le impostazioni automatiche, circa {2}.\n\nApplicare le impostazioni automatiche prima dell'avvio? Con No, parte con le tue.
+pt Estas configurações são pesadas demais para este PC ({0}).\n\nO jogo rodaria a cerca de {1} quadros por segundo na cidade. Com as configurações automáticas, cerca de {2}.\n\nUsar as configurações automáticas antes de iniciar? Com Não, ele inicia com as suas.
+pl Te ustawienia są za ciężkie dla tego PC ({0}).\n\nGra działałaby w mieście z szybkością około {1} klatek na sekundę. Z ustawieniami automatycznymi około {2}.\n\nWprowadzić ustawienia automatyczne przed startem? Po wybraniu Nie gra ruszy z twoimi.
+ru Эти настройки слишком тяжёлые для этого ПК ({0}).\n\nВ городе игра шла бы примерно с {1} кадрами в секунду. С автоматическими настройками — около {2}.\n\nВключить автоматические настройки перед запуском? Если нет, игра запустится с вашими.
+uk Ці налаштування заважкі для цього ПК ({0}).\n\nУ місті гра йшла б приблизно з {1} кадрами на секунду. З автоматичними налаштуваннями — близько {2}.\n\nУвімкнути автоматичні налаштування перед запуском? Якщо ні, гра запуститься з вашими.
+tr Bu ayarlar bu bilgisayar için çok ağır ({0}).\n\nOyun şehirde saniyede yaklaşık {1} kare ile çalışır. Otomatik ayarlarla yaklaşık {2}.\n\nBaşlamadan önce otomatik ayarlar kullanılsın mı? Hayır derseniz sizinkilerle başlar.
+nl Deze instellingen zijn te zwaar voor deze pc ({0}).\n\nHet spel zou in de stad ongeveer {1} beelden per seconde halen. Met de automatische instellingen ongeveer {2}.\n\nDe automatische instellingen gebruiken voor de start? Met Nee start het met die van jou.
+ja この設定はこの PC（{0}）には重すぎます。\n\n街中では毎秒約 {1} フレームになります。自動設定なら約 {2} フレームです。\n\n起動前に自動設定にしますか？「いいえ」なら今の設定で起動します。
+ko 이 설정은 이 PC({0})에 너무 무겁습니다.\n\n도시에서 초당 약 {1}프레임으로 실행됩니다. 자동 설정으로는 약 {2}프레임입니다.\n\n시작하기 전에 자동 설정을 적용할까요? 아니요를 누르면 지금 설정으로 시작합니다.
+zh 这些设置对这台电脑（{0}）来说太高了。\n\n在城市里游戏大约只有每秒 {1} 帧。使用自动设置大约为 {2} 帧。\n\n启动前换成自动设置吗？选择“否”则按你的设置启动。
 
 = Automatic settings in place: they are used at the next PLAY.
 fr Réglages automatiques en place : ils servent dès le prochain lancement.
@@ -3667,6 +3772,21 @@ ja 新しいバージョンをダウンロードして検証し、同じフォ�
 ko 새 버전을 내려받아 확인하고 같은 폴더에서 이 버전과 바꾼 뒤 실행합니다. 바로 가기는 그대로 쓸 수 있습니다. 설정, 저장 파일, 준비된 셰이더는 옮기지 않으므로 바뀐 부분만 다시 준비됩니다. 새 버전이 실행되면 이전 버전의 파일은 삭제됩니다.
 zh 新版本会被下载、校验，在同一文件夹中替换当前版本，然后启动：你的快捷方式仍然有效。你的设置、存档和已准备的着色器都不会移动，因此只有更改过的部分会重新准备。新版本运行后，旧版本的文件会被删除。
 
+= Yotikz {0} is out: click here to update
+fr Yotikz {0} est sorti : cliquez ici pour mettre à jour
+de Yotikz {0} ist da: zum Aktualisieren hier klicken
+es Yotikz {0} ya está disponible: haz clic aquí para actualizar
+it Yotikz {0} è disponibile: fai clic qui per aggiornare
+pt Yotikz {0} já está disponível: clique aqui para atualizar
+pl Yotikz {0} jest dostępny: kliknij tutaj, aby zaktualizować
+ru Вышел Yotikz {0}: нажмите здесь, чтобы обновить
+uk Вийшов Yotikz {0}: натисніть тут, щоб оновити
+tr Yotikz {0} çıktı: güncellemek için buraya tıklayın
+nl Yotikz {0} is uit: klik hier om bij te werken
+ja Yotikz {0} が公開されました。ここをクリックしてアップデート
+ko Yotikz {0} 출시: 여기를 클릭하여 업데이트
+zh Yotikz {0} 已发布：点击此处更新
+
 = Update to {0}
 fr Mettre à jour vers {0}
 de Auf {0} aktualisieren
@@ -4401,123 +4521,3 @@ nl De eerdere versie is verwijderd: {0} MB vrijgemaakt. Je opslagen staan hier.
 ja 以前のバージョンを削除しました: {0} MB 空きました。セーブはここにあります。
 ko 이전 버전을 삭제했습니다: {0} MB 확보. 저장 데이터는 여기에 있습니다.
 zh 旧版本已删除：释放了 {0} MB。你的存档在这里。
-
-= Your saves, safe
-fr Vos parties à l'abri
-de Deine Spielstände, sicher bewahrt
-es Tus partidas, a salvo
-it Le tue partite al sicuro
-pt Seus saves protegidos
-pl Twoje zapisy są bezpieczne
-ru Сохранения под защитой
-uk Збереження під захистом
-tr Kayıtlarınız güvende
-nl Je saves zijn veilig
-ja セーブをしっかり保護
-ko 안전한 저장 데이터
-zh 存档更安全
-
-= a copy before each PLAY, go back in one click
-fr une copie avant chaque JOUER, retour en un clic
-de eine Kopie vor jedem SPIELEN, zurück mit einem Klick
-es una copia antes de cada JUGAR, vuelve con un clic
-it una copia prima di ogni GIOCA, indietro con un clic
-pt uma cópia antes de cada JOGAR, volte com um clique
-pl kopia przed każdym GRAJ, powrót jednym kliknięciem
-ru копия перед каждым запуском, возврат в один клик
-uk копія перед кожним запуском, повернення одним кліком
-tr her OYNA'dan önce bir kopya, tek tıkla geri dönüş
-nl een kopie voor elke SPELEN, met één klik terug
-ja 「プレイ」の前に毎回コピー、ワンクリックで戻せます
-ko 플레이할 때마다 사본 보관, 클릭 한 번으로 복원
-zh 每次开始前自动留一份副本，一键恢复
-
-= Several games in turn
-fr Plusieurs parties tour à tour
-de Mehrere Spiele abwechselnd
-es Varias partidas por turnos
-it Più partite a turno
-pt Vários jogos em alternância
-pl Kilka gier na zmianę
-ru Несколько игр по очереди
-uk Кілька ігор по черзі
-tr Sırayla birkaç oyun
-nl Meerdere spellen om de beurt
-ja 複数のゲームを切り替え
-ko 여러 게임을 번갈아
-zh 多个进度轮流玩
-
-= start a new one, yours stays in the Saves tab
-fr lancez-en une nouvelle, la vôtre reste dans l'onglet Sauvegardes
-de beginne ein neues, deines bleibt im Tab Spielstände
-es empieza una nueva, la tuya queda en la pestaña Partidas
-it iniziane una nuova, la tua resta nella scheda Salvataggi
-pt comece um novo, o seu fica na aba Saves
-pl zacznij nową, twoja zostaje w karcie Zapisy
-ru начните новую, ваша останется во вкладке «Сохранения»
-uk почніть нову, ваша лишиться у вкладці «Збереження»
-tr yenisine başlayın, sizinki Kayıtlar sekmesinde kalır
-nl begin een nieuw, het jouwe blijft in het tabblad Opslagen
-ja 新しく始めても、今のゲームは「セーブ」タブに残ります
-ko 새로 시작해도 기존 게임은 저장 데이터 탭에 남습니다
-zh 开始新的游戏，原来的保留在“存档”页
-
-= 4K as a Series S
-fr La 4K en Series S
-de 4K als Series S
-es 4K como Series S
-it 4K come Series S
-pt 4K como Series S
-pl 4K jako Series S
-ru 4K в режиме Series S
-uk 4K у режимі Series S
-tr Series S olarak 4K
-nl 4K als Series S
-ja Series S での 4K
-ko Series S로 4K
-zh Series S 模式的 4K
-
-= the game no longer crashes as it starts
-fr le jeu ne plante plus au démarrage
-de das Spiel stürzt beim Start nicht mehr ab
-es el juego ya no se cierra al arrancar
-it il gioco non si blocca più all'avvio
-pt o jogo não trava mais ao iniciar
-pl gra nie wyłącza się już przy starcie
-ru игра больше не вылетает при запуске
-uk гра більше не вилітає під час запуску
-tr oyun artık başlarken çökmüyor
-nl het spel crasht niet meer bij het starten
-ja 起動時にクラッシュしなくなりました
-ko 시작할 때 더 이상 충돌하지 않습니다
-zh 启动时不再崩溃
-
-= Your keys stay yours
-fr Vos touches restent les vôtres
-de Deine Tasten bleiben deine
-es Tus teclas siguen siendo tuyas
-it I tuoi tasti restano i tuoi
-pt Suas teclas continuam suas
-pl Twoje klawisze zostają twoje
-ru Ваши клавиши остаются вашими
-uk Ваші клавіші лишаються вашими
-tr Tuşlarınız sizin kalır
-nl Je toetsen blijven van jou
-ja キー設定はそのまま
-ko 내 키 설정은 그대로
-zh 你的按键设置保持不变
-
-= an import leaves the ones you set
-fr une importation ne remplace plus celles que vous avez réglées
-de ein Import ersetzt deine eigenen nicht mehr
-es importar ya no reemplaza las que configuraste
-it l'importazione non sostituisce più quelli impostati da te
-pt importar não substitui mais as que você definiu
-pl import nie zastępuje już tych, które ustawisz
-ru импорт больше не заменяет настроенные вами
-uk імпорт більше не замінює налаштовані вами
-tr içe aktarma, ayarladıklarınızı artık değiştirmez
-nl importeren vervangt de jouwe niet meer
-ja インポートしても、決めたキーは置き換わりません
-ko 가져오기를 해도 직접 정한 키는 바뀌지 않습니다
-zh 导入不再覆盖你设置的按键

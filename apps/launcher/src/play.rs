@@ -484,17 +484,17 @@ mod tests {
     }
 
     #[test]
-    fn an_amd_card_gets_its_own_waves() {
+    fn an_amd_card_gets_the_waves_of_32() {
         let l = layout();
         let wave = |o: &Options, amd: bool| {
             env(&l, o, amd).into_iter().find(|(k, _)| *k == "YOTIKZ_HOST_MAX_WAVE").map(|(_, v)| v.to_string_lossy().into_owned())
         };
         let o = Options::default();
-        assert_eq!(wave(&o, true), None, "AMD's own waves");
+        assert_eq!(wave(&o, true).as_deref(), Some("32"));
         assert!(env(&l, &o, true).iter().all(|(k, _)| *k != "YOTIKZ_D3D12_DRED"), "no device-removed data at a plain start");
-        let on = Options { amd_compatibility: true, ..o };
-        assert_eq!(wave(&on, true).as_deref(), Some("32"), "when asked for");
-        assert_eq!(wave(&on, false), None, "another card's own");
+        assert_eq!(wave(&o, false), None, "another card's own");
+        let off = Options { amd_compatibility: false, ..o };
+        assert_eq!(wave(&off, true), None, "AMD's own waves, when asked for");
     }
 
     #[test]

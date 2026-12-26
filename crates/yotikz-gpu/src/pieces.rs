@@ -285,9 +285,6 @@ struct State {
     /// A buffer object's piece.
     by_object: HashMap<usize, u64>,
     resting: VecDeque<(u64, Rest)>,
-    /// Copies waiting for the next submission, and their bytes.
-    copies: Vec<crate::host::CopyUp>,
-    bytes: u64,
     upload: Option<Upload>,
     next_id: u64,
     large_made: u64,
@@ -298,11 +295,31 @@ struct State {
 unsafe impl Send for State {}
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
+
+#[track_caller]
+fn state() -> crate::contention::Held<Option<State>> {
+    crate::contention::held(&STATE, crate::contention::PIECES)
+}
+
+/// Copies waiting for the next submission, and their bytes with those of the
+/// copies being read into upload memory.
+struct Waiting {
+    copies: Vec<crate::host::CopyUp>,
+    bytes: u64,
+}
+// SAFETY: D3D12 objects are free-threaded.
+unsafe impl Send for Waiting {}
+
+/// Apart from [`STATE`], so that a submission ([`take`]) waits for no thread
+/// that makes or releases pieces. (Driving, the waits for the table's lock, of
+/// all threads together, were 5 to 10 a frame of 0.1 to 0.4 ms each,
+/// 2026-12-26.) Taken after [`STATE`]'s lock where both are held.
+static WAITING: Mutex<Waiting> = Mutex::new(Waiting { copies: Vec::new(), bytes: 0 });
 /// Signalled when a submission took what waited.
 static DRAINED: Condvar = Condvar::new();
 
-fn state() -> std::sync::MutexGuard<'static, Option<State>> {
-    crate::contention::lock(&STATE, crate::contention::PIECES)
+fn waiting() -> std::sync::MutexGuard<'static, Waiting> {
+    WAITING.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// The host copy object of each slot (an own buffer's in each of its
@@ -809,11 +826,14 @@ fn go_up(address: u64, id: u64, system: usize, len: usize, at: u64) {
     let s = g.get_or_insert_with(State::default);
     let Some(to) = s.pieces.get(&address).filter(|p| p.id == id).and_then(|p| Some((s.buffers.get(&p.slot)?.resource.clone(), p.offset)))
     else {
-        s.bytes = s.bytes.saturating_sub(len as u64);
+        drop(g);
+        release_room(len as u64);
         return;
     };
     let (to, offset_in) = to;
-    s.copies.push(crate::host::CopyUp {
+    // (With the table's lock held: a piece released from here on rests until
+    // the submissions started by then have finished.)
+    waiting().copies.push(crate::host::CopyUp {
         class: crate::host::CopyClass::Pieces,
         to,
         from: buffer,
@@ -826,8 +846,8 @@ fn go_up(address: u64, id: u64, system: usize, len: usize, at: u64) {
 /// Waits, if upload bytes over the bound wait for a submission, until one
 /// took them (at most a second, counted); then counts `len` with them.
 fn wait_for_room(len: u64) {
-    let mut g = state();
-    let busy = |g: &Option<State>| g.as_ref().is_some_and(|s| s.bytes > 0 && s.bytes + len > MOST);
+    let mut g = waiting();
+    let busy = |w: &Waiting| w.bytes > 0 && w.bytes + len > MOST;
     if busy(&g) {
         add(WAITS, 1);
         let until = std::time::Instant::now() + std::time::Duration::from_secs(1);
@@ -840,25 +860,29 @@ fn wait_for_room(len: u64) {
             g = DRAINED.wait_timeout(g, left).unwrap_or_else(|e| e.into_inner()).0;
         }
     }
-    g.get_or_insert_with(State::default).bytes += len;
+    g.bytes += len;
 }
 
 fn release_room(len: u64) {
-    if let Some(s) = state().as_mut() {
-        s.bytes = s.bytes.saturating_sub(len);
-    }
+    let mut w = waiting();
+    w.bytes = w.bytes.saturating_sub(len);
 }
 
 /// The copies waiting for the submission about to start (`Host::pieces_send`,
 /// ahead of its lists).
 pub(crate) fn take() -> Vec<crate::host::CopyUp> {
-    let mut g = state();
-    let Some(s) = g.as_mut() else { return Vec::new() };
-    s.settle();
-    let copies = std::mem::take(&mut s.copies);
-    let had = s.bytes;
-    s.bytes = 0;
-    drop(g);
+    // What rested is free again, if no thread has the table: the next making
+    // sees to it as well, and this one waits for none.
+    if let Ok(mut g) = STATE.try_lock()
+        && let Some(s) = g.as_mut()
+    {
+        s.settle();
+    }
+    let mut w = waiting();
+    let copies = std::mem::take(&mut w.copies);
+    let had = w.bytes;
+    w.bytes = 0;
+    drop(w);
     if had != 0 {
         DRAINED.notify_all();
     }
@@ -1374,14 +1398,14 @@ pub(crate) fn report(frames: f64) {
     let c: [u64; COUNTS] = std::array::from_fn(|i| FRAME[i].swap(0, Relaxed));
     let per = |i: usize| c[i] as f64 / frames;
     let mb = |i: usize| c[i] as f64 / 1e6 / frames;
-    let (live, live_bytes, large, own, resting, waiting) = state().as_ref().map_or((0, 0, 0, 0, 0, 0), |s| {
+    let waiting = waiting().bytes;
+    let (live, live_bytes, large, own, resting) = state().as_ref().map_or((0, 0, 0, 0, 0), |s| {
         (
             s.pieces.len(),
             s.pieces.values().map(|p| p.len).sum::<u64>(),
             s.buffers.values().filter(|b| b.free.is_some()).count(),
             s.buffers.values().filter(|b| b.free.is_none()).count(),
             s.resting.len(),
-            s.bytes,
         )
     });
     tracing::debug!(
@@ -1536,5 +1560,21 @@ pub(crate) fn report(frames: f64) {
         for line in std::mem::take(&mut *OVER_NAMED.lock().unwrap_or_else(|e| e.into_inner())).iter() {
             tracing::debug!("  pieces, a buffer object made over bytes of a live piece: {line}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_submission_takes_the_copies_while_another_thread_has_the_table() {
+        let _table = STATE.lock().unwrap_or_else(|e| e.into_inner());
+        waiting().bytes = 5;
+        // (On a thread of its own: one that waits for the table would never end.)
+        let (done, taken) = std::sync::mpsc::channel();
+        std::thread::spawn(move || done.send(take().len()));
+        assert_eq!(taken.recv_timeout(std::time::Duration::from_secs(10)), Ok(0));
+        assert_eq!(waiting().bytes, 0);
     }
 }

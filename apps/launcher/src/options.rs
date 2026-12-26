@@ -63,7 +63,8 @@ pub struct Options {
     /// game's ray-traced effects are not drawn, for a card whose ray tracing stops answering.
     pub ray_tracing: bool,
     /// Whether an AMD card's shaders are made as for NVIDIA's, in waves of 32 lanes
-    /// (`YOTIKZ_HOST_MAX_WAVE`), not in AMD's own waves of up to 64.
+    /// (`YOTIKZ_HOST_MAX_WAVE`), not in AMD's own waves of up to 64. The forms every NVIDIA player
+    /// runs: with its own waves an RX 9060 XT drew no fog and stopped after 35 s in town (v4.3).
     pub amd_compatibility: bool,
     /// Whether the game's asynchronous compute runs on a queue of its own beside the graphics work
     /// (`YOTIKZ_ASYNC_COMPUTE`), with the five recording threads it has for that.
@@ -89,7 +90,7 @@ impl Default for Options {
             fast_math: 0,
             fullscreen: true,
             ray_tracing: true,
-            amd_compatibility: false,
+            amd_compatibility: true,
             async_compute: false,
             shader_wait_needed: false,
         }
@@ -165,10 +166,11 @@ fullscreen = on
 ; not drawn.
 ray_tracing = on
 
-; On an AMD graphics card: off makes the game's shaders in AMD's own waves (32 to 64 lanes); on
-; makes them as for an NVIDIA card (32 lanes at most), to try where AMD's driver crashes. A change
-; translates the shaders again once, at the next start. Other cards: no effect.
-amd_compatibility = off
+; On an AMD graphics card: on makes the game's shaders as for an NVIDIA card (waves of 32 lanes),
+; the most played with; off makes them in AMD's own waves (32 to 64 lanes), with which a card
+; stopped answering. A change translates the shaders again once, at the next start. Other cards:
+; no effect.
+amd_compatibility = on
 
 ; The game's asynchronous compute on a queue of its own beside the graphics work, with one
 ; recording thread less: on or off. Slower on an RTX 4060; not measured on AMD's cards.

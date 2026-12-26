@@ -801,6 +801,16 @@ impl Shader {
                 }
             }
         }
+        // Several of the group's lanes in one thread, for the programs that gain by it.
+        let lanes = super::by_hash::lanes_in_one(super::by_hash::current_hash());
+        if lanes > 1
+            && self.mesh.is_some()
+            && let Some([threads, 1, 1]) = self.threads
+            && self.m.weave(lanes, threads).is_ok()
+        {
+            self.threads = Some([threads / lanes as u32, 1, 1]);
+            self.m.optimise(passes);
+        }
         let mut resources = None;
         let mut bindings = Vec::new();
         let i32c = |s: &mut Self, v: u32| {

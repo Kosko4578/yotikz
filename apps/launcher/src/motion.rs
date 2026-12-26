@@ -17,6 +17,7 @@ pub const TOAST_OPEN_MS: f32 = 460.0;
 pub const TOAST_CLOSE_MS: f32 = 320.0;
 const TOAST_STAYS: Duration = Duration::from_millis(4200);
 const TOAST_STAYS_WARN: Duration = Duration::from_secs(8);
+const TOAST_STAYS_UPDATE: Duration = Duration::from_secs(20);
 
 /// Text in a place, what it was, and since when it is what it is.
 struct Seen {
@@ -140,7 +141,11 @@ pub fn toast() -> Option<(String, Note, f32, f32)> {
     TOAST.with(|t| {
         let mut held = t.borrow_mut();
         let toast = held.as_mut()?;
-        let stays = if toast.kind == Note::Warn { TOAST_STAYS_WARN } else { TOAST_STAYS };
+        let stays = match toast.kind {
+            Note::Warn => TOAST_STAYS_WARN,
+            Note::Update => TOAST_STAYS_UPDATE,
+            Note::Done | Note::Info => TOAST_STAYS,
+        };
         if toast.closing.is_none() && toast.since.elapsed() >= stays {
             toast.closing = Some(Instant::now());
         }

@@ -1,20 +1,55 @@
 <p align="center"><img src="https://raw.githubusercontent.com/Kosko4578/yotikz/main/.github/logo.png" alt="Yotikz" width="110"></p>
 
-**v4.3: a sharper picture, made at your screen's own size, more frames on NVIDIA cards, settings that fit
-your PC, and your saves kept and loaded in a click.**
+**v4.4: smoother in town, more frames on NVIDIA cards, and AMD cards put right: the fog is drawn again,
+the picture is larger, the shaders are the most tried ones.**
 
 **Download** `yotikz-<version>-windows-x64.zip`, unpack it anywhere, start `Yotikz.exe` and
 press PLAY. You need your own copy of the game. The first start prepares the game's shaders
 (15 to 30 minutes, the progress at the top of the screen); later starts take under a minute.
 
-**Updating:** open the launcher's **Update** tab and click **Update to 4.3**.
+**Updating:** open the launcher's **Update** tab and click **Update to 4.4**.
 
-- From v4.2, the update goes into the same folder: nothing else to do.
+- From v4.2 or newer, the update goes into the same folder: nothing else to do.
 - From v4.1.1 or older, the old launcher puts it into a new folder beside the old one: answer **Yes**
   when it offers to bring everything over. The earlier version is then deleted, once your saves have
   been read again in the new one. Make your desktop shortcut again, this once.
 
-## New in v4.3
+## New in v4.4
+
+- **Smoother in town:** about every five seconds, Yotikz made the game wait until the graphics card had
+  finished everything, to clear away what was no longer used: a small jerk, again and again. It clears
+  away without that wait now. The drawing also no longer waits for the threads that load textures.
+  Jerks can remain where a lot loads at once.
+- **More frames on NVIDIA cards:** the shaders that shape cars, people, cables and shadows were rewritten
+  for these cards, to draw the same thing in less time. In town on our RTX 4060, old and new by turns
+  within one run: 1.1 to 1.8 ms less a frame, one to two frames a second.
+- **Light that lets go:** at night, the glow of a street lamp, or a shadow, stayed on a character's
+  clothes for some seconds after they had walked away. The game's soft light now forgets sooner on
+  what moves; what stands still keeps its calm.
+- **AMD cards put right:**
+  - **The fog is back.** Since v4.2, four shaders were left out on AMD cards, two of them the game's
+    fog. That was our mistake.
+  - **Back to the shaders AMD players used up to v4.1.** v4.2 had moved AMD cards to a form of their
+    own, with which one player's card stopped answering after half a minute in town. We do not know
+    yet that this was the cause; the earlier form is the one that was played with the longest.
+    `amd_compatibility = off` in `options.ini` has the other.
+  - **A sharper picture and the finer options:** FSR is given more to work with where the card has the
+    speed for it (an RX 9060 XT on a 1440p screen draws 1485x835, not 1120x624), and AMD cards now get
+    the reflections, textures and car detail the others have. It costs a little of the frame rate.
+  - Your settings change by themselves at the first start, once. Yours are kept beside them, in
+    `settings-before-automatic.ini`.
+  - Tell us how it runs on yours, with its card's name.
+- **A word before heavy settings:** when the console, the picture's size or the upscaler's mode ask far too
+  much of your PC, the launcher says so before the game starts, with about how many frames a second to
+  expect, and offers the automatic settings. Say No and it does not ask about these again.
+- **Updates announced:** the launcher used to look for a new version only as it opened. It now looks every
+  ten minutes while it is open, says when one is out, and a click on the message leads to it. Never while
+  you play: the game keeps the PC for itself, and the launcher looks once it has ended.
+
+On an NVIDIA card, only the rewritten shaders are prepared after updating from v2.14 or later. **On an AMD
+card, all of them are prepared again, once** (15 to 30 minutes).
+
+# From v4.3
 
 - **A picture made for your screen:** DLSS and FSR now bring the picture up to the size of your own
   screen, whether 1080p, 1440p, 4K or ultrawide. On 8 GB cards it stopped at 1920x1080, and a larger

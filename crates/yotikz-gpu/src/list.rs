@@ -549,7 +549,7 @@ fn send_piece(list: &mut List) {
     }
     PIECES[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     split.pieces.push(piece.clone());
-    let job = Job { piece, tape, state, kind: list.kind, start: list.start };
+    let job = Job { piece, tape, state, kind: list.kind, start: list.start, sent: std::time::Instant::now() };
     let pool = pool();
     pool.jobs.lock().unwrap_or_else(|e| e.into_inner()).push_back(job);
     pool.wake.notify_one();
@@ -723,6 +723,8 @@ struct Job {
     state: crate::draw::State,
     kind: u32,
     start: This,
+    /// When it was given to the threads.
+    sent: std::time::Instant,
 }
 // SAFETY: a piece is recorded by one thread; what its calls name lives
 // until the list's submission has run (the title keeps it so).
@@ -770,7 +772,9 @@ fn pool() -> &'static Pool {
 /// the draw state it begins with.
 fn record_piece(job: Job) {
     let _zone = yotikz_tracy::zone!("pieces: a piece recorded");
-    let Job { piece, mut tape, state, kind, start } = job;
+    let Job { piece, mut tape, state, kind, start, sent } = job;
+    let begun = std::time::Instant::now();
+    crate::submitzones::piece(crate::submitzones::Piece::Queued, begun - sent);
     let Some(mut p) = player(kind) else {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| tracing::warn!("command lists: no host list for a piece; it is not run (said once)"));
@@ -790,6 +794,7 @@ fn record_piece(job: Job) {
     let at: This = std::ptr::from_ref::<List>(&p).cast();
     tape.run(at);
     close_open(at);
+    crate::submitzones::piece(crate::submitzones::Piece::Recorded, begun.elapsed());
     piece.finish(Some(p));
     spare_tape_again(tape);
 }
@@ -1149,7 +1154,11 @@ pub(crate) fn play(lists: &[This]) -> Option<Played> {
         // the list recorded itself.
         if pieced(list) {
             end(&mut ahead);
-            for p in take_pieces(list) {
+            let pieces = {
+                let _zones = crate::submitzones::enter(crate::submitzones::Place::ListPieces);
+                take_pieces(list)
+            };
+            for p in pieces {
                 played.lists.push(std::ptr::from_ref::<List>(&p).cast());
                 played.players.push(p);
             }
@@ -1222,7 +1231,10 @@ pub(crate) fn play(lists: &[This]) -> Option<Played> {
             ahead = Some(at);
         }
     }
-    record_groups(&groups);
+    {
+        let _zones = crate::submitzones::enter(crate::submitzones::Place::Recorded);
+        record_groups(&groups);
+    }
     PLAYED[0].fetch_add(small, std::sync::atomic::Ordering::Relaxed);
     PLAYED[1].fetch_add(made, std::sync::atomic::Ordering::Relaxed);
     Some(played)

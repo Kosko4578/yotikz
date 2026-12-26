@@ -165,23 +165,25 @@ mod tests {
                             continue;
                         }
                         let input = [&that[..], &[1], &[0], &rules[..], container].concat();
-                        for (id, mask) in [("shader.dxil", false), ("shader-quad-mask.dxil", true)] {
+                        type Translator = fn(&[u8]) -> Result<HostShader, yotikz_shader::ShaderError>;
+                        let forms: [(&'static str, Translator); 3] = [
+                            ("shader.dxil", yotikz_shader::emit::translate),
+                            ("shader-quad-mask.dxil", yotikz_shader::emit::translate_quad_masked),
+                            ("shader-paired.dxil", yotikz_shader::emit::translate_paired),
+                        ];
+                        for (id, form) in forms {
+                            let variant = id != "shader.dxil";
                             let converter = Translate { id, translate: |_: &[u8]| Err(String::new()), ran: AtomicBool::new(false) };
                             let Ok(kept) = std::fs::read(cache.path_for(&CacheKey::new(&converter, &input))) else {
-                                if !mask {
+                                if !variant {
                                     none.fetch_add(1, Relaxed);
                                 }
                                 continue;
                             };
-                            let made = if mask {
-                                yotikz_shader::emit::translate_quad_masked(container)
-                            } else {
-                                yotikz_shader::emit::translate(container)
-                            };
-                            match made {
+                            match form(container) {
                                 Ok(shader) if encode(&shader) == kept => {
                                     same.fetch_add(1, Relaxed);
-                                    masked.fetch_add(u64::from(mask), Relaxed);
+                                    masked.fetch_add(u64::from(variant), Relaxed);
                                 }
                                 Ok(_) => {
                                     other.fetch_add(1, Relaxed);
@@ -199,7 +201,7 @@ mod tests {
         });
         let [same, other, none, failed, ruled, masked] = [same, other, none, failed, ruled, masked].map(|n| n.into_inner());
         println!(
-            "{} programs: {same} entries the same byte for byte ({masked} of them quad mask variants), {other} not the same, \
+            "{} programs: {same} entries the same byte for byte ({masked} of them variants), {other} not the same, \
              {failed} that do not translate now, {none} programs with no entry kept, {ruled} left out (read their constants another way)",
             all.len()
         );

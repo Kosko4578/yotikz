@@ -317,6 +317,7 @@ pub(crate) fn run(heap: &crate::descriptor::Heap, host: &HostHeap, list: &HostLi
         count.fetch_add(n as u64, Relaxed);
     }
     PASSES.fetch_add(1, Relaxed);
+    crate::submitzones::came(crate::submitzones::Came::HeapPass, started.elapsed().as_micros() as u64);
     for (count, took) in MICROS.iter().zip([named, looked - named, started.elapsed() - looked]) {
         count.fetch_add(took.as_micros() as u64, Relaxed);
     }

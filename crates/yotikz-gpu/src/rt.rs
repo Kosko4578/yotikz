@@ -3278,6 +3278,10 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
                 _ => C_BUILDS,
             };
             C[counter].fetch_add(1, Ordering::Relaxed);
+            if !job.top {
+                let which = if updating { crate::submitzones::Came::Updated } else { crate::submitzones::Came::Built };
+                crate::submitzones::came(which, 1);
+            }
             #[cfg(feature = "diagnostics")]
             if job.top {
                 let described = Arc::new(std::mem::take(&mut job.described));

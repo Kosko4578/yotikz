@@ -551,6 +551,12 @@ impl Module {
                 None
             }
             Op::Select(c, mut t, mut f) => {
+                // A side nothing is known of is never looked at: the other one will do. (Only in a
+                // module `weave` rewrote: the other programs' translations stay as they are.)
+                let none = |v: V| matches!(v, V::Const(i) if self.consts[i as usize].1 == Const::Undef);
+                if self.woven && (none(f) || none(t)) {
+                    return Some(if none(f) { t } else { f });
+                }
                 if let Some((_, c)) = self.int_k(c) {
                     return Some(if c != 0 { t } else { f });
                 }

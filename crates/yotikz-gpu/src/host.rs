@@ -912,8 +912,8 @@ pub(crate) fn references(object: &impl Interface) -> u32 {
     }
 }
 
-/// Once a second, before a submission starts: lets go of what nothing
-/// names any more (copies of windows of title memory).
+/// At most once a second, before a submission starts: lets go of what
+/// nothing names any more (copies of windows of title memory).
 fn sweep() {
     tick();
     // Staged views, every few frames (`crate::descriptor::stage`).
@@ -1624,6 +1624,8 @@ static COPY_BACK: [std::sync::atomic::AtomicU64; 2] =
 /// card reached it with nothing newer sent; the next send to that queue
 /// ends that queue's idle stretch.
 static CARD_CLOCK_US: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::AtomicU64::new(0) }; 6];
+/// The first of them, since the start.
+static CARD_IDLE_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Of the thread that holds the submission lock: the microseconds it has
 /// worked so far (preparing, copying back; not its waits for the card), and
@@ -1839,6 +1841,7 @@ fn presents_landed(last: u64) {
             break;
         }
         p.flying.pop_front();
+        crate::submitzones::landed();
         let us = since.elapsed().as_micros() as u64;
         p.land = (p.land.0 + 1, p.land.1 + us, p.land.2.max(us));
     }
@@ -2223,6 +2226,7 @@ fn create() -> windows::core::Result<Host> {
         // for AMD's cards follows their generation (`yotikz_shader::emit::amd`).
         if let Some(desc) = adapter.as_ref().and_then(|a| a.GetDesc1().ok()) {
             yotikz_shader::emit::amd::set_host_gpu(desc.VendorId, desc.DeviceId);
+            yotikz_shader::emit::set_host_vendor(desc.VendorId);
             crate::dlss::set_card(desc.VendorId, desc.DeviceId);
             tracing::info!(
                 vendor = format_args!("{:#06x}", desc.VendorId),
@@ -4092,9 +4096,7 @@ impl Drop for Deferred {
 /// the frame while the title records the next one. What is left out with
 /// it: the look whether the presented frame is black (diagnostics; it
 /// reads the frame back at once). A frame that is saved or listed is
-/// presented the old way. Once every second and a half a submission
-/// settles the flights all the same, for the sweep that lets idle host
-/// objects go (it needs nothing in the air).
+/// presented the old way.
 ///
 /// What it assumes beyond today: memory the title rewrites between two of
 /// its submissions, without waiting for the first, may be seen by the
@@ -4801,12 +4803,11 @@ static LATE_WAITED: [std::sync::atomic::AtomicU64; 11] = [const { std::sync::ato
 /// waited, microseconds of the relay's waits for fetches of card copies'
 /// pieces that ended meanwhile, settles that left nothing in the air (the
 /// card had nothing of ours queued when the submission went on preparing).
-/// Then the settles made for the sweep ([`SWEEP_SETTLE_MS`]) and their
-/// microseconds. Then, of the settling submissions' steps, those before
+/// Then, of the settling submissions' steps, those before
 /// the first that the flights block (which could be done while waiting),
 /// and all of them.
 #[cfg(feature = "diagnostics")]
-static READ_SETTLES: [std::sync::atomic::AtomicU64; 10] = [const { std::sync::atomic::AtomicU64::new(0) }; 10];
+static READ_SETTLES: [std::sync::atomic::AtomicU64; 8] = [const { std::sync::atomic::AtomicU64::new(0) }; 8];
 
 /// Diagnostics, since the last frame-rate line: the first step of a
 /// settling submission that the flights block, by kind: a fill of upload
@@ -4872,8 +4873,8 @@ impl ReadSettle {
                 total += 1;
             }
         }
-        READ_SETTLES[8].fetch_add(before.unwrap_or(total), Ordering::Relaxed);
-        READ_SETTLES[9].fetch_add(total, Ordering::Relaxed);
+        READ_SETTLES[6].fetch_add(before.unwrap_or(total), Ordering::Relaxed);
+        READ_SETTLES[7].fetch_add(total, Ordering::Relaxed);
         ReadSettle {
             started: std::time::Instant::now(),
             fetching: RELAY_STATS[3].load(Ordering::Relaxed),
@@ -4890,13 +4891,12 @@ impl ReadSettle {
     }
 }
 
-/// With the present sent ahead ([`late`]): at least this many
-/// milliseconds between the settles made so that the sweep finds nothing
-/// in the air. Each settles every flight, with the card's work and the
-/// copy-back still to wait for: one run (3.6 frames a second) made 0.2 a
-/// frame, 15 ms a frame of waiting. A longer time keeps idle host objects
-/// (copies of windows) that long before they are let go.
-const SWEEP_SETTLE_MS: u64 = 5000;
+/// With flights in the air ([`late`]), which is nearly always: the
+/// milliseconds between two sweeps. A longer time keeps idle host objects
+/// (copies of windows) that long before they are let go. (Until 2026-12-26
+/// the submission that swept waited for every flight to land first: the
+/// card ran dry, and one frame every 5 s took 14 to 44 ms more.)
+const SWEEP_MS: u64 = 5000;
 
 /// What the flights in the air may write: [`Line`]'s `written` and
 /// `by_copy`.
@@ -5605,6 +5605,16 @@ fn join_copy_ranges(
     *ranges = out;
 }
 
+/// `hosted`'s texture for a drain's copies, made here if nothing made it yet
+/// (timed apart: `submitzones::Place::TextureMade`).
+fn drain_texture(hosted: &crate::texevents::Hosted) -> Option<&ID3D12Resource> {
+    if let Some(texture) = hosted.made() {
+        return Some(texture);
+    }
+    let _zones = crate::submitzones::enter(crate::submitzones::Place::TextureMade);
+    hosted.texture(crate::texevents::Maker::Drain)
+}
+
 /// Whether anything is in the air.
 fn flying() -> bool {
     if !late() {
@@ -6208,19 +6218,15 @@ fn late_line(frames: f64) {
              relay's waits for fetches of card copies' pieces ended inside them (a fetch runs behind every flight \
              sent before it, so pieces come down inside their own flight where they can); \
              of the settling submissions' steps, {:.0} of {:.0} came before the first one the flights block (those \
-             could be done while waiting); settles for the sweep (at least {} ms apart): {:.2} a frame, {:.1} \
-             ms a frame",
+             could be done while waiting)",
             r[0] as f64 / frames,
             r[3] as f64 / 1e3 / n,
             r[1] as f64 / n,
             r[2] as f64 / n,
             r[5] as f64 / frames,
             r[4] as f64 / 1e3 / frames,
-            r[8] as f64 / n,
-            r[9] as f64 / n,
-            SWEEP_SETTLE_MS,
-            r[6] as f64 / frames,
-            r[7] as f64 / 1e3 / frames,
+            r[6] as f64 / n,
+            r[7] as f64 / n,
         );
         let l: Vec<u64> = FILL_LATE.iter().map(|r| r.swap(0, Ordering::Relaxed)).collect();
         tracing::debug!(
@@ -7217,10 +7223,12 @@ impl Host {
         // The mip handles' first: a handle's slots are made again after its
         // texture's copies, under the same holds.
         self.mips_send(number);
+        crate::submitzones::to(crate::submitzones::Place::TextureSend);
         if let Some(drained) = crate::texevents::take() {
             let _zone = yotikz_tracy::zone!("texture events: the drain");
             self.texture_drain(number, drained);
         }
+        crate::submitzones::to(crate::submitzones::Place::TextureSlots);
         let due = crate::texevents::due();
         if !due.is_empty() {
             let _zone = yotikz_tracy::zone!("texture events: the held slots made");
@@ -7276,7 +7284,7 @@ impl Host {
                 .iter()
                 .map(|u| &*u.hosted)
                 .filter(|h| seen.insert(std::ptr::from_ref(*h) as usize))
-                .filter_map(|h| Some((h, h.texture(crate::texevents::Maker::Drain)?)))
+                .filter_map(|h| Some((h, drain_texture(h)?)))
                 .collect();
             let to_copy: Vec<D3D12_RESOURCE_BARRIER> = textures
                 .iter()
@@ -7360,7 +7368,9 @@ impl Host {
         use crate::mips::Op;
         use crate::texevents::Hosted;
         // The kept textures' look at the card's memory, once a submission.
+        crate::submitzones::to(crate::submitzones::Place::MipsLook);
         crate::mips::submission();
+        crate::submitzones::to(crate::submitzones::Place::MipsSend);
         let ops = crate::mips::take();
         if ops.is_empty() {
             return;
@@ -7376,7 +7386,7 @@ impl Host {
             if let Some(i) = seen.iter().position(|s| std::sync::Arc::ptr_eq(&s.hosted, hosted)) {
                 return Some(i);
             }
-            let texture = hosted.texture(crate::texevents::Maker::Drain)?.clone();
+            let texture = drain_texture(hosted)?.clone();
             let state = if hosted.ready() { hosted.rest() } else { D3D12_RESOURCE_STATE_COPY_DEST };
             seen.push(Seen { hosted: hosted.clone(), texture, state });
             Some(seen.len() - 1)
@@ -7533,12 +7543,14 @@ impl Host {
         }
         keep_small(number, (lease, list), Vec::new());
         self.card_sent(crate::queues::GRAPHICS);
+        crate::submitzones::to(crate::submitzones::Place::MipsDrops);
         // Until this submission has finished (it is counted started).
         for buffer in buffers {
             retire(buffer);
         }
         drop(seen);
         drop(ops);
+        crate::submitzones::to(crate::submitzones::Place::MipsSlots);
         let _remade = yotikz_tracy::zone!("mips: the slots showing them made again");
         for (handle, _) in shows {
             let slots = crate::texevents::slots_showing(handle);
@@ -7637,6 +7649,7 @@ impl Host {
         if state.idle[queue].take().is_some() {
             if let Some((since, worked_then)) = state.none.take() {
                 CARD_CLOCK_US[0].fetch_add(since.elapsed().as_micros() as u64, Ordering::Relaxed);
+                CARD_IDLE_US.fetch_add(since.elapsed().as_micros() as u64, Ordering::Relaxed);
                 CARD_CLOCK_US[1].fetch_add(worked().saturating_sub(worked_then), Ordering::Relaxed);
             }
             clock_both(&mut state);
@@ -9461,26 +9474,13 @@ impl Host {
         }
         crate::submitzones::to(crate::submitzones::Place::Sweep);
         tick();
-        let behind = late && flying();
         // Before this submission counts as started: what the sweep lets go
-        // of is named by no list, and nothing runs now (behind flights the
-        // sweep waits for a submission that finds none in the air: there is
-        // one at every present).
+        // of is named by no list, those of the flights in the air among them
+        // (a list holds what it names until it is reset, once it has landed),
+        // and goes when every submission running now has finished
+        // ([`retire`]).
         static SWEPT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        if !behind {
-            sweep();
-            SWEPT.store(now_ms(), Ordering::Relaxed);
-        } else if now_ms() > SWEPT.load(Ordering::Relaxed) + SWEEP_SETTLE_MS {
-            // With the present sent ahead nothing else brings a moment
-            // with nothing in the air: one is made for the sweep.
-            #[cfg(feature = "diagnostics")]
-            let waiting = std::time::Instant::now();
-            self.settle(&mut submitted, WHY_SYNC);
-            #[cfg(feature = "diagnostics")]
-            {
-                READ_SETTLES[6].fetch_add(1, Ordering::Relaxed);
-                READ_SETTLES[7].fetch_add(waiting.elapsed().as_micros() as u64, Ordering::Relaxed);
-            }
+        if !(late && flying()) || now_ms() > SWEPT.load(Ordering::Relaxed) + SWEEP_MS {
             sweep();
             SWEPT.store(now_ms(), Ordering::Relaxed);
         }
@@ -9717,7 +9717,7 @@ impl Host {
         self.pieces_send(this_submission);
         // Textures of the title's events (`crate::texevents`): their copies
         // ahead of this submission's lists, then the slots the events wrote.
-        crate::submitzones::to(crate::submitzones::Place::TextureSend);
+        crate::submitzones::to(crate::submitzones::Place::MipsSend);
         self.texture_send(this_submission);
         // Buffer objects (`crate::bufobj`, diagnostics): the lists that used
         // one while a write lock on it was open, against the lock now; and
@@ -12946,6 +12946,11 @@ impl Meter {
             self.intervals.push((now - before).as_micros().min(u128::from(u32::MAX)) as u32);
             crate::pipeline::presented(now - before);
             crate::turns::presented((now - before).as_micros().min(u128::from(u32::MAX)) as u32);
+            crate::submitzones::presented(
+                (now - before).as_micros() as u64,
+                CARD_IDLE_US.load(Ordering::Relaxed),
+                crate::draw::drawn(),
+            );
         }
         #[cfg(feature = "diagnostics")]
         tracing::trace!(target: "yotikz_gpu::frame", token = crate::frame::current(), "present: counted");
@@ -13301,6 +13306,7 @@ impl Meter {
                 );
             }
             crate::contention::report(frames);
+            crate::submitzones::report(frames);
             crate::bus::report(frames);
             crate::switches::report(frames);
             crate::cardzones::report();

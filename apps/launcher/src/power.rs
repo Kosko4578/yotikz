@@ -109,10 +109,10 @@ const NOTEBOOK: [(&str, u32); 14] = [
     ("RTX 5090", 52),
 ];
 
-/// What an AMD card does here of its general speed, in hundredths: an RX 9060 XT (142) took 30.9 ms
-/// a frame in town at 1280x720 with FSR's frames generated (its v4.1 log, 2026-12-22), about what a
-/// card of 110 would.
-const AMD_HERE: u32 = 80;
+/// What an AMD card does here of its general speed, in hundredths: an RX 9060 XT (142) took 22 ms a
+/// frame in town as a Series X, 1120x624 drawn of 2560x1440 (its v4.3 log, 2026-12-26), what a card
+/// of 125 to 150 would. (80 before, from a log with FSR's frames generated.)
+const AMD_HERE: u32 = 95;
 
 /// The words of a card's name that tell its model, and whether it is a notebook's:
 /// "NVIDIA GeForce RTX 4070 Laptop GPU" is "RTX 4070", a notebook's.

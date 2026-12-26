@@ -9,6 +9,7 @@ use std::collections::HashMap;
 
 pub mod opt;
 mod pairs;
+mod weave;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct Ty(u32);
@@ -246,6 +247,10 @@ pub(crate) struct Module {
     /// view heap (`shader::WINDOWS`): the clean-up takes such a read for one
     /// of a buffer (`opt::FIXED`).
     pub windows: bool,
+    /// Several lanes were put in one thread (`weave`): the clean-up drops the
+    /// side of a choice nothing is known of (`opt`), which the rewrite leaves
+    /// where a copy is not there.
+    woven: bool,
     insts: Vec<Inst>,
     blocks: Vec<Block>,
     mds: Vec<MdDef>,

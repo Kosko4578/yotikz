@@ -746,7 +746,7 @@ fn paint_toast(c: &mut Canvas, a: &App) {
             let (x, y) = (r[0] + 22.0, (r[1] + r[3]) / 2.0);
             match kind {
                 Note::Done => success_check(c, &th, x, y, 10.0, ((open - 0.3) / 0.6).clamp(0.0, 1.0)),
-                Note::Info => {
+                Note::Info | Note::Update => {
                     c.ring(x, y, 9.0, th.accent, 1.0, 1.8);
                     c.line((x, y - 0.5), (x, y + 4.0), th.accent, 1.0, 1.8);
                     c.disc(x, y - 4.0, 1.2, th.accent, 1.0);

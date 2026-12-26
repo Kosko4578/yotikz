@@ -14,7 +14,7 @@ use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::core::PCSTR;
 
-use super::{Shader, Translated};
+use super::{Form, Shader, Translated};
 use crate::host::host;
 
 /// A stream's graphics state, owned (the title's stream lives only for the
@@ -352,8 +352,8 @@ pub(crate) struct Stage {
     /// (`crate::shader_replace::heap_structures`): each bind keeps what the
     /// heap's structure slots show (`crate::rt::heap_structures`).
     pub(crate) heap_structures: bool,
-    /// The stage runs its program's quad mask variant (`Shader::quad_translated`).
-    pub(crate) quad: bool,
+    /// The form of its program the stage runs.
+    pub(crate) form: Form,
     /// What a bind reads of the stage's program ([`Plan`]).
     pub(crate) plan: Plan,
 }
@@ -526,7 +526,8 @@ impl Plan {
 
 impl Stage {
     pub(crate) fn translated(&self) -> &Translated {
-        if self.quad { self.shader.quad_translated() } else { self.shader.translated() }
+        self.shader
+            .in_form(self.form)
             .expect("host pipelines are made from translated shaders")
     }
 }
@@ -580,11 +581,44 @@ fn refuse(reason: &'static str, shaders: &[Arc<Shader>]) -> Option<HostPipeline>
     None
 }
 
+/// Whether the pipeline of `shaders` runs its programs' paired-halves variants: it is listed, both
+/// have one, and the two agree on what goes between them.
+fn paired(shaders: &[Arc<Shader>]) -> bool {
+    let of = |stage| shaders.iter().find(|s| s.stage == stage);
+    let (Some(ms), Some(ps)) = (of("mesh"), of("pixel")) else { return false };
+    let hash = |s: &Shader| u64::from_str_radix(&s.hash, 16).ok();
+    let (Some(m), Some(p)) = (hash(ms), hash(ps)) else { return false };
+    if !yotikz_shader::emit::travels_in_pairs(m, p) {
+        return false;
+    }
+    let (Some(a), Some(b)) = (ms.paired_translated(), ps.paired_translated()) else { return false };
+    let agree = yotikz_shader::emit::signatures_agree(&a.host.dxil, &b.host.dxil);
+    if !agree {
+        tracing::warn!(?shaders, "paired halves: the two programs do not agree, they run as translated");
+    }
+    agree
+}
+
 impl HostPipeline {
     /// A host pipeline for vertex and pixel shaders with the graphics
     /// state `g`, or for one compute shader. With `quad`, the quad mask
     /// variant of the graphics one (`super::quad_pipeline`).
+    ///
+    /// A mesh pipeline listed for it runs both programs' paired-halves variants
+    /// (`yotikz_shader::emit::travels_in_pairs`): both or neither, as the two agree on what goes
+    /// between them; as translated where either has none or the host refuses the pipeline.
     pub(crate) fn new(shaders: &[Arc<Shader>], g: Option<&GraphicsState>, quad: bool) -> Option<HostPipeline> {
+        if !quad && paired(shaders) {
+            let made = HostPipeline::of(shaders, g, false, true);
+            if made.is_some() || super::blobs::passed_over() {
+                return made;
+            }
+        }
+        HostPipeline::of(shaders, g, quad, false)
+    }
+
+    /// [`Self::new`], with `paired` of the paired-halves variants.
+    fn of(shaders: &[Arc<Shader>], g: Option<&GraphicsState>, quad: bool, paired: bool) -> Option<HostPipeline> {
         let _zone = yotikz_tracy::zone!("host pipeline", "{shaders:?}");
         // For the report when the host device is removed: what this thread
         // has on disk from here on.
@@ -613,28 +647,27 @@ impl HostPipeline {
             (true, None, Some(first)) => Some(super::quad_mask_stage(first)?),
             _ => None,
         };
-        // Each stage, and whether it runs its program's quad mask variant.
+        // Each stage, and the form of its program it runs.
+        let plain = if paired { Form::Paired } else { Form::Plain };
         let stages = if let Some(cs) = compute {
-            vec![(cs, D3D12_SHADER_VISIBILITY_ALL, false)]
+            vec![(cs, D3D12_SHADER_VISIBILITY_ALL, Form::Plain)]
         } else {
             let first = match (mesh, find("vertex")) {
-                (Some(ms), _) => (ms, D3D12_SHADER_VISIBILITY_MESH, false),
-                (None, Some(vs)) => (vs, D3D12_SHADER_VISIBILITY_VERTEX, false),
+                (Some(ms), _) => (ms, D3D12_SHADER_VISIBILITY_MESH, plain),
+                (None, Some(vs)) => (vs, D3D12_SHADER_VISIBILITY_VERTEX, plain),
                 (None, None) => return refuse("no vertex or mesh shader", shaders),
             };
             let mut stages = vec![first];
-            stages.extend(find("pixel").map(|ps| (ps, D3D12_SHADER_VISIBILITY_PIXEL, quad)));
-            stages.extend(quad_stage.as_ref().map(|ps| (ps, D3D12_SHADER_VISIBILITY_PIXEL, false)));
+            let of_pixel = if quad { Form::QuadMasked } else { plain };
+            stages.extend(find("pixel").map(|ps| (ps, D3D12_SHADER_VISIBILITY_PIXEL, of_pixel)));
+            stages.extend(quad_stage.as_ref().map(|ps| (ps, D3D12_SHADER_VISIBILITY_PIXEL, Form::Plain)));
             stages
         };
         if mesh.is_some() && !host()?.mesh_shaders() {
             return refuse("the host GPU has no mesh shaders (or no shader model 6.6)", shaders);
         }
-        fn translation(s: &Shader, quad: bool) -> Option<&Translated> {
-            if quad { s.quad_translated() } else { s.translated() }
-        }
-        for &(s, _, quad) in &stages {
-            translation(s, quad)?;
+        for &(s, _, form) in &stages {
+            s.in_form(form)?;
         }
         let host = host()?;
 
@@ -645,8 +678,8 @@ impl HostPipeline {
         let mut ranges: Vec<Box<D3D12_DESCRIPTOR_RANGE1>> = Vec::new();
         let mut samplers = Vec::new();
         let mut bound = Vec::new();
-        for &(shader, visibility, quad) in &stages {
-            let translated = translation(shader, quad)?;
+        for &(shader, visibility, form) in &stages {
+            let translated = shader.in_form(form)?;
             let t = &translated.host;
             let mut stage = Stage {
                 shader: shader.clone(),
@@ -657,7 +690,7 @@ impl HostPipeline {
                 walks_listed: !t.root_srvs.iter().any(|&s| yotikz_shader::emit::sites::is_rtas_slot(s))
                     && u64::from_str_radix(&shader.hash, 16).is_ok_and(yotikz_shader::emit::sites::listed),
                 heap_structures: crate::shader_replace::heap_structures(&shader.hash),
-                quad,
+                form,
                 plan: Plan::of(translated, &shader.hash),
             };
             let dwords = t.user_data_dwords();
@@ -788,7 +821,7 @@ impl HostPipeline {
             None => Some(super::blobs::without_blob()),
         };
         let code = |i: usize| {
-            stages.get(i).and_then(|&(s, _, quad)| translation(s, quad)).map_or(
+            stages.get(i).and_then(|&(s, _, form)| s.in_form(form)).map_or(
                 D3D12_SHADER_BYTECODE::default(),
                 |t| D3D12_SHADER_BYTECODE {
                     pShaderBytecode: t.host.dxil.as_ptr().cast(),
@@ -914,7 +947,7 @@ impl HostPipeline {
         // fall back on what `draw` does for rectangles.
         let mut rect_gs = None;
         if g.topology.0 == RECTANGLES {
-            let ps = stages.get(1).and_then(|&(s, _, quad)| translation(s, quad));
+            let ps = stages.get(1).and_then(|&(s, _, form)| s.in_form(form));
             let vs = &stages[0].0.translated()?.host.dxil;
             match yotikz_shader::emit::rect_list_gs(vs, ps.map(|t| &t.host.dxil[..])) {
                 Ok(gs) => rect_gs = Some(gs),

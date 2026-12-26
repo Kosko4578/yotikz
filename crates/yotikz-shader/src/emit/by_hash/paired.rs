@@ -1,0 +1,31 @@
+// The entries of `by_hash::PAIRED`: data only, read by the code there (which says what an entry
+// means); not part of the translator's identity (`crate::sources`): the variants are entries of
+// their own, and an entry here only chooses between them.
+//
+// An RTX 4060 runs four mesh groups at once up to 23 scalars a vertex (the position's four among
+// them), three up to 31, two up to 47, one from 48 on (128 vertices declared). Card time in town
+// (2026-12-26), 60 pairs that take a step with their halves two to a scalar, against a copy of
+// the plain code, frames by turns: 3.99 -> 3.06 ms a frame together with cars close by (a car's
+// body near the camera up to half), little without. Left out: the pairs that did not gain, and
+// those not measured. The most gained first.
+&[
+    (0xdbbc6ccc56963935, 0x3b8e20bfbc47af72),
+    (0x674e860f9713b8ce, 0x3b8e20bfbc47af72),
+    (0xa6a6702e5c2a8ba9, 0x43fc2af1f70920f1),
+    (0x18bbb989c875c8fb, 0x2af15279e972b948),
+    (0xdf4b2c7798c14c90, 0xd9fcb8a4425fc59b),
+    (0xfd08d25a8c755b78, 0x2af15279e972b948),
+    (0x8883852463c3c70d, 0x9ff3db5ab8609686),
+    (0x3ad10972c3fb398e, 0x311d36f1c9e4eaa9),
+    (0x04b9be3756e8f41c, 0x1af4a50c7fb40c97),
+    (0x95a280f62e6feedf, 0x3225bca27ebe64b1),
+    (0x674e860f9713b8ce, 0xfb93cb23cbe58dc0),
+    (0x4ee6e34d8e008c63, 0xa0f0a3c97bd2074d),
+    (0xfd08d25a8c755b78, 0x11f05e25425baf60),
+    (0xc7ede3ef60c9fa72, 0x3f1c61d954b46f31),
+    (0x82585ef9bcdc4f9f, 0x794198ca2f7c9b67),
+    (0x2b9909d17b2f919a, 0x2fdaf6ae28f14b0a),
+    (0xd6c491e1d17d60cb, 0xa825f7c6be0de95c),
+    (0x4ef35022ff26c5bb, 0xd16aa6328e7f5025),
+    (0x6b57e37fe499c6e7, 0x573d1857e903fab5),
+]

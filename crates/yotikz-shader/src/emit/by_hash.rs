@@ -304,6 +304,54 @@ pub fn windowed(h: u64) -> bool {
     }
 }
 
+/// Mesh programs whose threads each take several of the console's lanes (`bitcode/weave.rs`), and
+/// how many: an NVIDIA card runs the 128 threads of a group as four rounds of 32, each waiting
+/// for its own reads, and with four lanes in a thread those reads go out together. By card time
+/// measured side by side in town (`by_hash/lanes.rs`): most gain (a car's body 40 %), those with
+/// much behind branches lose.
+const LANES: &[(u64, u8)] = include!("by_hash/lanes.rs");
+
+/// PCI vendor id of NVIDIA's cards.
+const NVIDIA: u32 = 0x10de;
+
+static NVIDIA_HOST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Mesh and pixel programs whose pipelines run both as their paired-halves variants
+/// ([`super::translate_paired`]): (mesh, pixel).
+pub(super) const PAIRED: &[(u64, u64)] = include!("by_hash/paired.rs");
+
+/// Whether the pipeline of these two programs runs their paired-halves variants on this host
+/// ([`PAIRED`], measured on NVIDIA's cards).
+pub fn travels_in_pairs(mesh: u64, pixel: u64) -> bool {
+    NVIDIA_HOST.load(std::sync::atomic::Ordering::Relaxed) && PAIRED.contains(&(mesh, pixel))
+}
+
+/// The host's card, before anything is translated, as [`super::amd::set_host_gpu`]: [`LANES`] was
+/// measured on NVIDIA's cards, and applies on them alone.
+pub fn set_host_vendor(vendor: u32) {
+    NVIDIA_HOST.store(vendor == NVIDIA, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The lanes a thread of mesh program `h` takes on this host ([`LANES`]); to measure, one with
+/// `YOTIKZ_MESH_LANES=0`, and with 2 or 4 there so many for every mesh program on any card. Part
+/// of a kept translation's key ([`rules_for`]).
+pub(super) fn lanes_in_one(h: u64) -> usize {
+    static ASKED: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+    let asked = *ASKED.get_or_init(|| match std::env::var("YOTIKZ_MESH_LANES").as_deref() {
+        Ok("0") => Some(1),
+        Ok("2") => Some(2),
+        Ok("4") => Some(4),
+        _ => None,
+    });
+    if let Some(n) = asked {
+        return n;
+    }
+    if !NVIDIA_HOST.load(std::sync::atomic::Ordering::Relaxed) {
+        return 1;
+    }
+    LANES.iter().find(|e| e.0 == h).map_or(1, |e| usize::from(e.1))
+}
+
 /// Constants a program takes less of than the title gives, as the player asks: the program,
 /// the place of the constant view (`Lower::table_place`: its table's root parameter, its
 /// dword there), the constant's byte in the view, and the layer's value
@@ -611,6 +659,12 @@ pub fn rules_for(container: &[u8]) -> [u8; 32] {
         f.u32(dword);
         f.u32(byte);
         f.u32(value);
+        any = true;
+    }
+    let lanes = lanes_in_one(h);
+    if lanes > 1 {
+        f.u64(12);
+        f.usize(lanes);
         any = true;
     }
     if any { *f.0.finalize().as_bytes() } else { NO_RULES }

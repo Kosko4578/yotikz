@@ -12,7 +12,7 @@ use std::path::Path;
 use std::time::Duration;
 
 /// The version whose news [`NEWS`] tells. Changed with the news, at each release.
-pub const RELEASE: &str = "4.3";
+pub const RELEASE: &str = "4.4";
 
 /// How long the card takes to go once closed.
 pub const OUT: Duration = Duration::from_millis(400);
@@ -41,13 +41,12 @@ const WELCOME: [Item; 6] = [
     Item { title: "In the game", line: "F10 for its settings, F9 for performance" },
 ];
 
-const NEWS: [Item; 6] = [
-    Item { title: "A sharper picture", line: "rebuilt at your screen's own size, with less grain" },
-    Item { title: "Settings that fit your PC", line: "from its card's real speed, in the Settings tab" },
-    Item { title: "Your saves, safe", line: "a copy before each PLAY, go back in one click" },
-    Item { title: "Several games in turn", line: "start a new one, yours stays in the Saves tab" },
-    Item { title: "4K as a Series S", line: "the game no longer crashes as it starts" },
-    Item { title: "Your keys stay yours", line: "an import leaves the ones you set" },
+const NEWS: [Item; 5] = [
+    Item { title: "Better on AMD cards", line: "the fog is back, and the picture is drawn larger" },
+    Item { title: "Smoother in town", line: "the jerk every five seconds is gone" },
+    Item { title: "More frames on NVIDIA cards", line: "cars and people cost the card less" },
+    Item { title: "Light that lets go", line: "a lamp's glow no longer stays on clothes" },
+    Item { title: "A word before heavy settings", line: "before PLAY, if they are too much for your PC" },
 ];
 
 /// The card's small line on top, its title and the line under it, and its lines.

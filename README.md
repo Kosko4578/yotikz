@@ -19,7 +19,30 @@ comes with its own launcher: unpack it, start it, press PLAY.
 **This repository contains no game files, code or assets.** You need your own copy of the
 game. Yotikz is not affiliated with or endorsed by the game's developer or publisher.
 
-## What's new in v4.3
+## What's new in v4.4
+
+Smoother in town, more frames on NVIDIA cards, and AMD cards put right:
+
+- **Smoother in town:** about every five seconds, Yotikz made the game wait for the graphics card to finish
+  everything, to clear away what was no longer used: a small jerk, again and again. It no longer does, and
+  the drawing no longer waits for the threads that load textures.
+- **More frames on NVIDIA cards:** the shaders that shape cars, people, cables and shadows were rewritten
+  for these cards: one to two frames a second more in town on an RTX 4060, old and new by turns in one run.
+- **Light that lets go:** at night, the glow of a street lamp, or a shadow, no longer stays on a character's
+  clothes for some seconds after they walk away.
+- **AMD cards put right:** the game's fog, left out by mistake since v4.2, is drawn again. The shaders are
+  back to the form AMD players used up to v4.1, the longest played with. FSR is given a larger picture to
+  work with where the card has the speed for it, and the finer options are on. Your settings change once,
+  by themselves, and yours are kept beside them.
+- **A word before heavy settings:** the launcher says so before the game starts when your settings ask far
+  too much of your PC, and offers the automatic ones.
+- **Updates announced:** the launcher looks for a new version every ten minutes while it is open, never
+  while you play, and says when one is out.
+
+On an NVIDIA card, only the rewritten shaders are prepared after updating from v2.14 or later. On an AMD
+card, all of them are prepared again, once.
+
+## What was new in v4.3
 
 A sharper picture, more frames on NVIDIA cards, settings that fit your PC, and your saves in your hands:
 

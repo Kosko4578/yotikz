@@ -62,7 +62,8 @@ use windows_sys::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmFlush,
 use windows_sys::Win32::UI::HiDpi::GetDpiForSystem;
 use windows_sys::Win32::UI::Shell::{DragFinish, DragQueryFileW, HDROP};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AdjustWindowRect, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
+    AdjustWindowRect, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, FLASHW_TRAY, FLASHWINFO,
+    FlashWindowEx, GetClientRect, GetForegroundWindow,
     GetMessageW, GetSystemMetrics, IDC_ARROW, IDC_HAND, IDCANCEL, IDNO, IDOK, IDYES, LoadCursorW, LoadIconW, MB_ICONERROR, MB_ICONINFORMATION,
     MB_ICONQUESTION, MB_OK, MB_YESNO, MB_YESNOCANCEL,
     IsIconic, MINMAXINFO, PM_REMOVE, PeekMessageW, MSG, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW, SM_CXSCREEN, SM_CYSCREEN,
@@ -110,13 +111,14 @@ enum GameState {
     NotFound,
 }
 
-/// What kind of note the app has: something done, something to know, or something wrong (its
-/// toast's mark, [`motion::toast`]).
+/// What kind of note the app has: something done, something to know, something wrong, or a newer
+/// Yotikz, a click on which opens the Update tab (its toast's mark, [`motion::toast`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Note {
     Done,
     Info,
     Warn,
+    Update,
 }
 
 /// A settings value's menu ([`page`]): its row, since when it is open, since when it closes.
@@ -241,6 +243,8 @@ struct App {
     update_stage: Option<update::Stage>,
     update_failed: bool,
     update_busy: bool,
+    /// The newer version the player was told of last ([`announce_update`]).
+    update_told: String,
     driver: Option<Driver>,
     running: bool,
     /// The last note, its kind, and a number for each (the same note again is a new toast).
@@ -407,14 +411,12 @@ impl App {
             Ok(false) => {}
             Err(e) => self.tell(Note::Warn, e),
         }
-        // An AMD card's: once, the game's own quality and AMD's own waves (the options file of
-        // every version before had the waves of 32, written there by the launcher).
+        // An AMD card's: once, the settings made for it and its shaders in waves of 32.
         if self.pc.as_ref().is_some_and(|p| p.amd) {
-            match system::lift_amd(&data, &game_dir) {
+            match auto::renew_amd(&data, &game_dir, &mut self.options, &automatic) {
                 Ok(true) => {
-                    self.options.amd_compatibility = false;
-                    self.options.frame_generation = false;
                     self.save();
+                    self.tell(Note::Done, t("New automatic settings, made for this PC, are in place."));
                 }
                 Ok(false) => {}
                 Err(e) => self.tell(Note::Warn, e),
@@ -466,6 +468,7 @@ fn start() -> Result<(), String> {
         kept_first: 0,
         wheel: 0,
         update_failed: false,
+        update_told: String::new(),
         update_busy: false,
         driver: None,
         running: false,
@@ -501,8 +504,7 @@ fn start() -> Result<(), String> {
         let _ = library::mend(&state.layout.data(), state.title());
     }
     *APP.lock().unwrap_or_else(|e| e.into_inner()) = Some(state);
-    // Whether a newer Yotikz is out, for the Update tab.
-    look_for_update();
+    watch_for_updates();
     // What the update that made this version left: the version before, once its launcher has closed.
     std::thread::spawn(|| {
         let here = app(|a| a.layout.here.clone());
@@ -614,6 +616,86 @@ fn add_mods(files: Vec<PathBuf>) {
     });
 }
 
+/// How long between two looks for a newer Yotikz. GitHub answers an address sixty times an hour.
+const LOOK_EVERY: Duration = Duration::from_secs(600);
+
+/// Whether to look for a newer Yotikz: never while the game runs (`running`), which keeps the PC and
+/// its line for itself; then once it has ended (`played`), else [`LOOK_EVERY`] after the last look.
+fn look_due(running: bool, played: bool, since: Duration) -> bool {
+    !running && (played || since >= LOOK_EVERY)
+}
+
+/// Looks for a newer Yotikz as the launcher opens, and again for as long as it is open ([`look_due`]).
+fn watch_for_updates() {
+    look_for_update();
+    std::thread::spawn(|| {
+        let (mut looked, mut played) = (Instant::now(), false);
+        loop {
+            std::thread::sleep(Duration::from_secs(15));
+            let running = app(|a| a.running);
+            if !look_due(running, played, looked.elapsed()) {
+                played |= running;
+                continue;
+            }
+            // Started by another window than this one.
+            let layer = app(|a| play::runs(&a.layout));
+            played = layer;
+            if !layer {
+                looked = Instant::now();
+                look_quietly();
+            }
+        }
+    });
+}
+
+/// A look the player did not ask for: the Update tab does not move for it, and one that fails says
+/// nothing, the next one comes soon.
+fn look_quietly() {
+    if app(|a| a.update_busy) {
+        return;
+    }
+    let Ok(found) = update::latest() else { return };
+    app(|a| {
+        // An update begun meanwhile keeps what it is made of.
+        if !a.update_busy {
+            a.update_latest = Some(found);
+            // A failed look is made good; a failed update stays said.
+            a.update_failed &= a.update_stage.is_some();
+        }
+    });
+    announce_update();
+    repaint();
+}
+
+/// Tells the player, once for each version, that a newer Yotikz is out: a note, and the launcher's
+/// button on the taskbar when it is not in front. Not while the game runs: the look after it does.
+fn announce_update() {
+    let told = app(|a| {
+        let newer = a.update_latest.as_ref().map(|l| l.version.clone()).filter(|v| update::newer(v, intro::RELEASE));
+        let Some(version) = newer.filter(|v| !a.running && *v != a.update_told) else { return false };
+        a.tell(Note::Update, tf("Yotikz {0} is out: click here to update", &[&version]));
+        a.update_told = version;
+        true
+    });
+    let hwnd = WINDOW.load(Ordering::Relaxed) as HWND;
+    if !told || hwnd.is_null() {
+        return;
+    }
+    // SAFETY: the app's own window, and a structure of this call's.
+    unsafe {
+        if GetForegroundWindow() != hwnd {
+            let flash = FLASHWINFO {
+                cbSize: std::mem::size_of::<FLASHWINFO>() as u32,
+                hwnd,
+                dwFlags: FLASHW_TRAY,
+                uCount: 3,
+                dwTimeout: 0,
+            };
+            FlashWindowEx(&flash);
+        }
+    }
+}
+
 /// Asks GitHub for the newest release on a thread of its own ([`update`]), for the Update tab.
 fn look_for_update() {
     let busy = app(|a| std::mem::replace(&mut a.update_busy, true));
@@ -634,6 +716,7 @@ fn look_for_update() {
                 Err(_) => a.update_failed = true,
             }
         });
+        announce_update();
         repaint();
     });
 }
@@ -1065,6 +1148,7 @@ fn pick_folder(hwnd: HWND, title: &str) -> Option<PathBuf> {
 
 /// Starts the game and waits for its end on a thread of its own.
 fn play(hwnd: HWND) {
+    warn_of_heavy_settings(hwnd);
     let started = app(|a| {
         if !a.can_play() {
             return None;
@@ -1287,6 +1371,37 @@ fn put_automatic(hwnd: HWND) {
         match auto::put(&data, &game_dir, &mut a.options, &automatic) {
             Ok(()) => a.tell(Note::Done, t("Automatic settings in place: they are used at the next PLAY.")),
             Err(e) => a.tell(Note::Warn, e),
+        }
+        a.save();
+    });
+}
+
+/// Before the game starts with settings this PC would crawl with ([`auto::too_heavy`]): the automatic
+/// ones, if the player wants them. Those who keep their own are not asked again about the same.
+fn warn_of_heavy_settings(hwnd: HWND) {
+    let Some((heavy, automatic, card)) = app(|a| {
+        if !a.can_play() {
+            return None;
+        }
+        let automatic = a.automatic.clone()?;
+        let game_dir = PathBuf::from(&a.options.game_dir);
+        let heavy = auto::too_heavy(&a.layout.data(), &game_dir, &a.options, &automatic, system::screen_size())?;
+        Some((heavy, automatic, page::short_card(&a.pc.as_ref()?.card).to_string()))
+    }) else {
+        return;
+    };
+    let ask = tf(
+        "These settings are too heavy for this PC ({0}).\n\nThe game would run at about {1} frames a second in town. With the automatic settings, about {2}.\n\nPut the automatic settings in before it starts? With No, it starts with yours.",
+        &[&card, &heavy.now, &heavy.automatic],
+    );
+    let yes = message(hwnd, &ask, MB_ICONQUESTION) == IDYES;
+    app(|a| {
+        let (data, game_dir) = (a.layout.data(), PathBuf::from(&a.options.game_dir));
+        if !yes {
+            return auto::agree(&data, &game_dir, &heavy);
+        }
+        if let Err(e) = auto::put(&data, &game_dir, &mut a.options, &automatic) {
+            a.tell(Note::Warn, e);
         }
         a.save();
     });
@@ -1780,7 +1895,12 @@ fn click(hwnd: HWND, hit: Hit) {
             close_menu(hwnd);
         }
         Hit::CloseMenu => close_menu(hwnd),
-        Hit::Toast => motion::dismiss(),
+        Hit::Toast => {
+            motion::dismiss();
+            if app(|a| a.note_kind == Note::Update) {
+                show_tab(hwnd, View::Update);
+            }
+        }
         Hit::OpenMods => {
             let dir = app(|a| page::mods_folder(a));
             let _ = std::fs::create_dir_all(&dir);
@@ -2155,6 +2275,16 @@ fn window() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// No look for an update while the game runs, however long; one as it ends, then in its time.
+    #[test]
+    fn no_update_is_looked_for_while_the_game_runs() {
+        let hours = Duration::from_secs(5 * 3600);
+        assert!(!look_due(true, false, hours) && !look_due(true, true, hours));
+        assert!(look_due(false, true, Duration::ZERO), "the game has ended");
+        assert!(!look_due(false, false, LOOK_EVERY - Duration::from_secs(1)));
+        assert!(look_due(false, false, LOOK_EVERY));
+    }
 
     /// Each settings row goes through all its values and comes back, and every value is one
     /// `options.ini` takes.

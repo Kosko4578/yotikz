@@ -49,4 +49,13 @@
     0x1df91ec81a678fd0,
     0x2d0cace65bc05bb2,
     0x899bc578934bc5be,
+    // Measured in a later run the same way (2026-12-25, on foot in town: 0.15 ms together, the
+    // first three 0.08 of it): the gather of the lights by class, then single programs.
+    0x915ed81ea580a276,
+    0x8bbcbda6008eaa37,
+    0xc7feccae4e01e454,
+    0x1cd9bc634417a981,
+    0xa9a0b814cd938ec0,
+    0xa3d1a26ad0c8c2cd,
+    0x48e74d16cbfa45e3,
 ]

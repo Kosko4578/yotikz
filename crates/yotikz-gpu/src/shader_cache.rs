@@ -147,6 +147,14 @@ pub(crate) fn host_shader_quad_masked(container: &[u8]) -> Result<HostShader, St
     translation(container, "shader-quad-mask.dxil", translate)
 }
 
+/// The paired-halves variant of a mesh or pixel program's translation
+/// (`yotikz_shader::emit::translate_paired`), from the cache when there is
+/// one: an entry of its own, beside the program's translation.
+pub(crate) fn host_shader_paired(container: &[u8]) -> Result<HostShader, String> {
+    let translate = |c: &[u8]| yotikz_shader::emit::translate_paired(c).map_err(|e| e.to_string());
+    translation(container, "shader-paired.dxil", translate)
+}
+
 fn translation(
     container: &[u8],
     id: &'static str,

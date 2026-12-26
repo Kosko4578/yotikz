@@ -323,55 +323,6 @@ fn lifted(text: &str, by_4_1: bool) -> String {
     new
 }
 
-/// Once per data folder, on an AMD card: the title's own quality values, which the launcher and the
-/// menu had changed (the section `[untested]` taken out), and no frame generation, which takes the
-/// card's time from the game's own frames. The upscaler and every other choice stay. The file as it
-/// was is kept beside it as `settings-before-4.2.ini`; `amd-4.2.txt` says it was done, so a choice
-/// made later stays. Whether this was the time.
-pub fn lift_amd(data: &Path, game_dir: &Path) -> Result<bool, String> {
-    let Some(file) = title_settings_file(data, game_dir) else { return Ok(false) };
-    let done = file.with_file_name("amd-4.2.txt");
-    if done.exists() {
-        return Ok(false);
-    }
-    let failed = |p: &Path, e: std::io::Error| format!("{} could not be written: {e}", p.display());
-    match std::fs::read_to_string(&file) {
-        Ok(text) => {
-            let new = titles_own(&text);
-            if new != text {
-                let kept = file.with_file_name("settings-before-4.2.ini");
-                std::fs::write(&kept, &text).map_err(|e| failed(&kept, e))?;
-                std::fs::write(&file, new).map_err(|e| failed(&file, e))?;
-            }
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(format!("{} could not be read: {e}", file.display())),
-    }
-    if let Some(dir) = file.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| failed(dir, e))?;
-    }
-    std::fs::write(&done, "The game's own quality settings were put in once, for an AMD card.\n").map_err(|e| failed(&done, e))?;
-    Ok(true)
-}
-
-/// `text` without its section `[untested]` and with frame generation off if it was named.
-fn titles_own(text: &str) -> String {
-    let mut out = String::new();
-    let mut inside = false;
-    for line in text.split_inclusive('\n') {
-        if line.trim().starts_with('[') {
-            inside = line.trim().eq_ignore_ascii_case("[untested]");
-        }
-        if !inside {
-            out.push_str(line);
-        }
-    }
-    if setting_in(&out, "frame_generation").is_some_and(|v| v != "off") {
-        out = with_setting(&out, "picture", "frame_generation", "off");
-    }
-    out
-}
-
 /// The layer's settings file for the title of `game_dir`: `settings.ini` in its folder of `data`.
 pub(crate) fn title_settings_file(data: &Path, game_dir: &Path) -> Option<std::path::PathBuf> {
     Some(data.join(format!("{:08X}", title_id(game_dir)?)).join("settings.ini"))
@@ -654,30 +605,5 @@ mod tests {
         assert_eq!(Driver::from_exit(Some(2)), Driver::NeedsAdmin);
         assert_eq!(Driver::from_exit(Some(3)), Driver::NotNvidia);
         assert_eq!(Driver::from_exit(None), Driver::Failed);
-    }
-
-    #[test]
-    fn an_amd_card_starts_with_the_titles_own_quality() {
-        let file = "; mine\r\n[untested]\r\ntessellation = high\r\nmirror_quality = low\r\n\r\n[picture]\r\nupscaler = fsr\r\nframe_generation = 2x\r\n";
-        assert_eq!(titles_own(file), "; mine\r\n[picture]\r\nupscaler = fsr\r\nframe_generation = off\r\n");
-        let plain = "[picture]\nupscaler_mode = quality\n";
-        assert_eq!(titles_own(plain), plain, "nothing to change");
-        assert_eq!(titles_own("[picture]\nupscaler = fsr\n[Untested]\na = 1\n"), "[picture]\nupscaler = fsr\n");
-        // Once, with the player's file kept: a later choice stays.
-        let dir = std::env::temp_dir().join(format!("launcher-amd-{}", std::process::id()));
-        let (game, data) = (dir.join("game"), dir.join("data"));
-        let folder = data.join("1234ABCD");
-        std::fs::create_dir_all(&game).unwrap();
-        std::fs::create_dir_all(&folder).unwrap();
-        std::fs::write(game.join("MicrosoftGame.config"), "<Game><TitleId>1234ABCD</TitleId></Game>").unwrap();
-        let read = |name: &str| std::fs::read_to_string(folder.join(name)).unwrap();
-        std::fs::write(folder.join("settings.ini"), file).unwrap();
-        assert_eq!(lift_amd(&data, &game), Ok(true));
-        assert_eq!(read("settings.ini"), titles_own(file));
-        assert_eq!(read("settings-before-4.2.ini"), file);
-        std::fs::write(folder.join("settings.ini"), file).unwrap();
-        assert_eq!(lift_amd(&data, &game), Ok(false));
-        assert_eq!(read("settings.ini"), file);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

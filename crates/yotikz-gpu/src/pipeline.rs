@@ -64,6 +64,19 @@ pub(crate) struct Shader {
     translated: OnceLock<Option<Translated>>,
     /// A pixel program's quad mask variant ([`Shader::quad_translated`]).
     quad: OnceLock<Option<Translated>>,
+    /// A mesh or pixel program's paired-halves variant ([`Shader::paired_translated`]).
+    paired: OnceLock<Option<Translated>>,
+}
+
+/// Which form of its program a stage runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Form {
+    /// Its translation.
+    Plain,
+    /// Its quad mask variant ([`Shader::quad_translated`]).
+    QuadMasked,
+    /// Its paired-halves variant ([`Shader::paired_translated`]).
+    Paired,
 }
 
 impl std::fmt::Debug for Shader {
@@ -107,6 +120,7 @@ fn shader(stage: &'static str, bytes: &[u8]) -> Arc<Shader> {
                 container: bytes.to_vec(),
                 translated: OnceLock::new(),
                 quad: OnceLock::new(),
+                paired: OnceLock::new(),
             })
         })
         .clone()
@@ -157,6 +171,7 @@ impl Shader {
             container: self.container.clone(),
             translated,
             quad: OnceLock::new(),
+            paired: OnceLock::new(),
         }))
     }
 
@@ -167,7 +182,7 @@ impl Shader {
             &self.translated,
             || {
                 let zone = yotikz_tracy::zone!("shader translation", "{} {}", self.stage, self.hash);
-                let mut done = translate(&self.container, false);
+                let mut done = translate(&self.container, Form::Plain);
                 drop(zone);
                 // A program that does not translate, with a replacement whose interface is made
                 // from the console layout (`shader_replace::without_translation`).
@@ -277,6 +292,37 @@ impl Shader {
         )
     }
 
+    /// A mesh or pixel program's paired-halves variant, made on first use
+    /// (`yotikz_shader::emit::translate_paired`): for the pipelines that run both programs so
+    /// (`host::HostPipeline::new`). None for a program that does not translate so, and for one
+    /// whose code is a replacement's.
+    pub(crate) fn paired_translated(&self) -> Option<&Translated> {
+        timed(
+            &self.paired,
+            || {
+                if !matches!(self.stage, "mesh" | "pixel") || self.translated()?.replaced {
+                    return None;
+                }
+                let zone = yotikz_tracy::zone!("shader translation (paired halves)", "{}", self.hash);
+                let done = translate(&self.container, Form::Paired);
+                drop(zone);
+                done.inspect_err(|e| {
+                    tracing::debug!(hash = %self.hash, error = %e, "paired halves: does not translate so, runs as translated");
+                })
+                .ok()
+            },
+        )
+    }
+
+    /// The translation of the program in `form`.
+    pub(crate) fn in_form(&self, form: Form) -> Option<&Translated> {
+        match form {
+            Form::Plain => self.translated(),
+            Form::QuadMasked => self.quad_translated(),
+            Form::Paired => self.paired_translated(),
+        }
+    }
+
     /// A pixel program's quad mask variant, made on first use: its translation
     /// that begins by killing the pixels the draw's quad sample mask leaves out
     /// and is depth-tested after it runs
@@ -299,7 +345,7 @@ impl Shader {
                     return None;
                 }
                 let zone = yotikz_tracy::zone!("shader translation (quad mask variant)", "{}", self.hash);
-                let done = translate(&self.container, true);
+                let done = translate(&self.container, Form::QuadMasked);
                 drop(zone);
                 match done {
                     Ok(t) => {
@@ -402,6 +448,7 @@ pub(crate) fn quad_mask_stage(first: &Shader) -> Option<Arc<Shader>> {
         container: Vec::new(),
         translated,
         quad: OnceLock::new(),
+        paired: OnceLock::new(),
     }))
 }
 
@@ -418,9 +465,8 @@ fn untranslated(container: &[u8], hash: &str, stage: &str) -> Option<Translated>
     Some(native_half(host, programs))
 }
 
-/// The translation of `container`, or with `quad_masked` its quad mask variant
-/// (`yotikz_shader::emit::translate_quad_masked`).
-fn translate(container: &[u8], quad_masked: bool) -> Result<Translated, String> {
+/// The translation of `container` in `form`.
+fn translate(container: &[u8], form: Form) -> Result<Translated, String> {
     use yotikz_shader::{Container, FourCC};
     // The translation depends on it (a view index past a capped heap).
     crate::descriptor::host::probe_view_limit();
@@ -429,10 +475,10 @@ fn translate(container: &[u8], quad_masked: bool) -> Result<Translated, String> 
         Some(part) => yotikz_shader::native_programs(part.data).map_err(|e| e.to_string())?,
         None => Vec::new(),
     };
-    let host = if quad_masked {
-        crate::shader_cache::host_shader_quad_masked(container)?
-    } else {
-        crate::shader_cache::host_shader(container)?
+    let host = match form {
+        Form::Plain => crate::shader_cache::host_shader(container)?,
+        Form::QuadMasked => crate::shader_cache::host_shader_quad_masked(container)?,
+        Form::Paired => crate::shader_cache::host_shader_paired(container)?,
     };
     Ok(native_half(host, programs))
 }
