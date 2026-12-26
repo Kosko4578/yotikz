@@ -272,6 +272,7 @@ fn others_hold() -> u64 {
     let luid = unsafe { host.device.GetAdapterLuid() };
     let ours = host.video_memory().map_or(0, |m| m[1]);
     let others = crate::neighbours::whole_card(luid.HighPart, luid.LowPart).map_or(0, |all| all.saturating_sub(ours));
+    CROWDED.store(others > OTHERS_USUAL, Relaxed);
     tracing::info!("card memory: other programs hold {} MB at the start; the system takes it off the game's budget once the card fills", others >> 20);
     others
 }
@@ -288,6 +289,16 @@ fn beside_others(start: u64, others: u64, full: u64) -> u64 {
 /// What the desktop and small programs hold beside a game at most on a PC where the start budgets fit (1003 MB on
 /// the RTX 4060 they were measured on).
 const OTHERS_USUAL: u64 = 1280 << 20;
+
+/// Whether the other programs held more than [`OTHERS_USUAL`] at the start.
+static CROWDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Of `spare` ([`wanted`]), what is taken as free: none on a `crowded` card ([`CROWDED`]). There it does not give way
+/// fast enough: an RTX 5060 with 2.5 GB held beside the game (v4.4.1, 2026-12-26) was given 1988 to 3268 MB in the
+/// town's first twenty seconds, its use at 5.2 to 5.7 GB of 5.8, and the pool never came down again: 7.0 GB in the end.
+fn free_of(spare: u64, crowded: bool) -> u64 {
+    if crowded { 0 } else { spare }
+}
 
 /// Writes the title's category budgets: `of` in the ratio of `budget` to `full`.
 fn write_categories(of: &[u64; CATEGORIES], budget: u64, full: u64) {
@@ -402,7 +413,7 @@ pub(crate) fn follow_card(card: u64, used: u64, target: u64, spare: u64) {
     // SAFETY: the title's pool use, eight aligned bytes it writes whole.
     let pool = unsafe { (t.used as *const u64).read_volatile() };
     let now = NOW.load(Relaxed);
-    let mut want = wanted(card, used, spare, now, full, pool);
+    let mut want = wanted(card, used, free_of(spare, CROWDED.load(Relaxed)), now, full, pool);
     if want > now && !world_stands() {
         want = now;
     }
@@ -1274,6 +1285,18 @@ mod tests {
         assert_eq!(start(3000, 1843), 2437);
         assert_eq!(start(3000, 6000), 1988, "half at least");
         assert_eq!(start(1500, 6000), 1500, "never raised");
+    }
+
+    /// That RTX 5060's first looks in town: no raise from the memory kept for later on a crowded card, the
+    /// title's as before on another.
+    #[test]
+    fn a_crowded_card_is_not_filled_with_what_is_only_kept() {
+        const MB: u64 = 1 << 20;
+        let next = |used: u64, spare: u64, crowded: bool| {
+            wanted(5814 * MB, used * MB, free_of(spare * MB, crowded), 2244 * MB, 3977 * MB, 2244 * MB) / MB
+        };
+        assert_eq!((next(5418, 731, true), next(5418, 731, false)), (2244, 2372));
+        assert_eq!(next(5200, 749, true), 2372, "real room is still given");
     }
 
     /// An 8 GB card with 5.9 GB of budget: lowered from what the title holds, not from a budget

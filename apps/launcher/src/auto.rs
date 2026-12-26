@@ -200,7 +200,7 @@ impl Automatic {
 }
 
 /// What a player set to their taste, not to their PC: kept when the automatic settings are put in.
-const TASTE: [&str; 5] = ["button_icons", "gamma", "motion_blur", "motion_blur_limit", "motion_blur_scale"];
+const TASTE: [&str; 7] = ["button_icons", "focus_blur", "gamma", "haze_blur", "motion_blur", "motion_blur_limit", "motion_blur_scale"];
 
 /// The automatic settings' file, with the taste of the file `old` they replace.
 fn over(old: &str, auto: &Automatic) -> String {
@@ -361,8 +361,15 @@ pub fn renew(data: &Path, game_dir: &Path, o: &mut Options, auto: &Automatic) ->
 pub fn renew_amd(data: &Path, game_dir: &Path, o: &mut Options, auto: &Automatic) -> Result<bool, String> {
     let Some(file) = system::title_settings_file(data, game_dir) else { return Ok(false) };
     let done = file.with_file_name("amd-4.4.txt");
+    // Once, for those who had v4.4: the finer quality made for this card, where the file names none
+    // of its own. A player's RX 9060 XT was found without it (2026-12-26), why is not known.
+    let filled = |text: &str| {
+        let missing = auto.quality().into_iter().filter(|(key, _)| system::setting_in(text, key).is_none());
+        missing.fold(text.to_owned(), |new, (key, value)| system::with_setting(&new, "untested", key, value))
+    };
+    const MARK: &str = "4.4.2-amd";
     if done.exists() {
-        return Ok(false);
+        return system::lift_once(&file, MARK, filled);
     }
     let old = std::fs::read_to_string(&file).unwrap_or_default();
     put(data, game_dir, o, auto)?;
@@ -374,6 +381,7 @@ pub fn renew_amd(data: &Path, game_dir: &Path, o: &mut Options, auto: &Automatic
     }
     o.amd_compatibility = true;
     std::fs::write(&done, "The settings made for an AMD card were put in once.\n").map_err(|e| failed(&done, e))?;
+    system::lift_once(&file, MARK, str::to_owned)?;
     Ok(true)
 }
 
@@ -620,6 +628,24 @@ mod tests {
         assert!(!o.amd_compatibility && !o.series_s);
         assert_eq!(std::fs::read_to_string(&f.file).unwrap(), before);
         let _ = std::fs::remove_dir_all(&f.dir);
+    }
+
+    /// An AMD card's file without the finer quality is given it once; what it names stays, as does
+    /// the haze's blur when the automatic settings are asked for.
+    #[test]
+    fn an_amd_card_is_given_the_quality_it_lacks() {
+        let auto = Automatic::for_pc(&pc("AMD Radeon RX 9060 XT", 16, 15), Some(QHD));
+        let f = Folders::new("amd-lacks");
+        std::fs::write(&f.file, "[picture]\nupscaler_mode = performance\nhaze_blur = off\n\n[untested]\ntexture_quality = high\n").unwrap();
+        std::fs::write(f.file.with_file_name("amd-4.4.txt"), "").unwrap();
+        let mut o = Options::default();
+        assert_eq!(renew_amd(&f.data, &f.game, &mut o, &auto), Ok(true));
+        for (key, value) in [("upscaler_mode", "performance"), ("texture_quality", "high"), ("reflection_quality", "high"), ("tessellation", "high")] {
+            assert_eq!(system::setting_in(&f.text(), key).as_deref(), Some(value), "{key}");
+        }
+        assert_eq!(renew_amd(&f.data, &f.game, &mut o, &auto), Ok(false));
+        put(&f.data, &f.game, &mut o, &auto).unwrap();
+        assert_eq!(system::setting_in(&f.text(), "haze_blur").as_deref(), Some("off"));
     }
 
     #[test]

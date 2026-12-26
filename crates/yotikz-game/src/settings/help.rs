@@ -18,6 +18,7 @@ const HELP: &[(&str, &str)] = &[
     ("texture_detail", "Loads less detailed textures to save the graphics card's memory. Leave it on full unless that memory is full (the VRAM row of the F9 panel): full memory makes the game stutter."),
     ("speed_textures", "The game stops sharpening textures while you drive fast, so cars, signs and the road stay blurry until you slow down. Full keeps them sharp. If fast driving stutters on your PC, try 1 level down."),
     ("haze_blur", "The game blurs what lies far away behind the haze. Drawn smaller than your screen, that blur comes out too wide and the distance looks smeared. Auto brings it back to its right size; off keeps the haze without the blur."),
+    ("focus_blur", "The game's camera has a focus, like a real one: what is nearer or farther gets blurred. Off keeps the picture sharp at every distance, film scenes too. Auto keeps the game's blur, and turns it off on AMD cards, where the distance stayed blurred."),
     ("light_grain", "In dark places the game's soft light is grainy, most of all just behind what moves. Auto halves that grain; none takes it away, at the risk of soft patches of light. Look at a dark place while you change it."),
     ("scaling_mode", "The size the game is drawn at, as a part of the output's, when neither DLSS nor FSR is on. Smaller is faster and blurrier."),
     ("taa", "Smooths jagged edges and shimmer by mixing several frames. 0 turns it off: sharper, but edges flicker. 1 is the game's own value."),

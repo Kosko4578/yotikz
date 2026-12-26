@@ -19,20 +19,20 @@ ja AMD カードで改善
 ko AMD 카드에서 개선
 zh AMD 显卡表现更好
 
-= the fog is back, and the picture is drawn larger
-fr le brouillard est revenu, l'image est dessinée plus grande
-de der Nebel ist zurück, das Bild wird größer gezeichnet
-es vuelve la niebla y la imagen se dibuja más grande
-it torna la nebbia e l'immagine è disegnata più grande
-pt a névoa voltou e a imagem é desenhada maior
-pl mgła wróciła, a obraz jest rysowany większy
-ru туман вернулся, картинка рисуется крупнее
-uk туман повернувся, картинка малюється більшою
-tr sis geri geldi, görüntü daha büyük çiziliyor
-nl de mist is terug en het beeld wordt groter getekend
-ja 霧が戻り、映像をより大きく描画
-ko 안개가 돌아오고 화면을 더 크게 그림
-zh 雾效回归，画面以更大尺寸绘制
+= the camera's focus blur is off, and one freeze is avoided
+fr le flou de mise au point est coupé, un blocage est évité
+de die Fokusunschärfe ist aus, ein Hänger wird vermieden
+es el desenfoque de la cámara está apagado y se evita un bloqueo
+it la sfocatura della camera è spenta e un blocco è evitato
+pt o desfoque da câmera está desligado e um travamento é evitado
+pl rozmycie ostrości kamery wyłączone, jedno zawieszenie mniej
+ru размытие фокуса камеры выключено, одно зависание устранено
+uk розмиття фокуса камери вимкнено, одне зависання усунено
+tr kamera odak bulanıklığı kapalı, bir donma önlendi
+nl de focusonscherpte van de camera staat uit, één vastloper vermeden
+ja カメラのピントぼけをオフにし、停止を一つ回避
+ko 카메라 초점 흐림을 끄고 멈춤 하나를 방지
+zh 关闭镜头对焦模糊，并避免一种卡死
 
 = Fits a crowded graphics card
 fr S'adapte à une carte déjà occupée

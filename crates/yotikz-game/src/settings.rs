@@ -60,6 +60,9 @@ pub enum Target {
     /// How wide the haze blurs the distance (`yotikz_gpu::haze`): 0 as on
     /// a picture drawn 1920 pixels wide, 1 the title's own, 2 not at all.
     HazeBlur,
+    /// The blur of what the camera is not focused on (`yotikz_gpu::focus`): 0 the title's own but
+    /// none on AMD's cards, 1 the title's own, 2 none.
+    FocusBlur,
     /// How far the indirect light is shifted at random (`yotikz_gpu::grain`):
     /// 0 half as far as the title does, 1 as far, 2 not at all.
     LightGrain,
@@ -94,7 +97,7 @@ impl Target {
             Target::FrameGeneration => Some("off"),
             Target::FrameGenerator => Some("DLSS where the card has it, else FSR"),
             Target::TextureDetail | Target::SpeedTextures => Some("full"),
-            Target::HazeBlur | Target::LightGrain | Target::DlssModel => Some("auto"),
+            Target::HazeBlur | Target::FocusBlur | Target::LightGrain | Target::DlssModel => Some("auto"),
             Target::Anisotropy => Some("16x"),
             Target::Pacing => Some("on"),
             Target::ButtonIcons => Some("auto"),
@@ -115,6 +118,7 @@ impl Target {
             | Target::TextureDetail
             | Target::SpeedTextures
             | Target::HazeBlur
+            | Target::FocusBlur
             | Target::LightGrain
             | Target::DlssModel
             | Target::Anisotropy
@@ -475,6 +479,16 @@ pub const SETTINGS: &[Setting] = &[
         choices: &[c("auto", 0.0), c("title's own", 1.0), c("off", 2.0)],
         when: When::Now,
         env: Some("YOTIKZ_HAZE_BLUR"),
+    },
+    Setting {
+        key: "focus_blur",
+        page: Page::Picture,
+        label: "Camera focus blur",
+        about: "The title's camera has a focus: what lies nearer or farther than it is blurred. auto: the title's own, and none on AMD cards, where the distance was seen blurred all the time; title's own; off: sharp at every distance.",
+        target: Target::FocusBlur,
+        choices: &[c("auto", 0.0), c("title's own", 1.0), c("off", 2.0)],
+        when: When::Now,
+        env: Some("YOTIKZ_FOCUS_BLUR"),
     },
     Setting {
         key: "light_grain",

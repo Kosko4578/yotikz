@@ -76,6 +76,11 @@ impl Opt {
             When::Reset if matches!(self.def.target, Target::Upscaler | Target::UpscalerScale) && !yotikz_gpu::dlss::live() => {
                 When::Start("neither DLSS nor FSR is there, or no hook of the title's frame reset")
             }
+            // An RX 9060 XT stopped answering 23 s after such a change in town (v2.8, 2026-12-15), and again 12 s
+            // after one (v4.4, 2026-12-26). The cause is not known.
+            When::Reset if yotikz_gpu::focus::amd() => {
+                When::Start("changed while playing, it can stop an AMD card")
+            }
             When::Reset if !yotikz_gpu::room_for_reset() => {
                 When::Start("the graphics card's memory is too full to change it now")
             }
@@ -268,7 +273,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
         },
         // One of the option's own values, or its number.
-        Target::SpeedTextures | Target::HazeBlur | Target::LightGrain => match text.trim() {
+        Target::SpeedTextures | Target::HazeBlur | Target::FocusBlur | Target::LightGrain => match text.trim() {
             "0" => Some(0.0),
             "1" => Some(1.0),
             "2" => Some(2.0),
@@ -305,6 +310,7 @@ fn ours(target: Target, value: Option<f64>) {
         Target::TextureDetail => yotikz_gpu::cardmem::ask_texture_drop(value.unwrap_or(0.0) as u32),
         Target::SpeedTextures => yotikz_gpu::cardmem::ask_speed_textures(value.unwrap_or(0.0) as u32),
         Target::HazeBlur => yotikz_gpu::haze::ask(value.unwrap_or(0.0) as u32),
+        Target::FocusBlur => yotikz_gpu::focus::ask(value.unwrap_or(0.0) as u32),
         Target::LightGrain => yotikz_gpu::grain::ask(value.unwrap_or(0.0) as u32),
         Target::Anisotropy => yotikz_gpu::sampler::ask_anisotropy(value.unwrap_or(16.0) as u32),
         Target::Pacing => yotikz_gpu::pace::ask(value != Some(0.0)),
@@ -326,7 +332,7 @@ fn ours_status(target: Target) -> String {
         Target::TextureDetail => yotikz_gpu::cardmem::texture_drop_status(),
         Target::SpeedTextures => yotikz_gpu::cardmem::speed_textures_status(),
         Target::HazeBlur => yotikz_gpu::haze::status(),
-        Target::LightGrain => String::new(),
+        Target::FocusBlur | Target::LightGrain => String::new(),
         Target::Anisotropy => yotikz_gpu::sampler::anisotropy_status(),
         Target::Pacing => yotikz_gpu::pace::status(),
         Target::ButtonIcons => String::new(),
@@ -646,6 +652,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::TextureDetail
             | Target::SpeedTextures
             | Target::HazeBlur
+            | Target::FocusBlur
             | Target::LightGrain
             | Target::DlssModel
             | Target::Anisotropy
@@ -679,6 +686,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::TextureDetail
             | Target::SpeedTextures
             | Target::HazeBlur
+            | Target::FocusBlur
             | Target::LightGrain
             | Target::DlssModel
             | Target::Anisotropy

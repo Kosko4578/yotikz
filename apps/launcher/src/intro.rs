@@ -12,7 +12,7 @@ use std::path::Path;
 use std::time::Duration;
 
 /// The version whose news [`NEWS`] tells. Changed with the news, at each release.
-pub const RELEASE: &str = "4.4.1";
+pub const RELEASE: &str = "4.4.2";
 
 /// How long the card takes to go once closed.
 pub const OUT: Duration = Duration::from_millis(400);
@@ -42,8 +42,8 @@ const WELCOME: [Item; 6] = [
 ];
 
 const NEWS: [Item; 6] = [
+    Item { title: "Better on AMD cards", line: "the camera's focus blur is off, and one freeze is avoided" },
     Item { title: "Fits a crowded graphics card", line: "leaves room for what your other programs use" },
-    Item { title: "Better on AMD cards", line: "the fog is back, and the picture is drawn larger" },
     Item { title: "Smoother in town", line: "the jerk every five seconds is gone" },
     Item { title: "More frames on NVIDIA cards", line: "cars and people cost the card less" },
     Item { title: "Light that lets go", line: "a lamp's glow no longer stays on clothes" },
