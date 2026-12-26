@@ -484,7 +484,8 @@ fn depth_now() -> (usize, usize) {
         .fold((0, 0), |(w, r), l| (w + l.reads.len(), r + l.running.len()))
 }
 
-/// The workers' priority (`YOTIKZ_DSTORAGE_PRIORITY`, read once): below
+/// The priority of the workers' heavy stretches (`yotikz_gpu::heavy`: where they inflate, unpack
+/// and detile, holding nothing; `YOTIKZ_DSTORAGE_PRIORITY`, read once): below
 /// the title's threads by default, `lowest` lower still, `0` as Windows
 /// gives it (the title's own). The workers read, inflate, copy and detile
 /// (`yotikz_gpu::mips::landed`): in a town run's slowest frames that was
@@ -509,13 +510,11 @@ fn work(scheduler: &'static Scheduler) {
         let priority = worker_priority();
         tracing::info!(
             priority = ?priority,
-            "dstorage: the workers' priority (YOTIKZ_DSTORAGE_PRIORITY; none: the title's own)"
+            "dstorage: the priority the workers inflate, unpack and detile at (YOTIKZ_DSTORAGE_PRIORITY; none: the title's own)"
         );
         priority
     }) {
-        use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority};
-        // SAFETY: this thread's own handle.
-        unsafe { SetThreadPriority(GetCurrentThread(), priority) };
+        yotikz_gpu::heavy::below(priority);
     }
     let mut lanes = scheduler.lock();
     loop {
@@ -1062,7 +1061,10 @@ fn unpacked_source(request: &Request, bc: u8) -> Result<Cow<'static, [u8]>, HRES
 /// `tables`, else zlib. Returns the bytes it produced.
 fn unpack(request: &Request, bc: u8, tables: Option<&Tables>, source: &[u8], out: &mut [u8]) -> Result<usize, HRESULT> {
     match tables {
-        Some(tables) => stats::timed(Phase::Unpack, || bcpack::decode(bc, source, out, tables))
+        Some(tables) => stats::timed(Phase::Unpack, || {
+            let _heavy = yotikz_gpu::heavy::stretch();
+            bcpack::decode(bc, source, out, tables)
+        })
             .map(|()| out.len())
             .map_err(|e| fail(request, INVALID_DATA, &e.to_string())),
         None => inflate(source, out).map_err(|hr| fail(request, hr, "zlib")),
@@ -1074,6 +1076,7 @@ fn unpack(request: &Request, bc: u8, tables: Option<&Tables>, source: &[u8], out
 /// nothing says that is required.
 fn inflate(source: &[u8], out: &mut [u8]) -> Result<usize, HRESULT> {
     let _zone = yotikz_tracy::zone!("dstorage: inflate");
+    let _heavy = yotikz_gpu::heavy::stretch();
     stats::timed(Phase::Inflate, || inflate_into(source, out))
 }
 

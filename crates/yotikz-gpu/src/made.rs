@@ -15,6 +15,8 @@
 use std::collections::HashMap;
 use std::panic::Location;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::time::Instant;
 
 type Site = (&'static str, &'static Location<'static>);
 
@@ -29,6 +31,47 @@ pub(crate) fn at(what: &'static str, bytes: u64) {
     let entry = made.get_or_insert_with(HashMap::new).entry(site).or_default();
     entry.0 += 1;
     entry.1 += bytes;
+}
+
+/// A call of the host's that makes or frees memory: NVIDIA's driver does them one after the
+/// other for the whole device, and what else needs its lock then waits (`crate::heaps`).
+#[derive(Clone, Copy)]
+pub(crate) enum Step {
+    /// A heap of placed buffers made, and one released.
+    Heap,
+    Release,
+    /// A buffer with memory of its own made.
+    Buffer,
+    /// A streamed texture placed (its heap made with it, or waited for).
+    Texture,
+}
+
+/// By [`Step`]: how many since the last line, their microseconds, the longest.
+static TOOK: [[AtomicU64; 3]; 4] = [const { [const { AtomicU64::new(0) }; 3] }; 4];
+
+/// The call of `step` begun at `began` has returned.
+pub(crate) fn took(step: Step, began: Instant) {
+    let us = began.elapsed().as_micros() as u64;
+    let [count, sum, longest] = &TOOK[step as usize];
+    count.fetch_add(1, Relaxed);
+    sum.fetch_add(us, Relaxed);
+    longest.fetch_max(us, Relaxed);
+}
+
+/// The line of [`took`]'s since the last one, where one of them took long enough to be felt.
+pub(crate) fn took_line() {
+    let took = TOOK.each_ref().map(|t| t.each_ref().map(|n| n.swap(0, Relaxed)));
+    if took.iter().all(|t| t[2] < 4_000) {
+        return;
+    }
+    let names = ["heaps made", "heaps released", "buffers of their own made", "textures placed"];
+    let said: Vec<String> = names
+        .iter()
+        .zip(took)
+        .filter(|(_, t)| t[0] > 0)
+        .map(|(name, [n, us, longest])| format!("{n} {name} in {:.1} ms, the longest {:.1}", us as f64 / 1e3, longest as f64 / 1e3))
+        .collect();
+    tracing::info!("memory asked of the host's driver since the last such line: {}", said.join("; "));
 }
 
 /// Says what was made since the last line, per frame, most made first.

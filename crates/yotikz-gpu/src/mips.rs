@@ -1358,7 +1358,10 @@ fn detile(
             .iter()
             .map(|&&(mip, _, _, footprint, rows, _)| crate::texture::Part { mip: mip - shift, slice: in_layout, footprint, rows })
             .collect();
-        if !crate::texture::detile_into(&r, bytes, data, &detile_parts) {
+        let heavy = crate::heavy::stretch();
+        let detiled = crate::texture::detile_into(&r, bytes, data, &detile_parts);
+        drop(heavy);
+        if !detiled {
             add(NOT_DETILED, 1);
             continue;
         }
@@ -1380,6 +1383,7 @@ fn detile(
             let row_bytes = m.width as usize * layout.desc.element_bytes as usize;
             let mut image = vec![0u8; row_bytes * m.height as usize];
             let slice_bytes = image.len();
+            let _heavy = crate::heavy::stretch();
             if r.detile(bytes, 0, in_layout, &mut image, row_bytes, slice_bytes).is_ok() {
                 d.cpu.push((slice, image));
             }

@@ -12647,6 +12647,7 @@ impl Host {
         let desc = buffer_desc(size, flags);
         let mut buffer: Option<ID3D12Resource> = None;
         let mut data = std::ptr::null_mut();
+        let began = std::time::Instant::now();
         // SAFETY: plain creation of a buffer, mapped whole if asked (in a
         // heap the CPU maps).
         let made = unsafe {
@@ -12658,6 +12659,7 @@ impl Host {
                 Ok(buffer)
             })
         };
+        crate::made::took(crate::made::Step::Buffer, began);
         match made {
             Ok(buffer) => {
                 crate::hostmem::committed(pool, &heap, &buffer);
@@ -13137,6 +13139,7 @@ impl Meter {
             // above.
             let line_frames = LINE_FRAMES.swap(0, Ordering::Relaxed).max(1) as f64;
             self.intervals_line();
+            crate::made::took_line();
             crate::pace::line();
             crate::reflex::line();
             #[cfg(feature = "diagnostics")]
@@ -13979,6 +13982,45 @@ impl Host {
         let flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
         self.committed_buffer("unordered access", pool, size, heap, flags, D3D12_RESOURCE_STATE_COMMON, false)
             .map(|(buffer, _)| buffer)
+    }
+
+    /// A buffer as [`Host::uav_buffer`]'s for the copy of a buffer object, and
+    /// whether it is a piece of a heap of ours (`crate::heaps`) and so not
+    /// zeroed: the copy's first upload then writes all of it.
+    #[track_caller]
+    pub(crate) fn object_buffer(&self, size: u64) -> Option<(ID3D12Resource, bool)> {
+        let placed = crate::heaps::buffer(
+            &self.device,
+            crate::heaps::Kind::Copies,
+            Pool::Copies,
+            size,
+            D3D12_RESOURCE_STATE_COMMON,
+            D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+        );
+        match placed {
+            Some(buffer) => {
+                MADE[4].fetch_add(1, Ordering::Relaxed);
+                MADE[5].fetch_add(size, Ordering::Relaxed);
+                note_buffer("unordered access", &buffer, size);
+                Some((buffer, true))
+            }
+            None => Some((self.uav_buffer(Pool::Copies, size)?, false)),
+        }
+    }
+
+    /// A buffer as [`Host::uav_buffer`]'s that a copy fills before it is read:
+    /// a piece of a heap of ours, not zeroed, where one can be placed.
+    #[track_caller]
+    pub(crate) fn through_buffer(&self, size: u64) -> Option<ID3D12Resource> {
+        crate::heaps::buffer(
+            &self.device,
+            crate::heaps::Kind::Card,
+            Pool::Bind,
+            size,
+            D3D12_RESOURCE_STATE_COMMON,
+            D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+        )
+        .or_else(|| self.uav_buffer(Pool::Bind, size))
     }
 
     /// A buffer as [`Host::uav_buffer`]'s of `size` bytes (a multiple of

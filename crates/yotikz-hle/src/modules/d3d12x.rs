@@ -41,6 +41,7 @@ pub fn use_shader_cache(dir: std::path::PathBuf) {
     yotikz_gpu::shader_cache::use_shader_cache(dir);
 }
 
+pub use yotikz_gpu::last_present;
 pub use yotikz_gpu::pipeline::{save_pipeline_cache, stacks_at_stall, wait_until_all_made};
 /// Our own compiled shaders in place of translations, for the run's start and the offline
 /// translator.

@@ -49,7 +49,7 @@ pub use relocate::{MoveError, Moved, function_ends, move_data};
 pub use replay::{MAX_ADDED, detour_found, replay_bytes, replay_dirty, replay_for, replay_install, replayed};
 pub use hooks::watchdog_heartbeat;
 pub use resolve::{ImportResolver, Provenance, Resolution};
-pub use stacks::{dump_stacks, dump_stacks_on_schedule};
+pub use stacks::{Paging, Seen, dump_stacks, dump_stacks_on_schedule, look, paging};
 pub use threads::disable_thread_calls;
 pub use thunks::UnimplementedPolicy;
 pub use tls::title_tls_index;

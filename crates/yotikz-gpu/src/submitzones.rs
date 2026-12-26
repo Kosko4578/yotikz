@@ -334,6 +334,17 @@ pub(crate) fn landed() {
     }
 }
 
+/// The title's last present: how many there were, when (microseconds since [`BEGAN`]), and the
+/// draws of the frame it ended.
+static LAST: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+static BEGAN: LazyLock<Instant> = LazyLock::new(Instant::now);
+
+/// Presents so far, microseconds since the last one, and its frame's draws.
+pub fn last_present() -> (u64, u64, u64) {
+    let [count, at, draws] = LAST.each_ref().map(|n| n.load(Relaxed));
+    (count, (BEGAN.elapsed().as_micros() as u64).saturating_sub(at), draws)
+}
+
 /// The title presented, `us` microseconds after the present before; the
 /// card's microseconds with nothing of ours queued and the draws are since
 /// the start.
@@ -351,6 +362,9 @@ pub(crate) fn presented(us: u64, card_idle: u64, draws: u64) {
         counts: std::array::from_fn(|i| counts[i] - counts_before[i]),
         steps: std::array::from_fn(|i| steps[i] - steps_before[i]),
     };
+    LAST[1].store(BEGAN.elapsed().as_micros() as u64, Relaxed);
+    LAST[2].store(took.counts[1], Relaxed);
+    LAST[0].fetch_add(1, Relaxed);
     if let Some((_, since)) = &*TABLE {
         let _ = write!(frames.rows, "F\t{}\t{us}", since.elapsed().as_micros());
         for n in took.counts.iter().chain(&took.steps) {

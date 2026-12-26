@@ -48,6 +48,7 @@ mod passes;
 pub mod pager;
 pub mod pieces;
 /// Streamed mip levels on the card, under handles (in the title's memory's place).
+pub mod heavy;
 pub mod mips;
 mod bufobj;
 /// The title's freed view slots, held back from its pool while lists in flight can name them.
@@ -143,6 +144,7 @@ mod writers;
 
 pub use host::{alt_enter, on_every_report, on_failure, on_frame_thread, on_report, on_window_input, window_input};
 pub use hostmem::{room_for_reset, title_wc_heap};
+pub use submitzones::last_present;
 pub use titleviews::title_memory_view;
 pub use turns::options_given_by;
 /// For the runtime's changes of mapping (`yotikz-hle` xmem): `f`, a call

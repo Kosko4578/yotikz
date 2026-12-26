@@ -19,7 +19,15 @@ press PLAY. You need your own copy of the game. The first start prepares the gam
 - **Smoother in town:** about every five seconds, Yotikz made the game wait until the graphics card had
   finished everything, to clear away what was no longer used: a small jerk, again and again. It clears
   away without that wait now. The drawing also no longer waits for the threads that load textures.
-  Jerks can remain where a lot loads at once.
+- **The big jerks:** when a lot loaded at once, several threads asked the graphics driver for memory at the
+  same moment and queued there, with the game behind them. One thread now gets it ready ahead of time. In
+  town on our RTX 4060, frames of more than a tenth of a second came two or three times a minute with
+  v4.3; a drive of five minutes had none (one drive each, the first minute in town left out). There can
+  still be a short freeze as the town appears, and smaller jerks where a lot loads.
+- **Less of your PC's memory:** the code of shaders not in use is read from the disk when needed, not held.
+  On our 16 GB PC, 0.7 to 0.9 GB more stays free in town.
+- **Calmer reflections on rough ground:** they now blend twice as many rays, against the small bright
+  squares they could leave in places.
 - **More frames on NVIDIA cards:** the shaders that shape cars, people, cables and shadows were rewritten
   for these cards, to draw the same thing in less time. In town on our RTX 4060, old and new by turns
   within one run: 1.1 to 1.8 ms less a frame, one to two frames a second.

@@ -1098,10 +1098,16 @@ impl Queue {
 /// ([`make_upload`]), so that the drains are not held up by a creation;
 /// then the lock is taken again, `may` decided again, and the cut made
 /// with the new memory, which replaces the arena only if it still lacks
-/// room (another cut may have made one meanwhile; the spare is let go after
-/// the lock).
+/// room.
+///
+/// One thread makes an arena at a time, and the others short of room then cut
+/// from it: a drive's five reading threads each made one of [`ARENA`] bytes
+/// when the arena was full, and let go four of them, all in the driver at once
+/// (`crate::heaps`, 134 ms in a frame, 2026-12-26).
 fn upload_then<R>(len: u64, may: impl Fn(&Queue) -> bool, then: impl FnOnce(&mut Queue, Cut) -> R) -> Option<R> {
-    let want = {
+    static MAKING: Mutex<()> = Mutex::new(());
+    let mut making = None;
+    let want = loop {
         let mut g = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
         let q = g.get_or_insert_with(Queue::default);
         if !may(q) {
@@ -1109,7 +1115,11 @@ fn upload_then<R>(len: u64, may: impl Fn(&Queue) -> bool, then: impl FnOnce(&mut
         }
         match q.cut(len, None) {
             Ok((cut, _)) => return Some(then(q, cut)),
-            Err(want) => want,
+            Err(Want::Arena) if making.is_none() => {
+                drop(g);
+                making = Some(MAKING.lock().unwrap_or_else(|e| e.into_inner()));
+            }
+            Err(want) => break want,
         }
     };
     let made = make_upload(want)?;

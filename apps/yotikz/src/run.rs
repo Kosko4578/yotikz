@@ -129,6 +129,8 @@ pub fn run(
     yotikz_hle::modules::placement::start();
     // `YOTIKZ_SAMPLE`: where the threads spend their time.
     crate::sampler::start();
+    // `YOTIKZ_LONG_FRAMES`: what a frame that takes too long waits for.
+    crate::longframes::start();
     crate::phasesampler::watch_submissions();
     // The settings file before the hooks that read it.
     yotikz_hle::settings::load(yotikz_hle::runtime::title().settings_file());

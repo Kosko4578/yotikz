@@ -40,7 +40,8 @@ use super::host::{GraphicsState, HostPipeline};
 /// What a host pipeline is made from, and the host pipeline once made.
 pub(crate) struct Pending {
     shaders: Vec<Arc<Shader>>,
-    pub(crate) graphics: Option<Box<GraphicsState>>,
+    /// Shared by the pipelines with the same ([`one_state`]).
+    pub(crate) graphics: Option<Arc<GraphicsState>>,
     queue_state: AtomicU8,
     made: OnceLock<Option<HostPipeline>>,
     /// What identifies it across runs (shader containers and state).
@@ -78,7 +79,9 @@ unsafe impl Sync for Pending {}
 
 impl Pending {
     pub(crate) fn new(shaders: Vec<Arc<Shader>>, graphics: Option<Box<GraphicsState>>) -> Pending {
-        let key = key_of(shaders.iter().map(|s| (s.stage, s.hash.as_str())), graphics.as_deref());
+        let described = graphics.as_ref().map(|g| g.describe()).unwrap_or_default();
+        let key = key_with(shaders.iter().map(|s| (s.stage, s.hash.as_str())), &described);
+        let graphics = graphics.map(|g| one_state(g, &described));
         Pending {
             shaders,
             graphics,
@@ -204,6 +207,9 @@ impl Pending {
                 !asked
             };
             if released {
+                if super::code::over(true) {
+                    super::let_code_go();
+                }
                 let (lock, done) = &DONE;
                 let _held = lock.lock().unwrap_or_else(|e| e.into_inner());
                 done.notify_all();
@@ -213,6 +219,9 @@ impl Pending {
             if let Some(name) = super::blobs::take_name() {
                 super::blobs::note_name(&self.key, name);
             }
+        }
+        if super::code::over(HOLD.load(Ordering::Relaxed) || AT_PHASES.load(Ordering::Relaxed)) {
+            super::let_code_go();
         }
         let compute = made.is_some() && self.computes();
         let keep = made.is_none() || compute || {
@@ -276,7 +285,7 @@ impl Pending {
         let named: Vec<String> = self
             .shaders
             .iter()
-            .map(|s| format!("{} {} {}", s.stage, s.hash, entry_name(&s.container).unwrap_or("?")))
+            .map(|s| format!("{} {} {}", s.stage, s.hash, entry_name(&s.container.bytes()).unwrap_or("?").to_owned()))
             .collect();
         named.join(", ")
     }
@@ -285,13 +294,31 @@ impl Pending {
 /// What identifies a title pipeline across runs: its shaders, by stage and
 /// container hash, and all its graphics state holds.
 pub(crate) fn key_of<'a>(shaders: impl Iterator<Item = (&'a str, &'a str)>, graphics: Option<&GraphicsState>) -> String {
+    key_with(shaders, &graphics.map(|g| g.describe()).unwrap_or_default())
+}
+
+/// [`key_of`], with the graphics state as it describes itself (none: nothing).
+fn key_with<'a>(shaders: impl Iterator<Item = (&'a str, &'a str)>, described: &str) -> String {
     let mut key = blake3::Hasher::new();
     for (stage, hash) in shaders {
         key.update(stage.as_bytes());
         key.update(hash.as_bytes());
     }
-    key.update(graphics.map(|g| g.describe()).unwrap_or_default().as_bytes());
+    key.update(described.as_bytes());
     key.finalize().to_hex()[..32].to_owned()
+}
+
+/// The one graphics state that describes itself as `described` (all a state holds): `state`, or
+/// the same met before: 1.4 KB each, of which many of the title's 90,000 pipelines have the same.
+fn one_state(state: Box<GraphicsState>, described: &str) -> Arc<GraphicsState> {
+    /// Free to pass between threads as [`Pending`] is.
+    struct Shared(Arc<GraphicsState>);
+    // SAFETY: as for `Pending`: only read after creation.
+    unsafe impl Send for Shared {}
+    static STATES: Mutex<Option<HashMap<[u8; 32], Shared>>> = Mutex::new(None);
+    let mut states = STATES.lock().unwrap_or_else(|e| e.into_inner());
+    let hash = *blake3::hash(described.as_bytes()).as_bytes();
+    states.get_or_insert_with(HashMap::new).entry(hash).or_insert_with(|| Shared(Arc::from(state))).0.clone()
 }
 
 /// The title's name of a shader (`PS_<name>_<hash>_Wrapped`), as its
@@ -1020,7 +1047,7 @@ fn listed() {
             let shaders: Option<Vec<Arc<Shader>>> = listed
                 .shaders
                 .iter()
-                .map(|(stage, hash)| containers.get(hash).map(|container| super::shader(stage, container)))
+                .map(|(stage, hash)| containers.get(hash).map(|stored| super::stored_shader(stage, stored)))
                 .collect();
             let Some(shaders) = shaders else {
                 without_shader += 1;
@@ -1223,7 +1250,9 @@ fn progress() {
                 let since = *empty_since.get_or_insert_with(Instant::now);
                 if LISTED_QUEUED.load(Ordering::Relaxed) && since.elapsed() >= HOLD_EMPTY {
                     HOLD.store(false, Ordering::Relaxed);
+                    super::let_code_go();
                     let [containers, container_bytes, translations, code_bytes] = super::kept();
+                    let [_, codes_again, again_bytes] = super::code::counts();
                     tracing::info!(
                         made,
                         still_queued = waiting,
@@ -1233,6 +1262,8 @@ fn progress() {
                         containers_mb = container_bytes >> 20,
                         translations,
                         translations_mb = code_bytes >> 20,
+                        read_again = codes_again,
+                        read_again_mb = again_bytes >> 20,
                         ram_gb = format_args!("{:.2}", crate::host::private_resident() as f64 / 1e9),
                         "pipelines: {}, the title gets its input",
                         if quick_start() {

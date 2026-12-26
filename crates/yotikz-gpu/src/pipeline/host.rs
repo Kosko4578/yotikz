@@ -591,8 +591,8 @@ fn paired(shaders: &[Arc<Shader>]) -> bool {
     if !yotikz_shader::emit::travels_in_pairs(m, p) {
         return false;
     }
-    let (Some(a), Some(b)) = (ms.paired_translated(), ps.paired_translated()) else { return false };
-    let agree = yotikz_shader::emit::signatures_agree(&a.host.dxil, &b.host.dxil);
+    let (Some(a), Some(b)) = (ms.code(Form::Paired), ps.code(Form::Paired)) else { return false };
+    let agree = yotikz_shader::emit::signatures_agree(&a, &b);
     if !agree {
         tracing::warn!(?shaders, "paired halves: the two programs do not agree, they run as translated");
     }
@@ -666,9 +666,8 @@ impl HostPipeline {
         if mesh.is_some() && !host()?.mesh_shaders() {
             return refuse("the host GPU has no mesh shaders (or no shader model 6.6)", shaders);
         }
-        for &(s, _, form) in &stages {
-            s.in_form(form)?;
-        }
+        // Their code, held until the pipeline is made (`super::code`).
+        let codes = stages.iter().map(|&(s, _, form)| s.code(form)).collect::<Option<Vec<_>>>()?;
         let host = host()?;
 
         // The root signature the translated shaders' bindings define.
@@ -821,13 +820,10 @@ impl HostPipeline {
             None => Some(super::blobs::without_blob()),
         };
         let code = |i: usize| {
-            stages.get(i).and_then(|&(s, _, form)| s.in_form(form)).map_or(
-                D3D12_SHADER_BYTECODE::default(),
-                |t| D3D12_SHADER_BYTECODE {
-                    pShaderBytecode: t.host.dxil.as_ptr().cast(),
-                    BytecodeLength: t.host.dxil.len(),
-                },
-            )
+            codes.get(i).map_or(D3D12_SHADER_BYTECODE::default(), |code| D3D12_SHADER_BYTECODE {
+                pShaderBytecode: code.as_ptr().cast(),
+                BytecodeLength: code.len(),
+            })
         };
         if compute.is_some() {
             let desc = D3D12_COMPUTE_PIPELINE_STATE_DESC {
@@ -947,9 +943,7 @@ impl HostPipeline {
         // fall back on what `draw` does for rectangles.
         let mut rect_gs = None;
         if g.topology.0 == RECTANGLES {
-            let ps = stages.get(1).and_then(|&(s, _, form)| s.in_form(form));
-            let vs = &stages[0].0.translated()?.host.dxil;
-            match yotikz_shader::emit::rect_list_gs(vs, ps.map(|t| &t.host.dxil[..])) {
+            match yotikz_shader::emit::rect_list_gs(&codes[0], codes.get(1).map(|ps| &ps[..])) {
                 Ok(gs) => rect_gs = Some(gs),
                 Err(e) => tracing::warn!(error = %e, ?shaders, "rectangle geometry stage: not made, the draws fall back"),
             }

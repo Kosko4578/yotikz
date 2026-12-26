@@ -42,7 +42,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::{CStr, CString};
-use std::io::{Seek, SeekFrom, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -51,6 +51,7 @@ use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT;
 use windows::core::PCSTR;
 
 use super::Shader;
+use super::code::{Container, Stored};
 use super::host::GraphicsState;
 
 const FILE: &str = "created-pipelines.bin";
@@ -187,8 +188,11 @@ pub(crate) fn note(key: &str, record: &Record, shaders: &[Arc<Shader>]) {
     if noted.keys.insert(key.to_owned()) {
         noted.fresh.push((key.to_owned(), record.body()));
         for s in shaders {
-            if noted.shaders.insert(s.hash.clone()) {
-                noted.fresh_shaders.push((s.hash.clone(), s.container.clone()));
+            // (One read from the store is there.)
+            if let Container::Given(bytes) = &s.container
+                && noted.shaders.insert(s.hash.clone())
+            {
+                noted.fresh_shaders.push((s.hash.clone(), bytes.clone()));
             }
         }
     }
@@ -369,11 +373,41 @@ pub(crate) fn parse_shaders(bytes: &[u8]) -> (HashMap<String, Vec<u8>>, u64) {
     (stored, whole as u64)
 }
 
-/// The container of every shader a listed creation names, by its hash as
-/// logged; empty with no cache folder or no file.
-pub(crate) fn containers() -> HashMap<String, Vec<u8>> {
-    let Some(dir) = super::blobs::dir() else { return HashMap::new() };
-    parse_shaders(&std::fs::read(dir.join(SHADERS_FILE)).unwrap_or_default()).0
+/// Where the store has the container of every shader a listed creation names, by its hash as
+/// logged; empty with no cache folder or no file. They are read from there from now on
+/// (`super::code`).
+pub(super) fn containers() -> HashMap<String, Stored> {
+    let stored = super::blobs::dir().and_then(|dir| {
+        let file = std::fs::File::open(dir.join(SHADERS_FILE)).ok()?;
+        let stored = stored(&mut std::io::BufReader::with_capacity(1 << 20, &file));
+        super::code::stored_in(file);
+        Some(stored)
+    });
+    stored.unwrap_or_default()
+}
+
+/// The containers of the store's file `from` by their hash as logged: where each is.
+fn stored(from: &mut impl std::io::Read) -> HashMap<String, Stored> {
+    let mut stored = HashMap::new();
+    let mut tag = [0; SHADERS_TAG.len()];
+    if from.read_exact(&mut tag).is_err() || tag != *SHADERS_TAG {
+        return stored;
+    }
+    let mut at = SHADERS_TAG.len() as u64;
+    let (mut len, mut container) = ([0; 4], Vec::new());
+    while from.read_exact(&mut len).is_ok() {
+        let len = u32::from_le_bytes(len);
+        container.clear();
+        // (No room made for a length first: a torn file's can be any.)
+        if from.by_ref().take(u64::from(len)).read_to_end(&mut container).ok() != Some(len as usize) {
+            break;
+        }
+        at += 4;
+        let hash = blake3::hash(&container);
+        stored.insert(hash.to_hex()[..16].to_owned(), Stored { at, len, hash: *hash.as_bytes() });
+        at += u64::from(len);
+    }
+    stored
 }
 
 /// The keys of the pipelines a draw of some run asked a quad mask variant
@@ -596,7 +630,7 @@ fn listed(body: &[u8]) -> Option<Listed> {
 
 /// The records of a file's bytes, and the length up to the last whole one
 /// (0 for a file of another tag, or none).
-fn parse(bytes: &[u8]) -> (Vec<Listed>, u64) {
+pub(crate) fn parse(bytes: &[u8]) -> (Vec<Listed>, u64) {
     let mut records = Vec::new();
     if !bytes.starts_with(TAG) {
         return (records, 0);
@@ -622,6 +656,27 @@ pub(crate) fn list() -> Vec<Listed> {
 #[cfg(test)]
 mod tests {
     use super::rank_drawn;
+
+    #[test]
+    fn the_store_says_where_its_containers_are() {
+        let mut file = super::SHADERS_TAG.to_vec();
+        for body in [&b"first"[..], b"the second one"] {
+            file.extend((body.len() as u32).to_le_bytes());
+            file.extend(body);
+        }
+        let whole = file.len() as u64;
+        // A record the last run did not finish.
+        file.extend(99u32.to_le_bytes());
+        file.extend(b"torn");
+        let stored = super::stored(&mut &file[..]);
+        let (parsed, len) = super::parse_shaders(&file);
+        assert_eq!((stored.len(), parsed.len(), len), (2, 2, whole));
+        for (hash, bytes) in &parsed {
+            let s = &stored[hash];
+            assert_eq!(&file[s.at as usize..][..s.len as usize], &bytes[..]);
+        }
+        assert!(super::stored(&mut &b"another file"[..]).is_empty());
+    }
 
     const A: &str = "0123456789abcdef0123456789abcdef";
     const B: &str = "fedcba9876543210fedcba9876543210";

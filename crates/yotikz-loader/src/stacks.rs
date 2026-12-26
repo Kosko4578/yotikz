@@ -4,6 +4,8 @@
 
 use std::ffi::c_void;
 
+use std::fmt::Write as _;
+
 use windows_sys::Wdk::System::Threading::{
     NtQueryInformationThread, ThreadBasicInformation, ThreadQuerySetWin32StartAddress,
 };
@@ -56,6 +58,155 @@ struct BasicInfo {
 /// `GetThreadContext` wants a 16-byte aligned context.
 #[repr(C, align(16))]
 struct Aligned(CONTEXT);
+
+// `NtQuerySystemInformation`, for the two classes read here.
+#[link(name = "ntdll")]
+unsafe extern "system" {
+    fn NtQuerySystemInformation(class: i32, out: *mut c_void, len: u32, needed: *mut u32) -> i32;
+}
+
+/// The system's memory counters now: what it has read back from the disk into memory a program
+/// touched (its page file and mapped files), and what it has free.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Paging {
+    /// Pages of 4 KB free.
+    pub free: u32,
+    /// Since the PC started: pages read back, and in how many reads; pages found in memory still
+    /// but taken from the program; pages written to the page file.
+    pub read: u32,
+    pub reads: u32,
+    pub retaken: u32,
+    pub written: u32,
+}
+
+/// [`Paging`] now (a few microseconds).
+pub fn paging() -> Paging {
+    let mut words = [0u64; 64];
+    let mut needed = 0;
+    // SAFETY: class 2 (`SystemPerformanceInformation`) fills up to the length given, over which
+    // it refuses only a shorter buffer; its 344 bytes fit.
+    let mut status = unsafe { NtQuerySystemInformation(2, words.as_mut_ptr().cast(), 344, &mut needed) };
+    if status < 0 && needed as usize <= size_of_val(&words) {
+        // SAFETY: as above, with the length it asks for.
+        status = unsafe { NtQuerySystemInformation(2, words.as_mut_ptr().cast(), needed, &mut needed) };
+    }
+    if status < 0 {
+        return Paging::default();
+    }
+    // Four 8-byte counts, then 4-byte ones from +0x20 on.
+    let word = |at: usize| (words[at / 8] >> (at % 8 * 8)) as u32;
+    Paging { free: word(0x2c), retaken: word(0x44), read: word(0x50), reads: word(0x54), written: word(0x60) }
+}
+
+/// A thread of this process as [`look`] found it.
+pub struct Seen {
+    pub id: u32,
+    /// The scheduler's state (1 ready, 2 running, 5 waiting) and what for, as the kernel numbers
+    /// them (`KWAIT_REASON`).
+    pub state: u32,
+    pub reason: u32,
+    pub frames: Vec<u64>,
+}
+
+impl Seen {
+    /// Waiting for the system to bring back memory it touched.
+    pub fn paging_in(&self) -> bool {
+        self.state == 5 && matches!(self.reason, 1 | 2 | 8 | 9)
+    }
+
+    /// Its name, state and stack, on a line.
+    pub fn said(&self) -> String {
+        const WAITS: [&str; 10] = [
+            "the system", "a free page", "PAGE IN", "pool memory", "a delay", "suspended", "an object", "the system", "a free page",
+            "PAGE IN",
+        ];
+        // SAFETY: a handle of ours, closed once.
+        let name = unsafe {
+            let thread = OpenThread(THREAD_QUERY_INFORMATION, 0, self.id);
+            if thread.is_null() {
+                String::new()
+            } else {
+                let name = name_of(thread);
+                let name = if name.is_empty() { format!("from {}", locate(start_of(thread))) } else { name };
+                CloseHandle(thread);
+                name
+            }
+        };
+        let state = match (self.state, WAITS.get(self.reason as usize)) {
+            (1 | 3 | 7, _) => "ready".to_owned(),
+            (2, _) => "running".to_owned(),
+            (5, Some(what)) => format!("waits for {what}"),
+            (state, _) => format!("state {state} reason {}", self.reason),
+        };
+        let mut said = format!("  {} \"{name}\" {state}:", self.id);
+        for pc in &self.frames {
+            let _ = write!(said, " {}", locate(*pc as usize));
+        }
+        said
+    }
+}
+
+/// Every other thread of the process now: its state from the scheduler, then its stack, each
+/// thread stopped only while it is read ([`frames_of`]). `room` is kept from a call to the next.
+/// Those that run or wait for a lock come first, then the others until `within` has passed (a
+/// stack takes 0.4 ms).
+pub fn look(room: &mut Vec<u64>, within: std::time::Duration) -> Vec<Seen> {
+    let began = std::time::Instant::now();
+    // SAFETY: plain queries.
+    let (me, process) = unsafe { (GetCurrentThreadId(), GetCurrentProcessId()) };
+    let mut needed = 0;
+    loop {
+        // SAFETY: class 5 (`SystemProcessInformation`) into a buffer of the length given.
+        let status = unsafe {
+            NtQuerySystemInformation(5, room.as_mut_ptr().cast(), (room.len() * 8) as u32, &mut needed)
+        };
+        if status >= 0 {
+            break;
+        }
+        // (Asked again with more room than it said it takes: processes come.)
+        if needed as usize <= room.len() * 8 {
+            return Vec::new();
+        }
+        *room = vec![0; needed as usize / 8 + 8192];
+    }
+    let bytes = room.as_ptr().cast::<u8>();
+    // SAFETY: inside the entries the system wrote: each process's, then a thread's of 0x50 bytes
+    // from +0x100 on, as many as its count at +4 says; the next process at the first word's bytes on.
+    let u32_at = |at: usize| unsafe { bytes.add(at).cast::<u32>().read_unaligned() };
+    let mut at = 0;
+    while u32_at(at + 0x50) != process {
+        match u32_at(at) {
+            0 => return Vec::new(),
+            next => at += next as usize,
+        }
+    }
+    let mut threads: Vec<(u32, u32, u32)> = (0..u32_at(at + 4) as usize)
+        .map(|i| at + 0x100 + i * 0x50)
+        .map(|t| (u32_at(t + 0x30), u32_at(t + 0x44), u32_at(t + 0x48)))
+        .filter(|t| t.0 != me)
+        .collect();
+    // (37: a lock's wait, `WrAlertByThreadId`; 6: an object's, the many idle ones among them.)
+    threads.sort_by_key(|&(_, state, reason)| match (state, reason) {
+        (5, 6) => 2,
+        (5, 37) => 1,
+        _ => 0,
+    });
+    threads
+        .into_iter()
+        .take_while(|_| began.elapsed() < within)
+        .filter_map(|(id, state, reason)| {
+            // SAFETY: opens a thread of our own process; closed below.
+            let thread = unsafe { OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, 0, id) };
+            if thread.is_null() {
+                return None;
+            }
+            let (frames, _) = frames_of(thread);
+            // SAFETY: we opened it.
+            unsafe { CloseHandle(thread) };
+            Some(Seen { id, state, reason, frames })
+        })
+        .collect()
+}
 
 /// Prints every other thread's stack to stderr. Each thread is suspended
 /// only while its context is read and unwound into a buffer allocated
@@ -185,5 +336,45 @@ fn name_of(thread: HANDLE) -> String {
         let text = String::from_utf16_lossy(std::slice::from_raw_parts(name, len));
         LocalFree(name.cast::<c_void>());
         text
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_free_memory_is_the_systems() {
+        use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+        let mut status = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+        // SAFETY: a sized structure the call fills.
+        assert!(unsafe { GlobalMemoryStatusEx(&mut status) } != 0);
+        let now = paging();
+        let (ours, theirs) = (f64::from(now.free) * 4096.0, status.ullAvailPhys as f64);
+        assert!((ours / theirs - 1.0).abs() < 0.2, "{ours} against {theirs}");
+        assert!(now.read >= now.reads && now.reads > 0, "{now:?}");
+    }
+
+    #[test]
+    fn a_waiting_thread_is_found_with_its_stack() {
+        let (tell, told) = std::sync::mpsc::channel();
+        let (end, ended) = std::sync::mpsc::channel::<()>();
+        let thread = std::thread::Builder::new()
+            .name("found-waiting".into())
+            .spawn(move || {
+                // SAFETY: a plain query.
+                tell.send(unsafe { GetCurrentThreadId() }).unwrap();
+                let _ = ended.recv();
+            })
+            .unwrap();
+        let id = told.recv().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let seen = look(&mut Vec::new(), std::time::Duration::from_secs(60));
+        let one = seen.iter().find(|s| s.id == id).expect("the thread");
+        assert_eq!(one.state, 5, "it waits");
+        assert!(!one.paging_in() && one.frames.len() > 2);
+        assert!(one.said().contains("found-waiting") && one.said().contains("ntdll.dll+"), "{}", one.said());
+        end.send(()).unwrap();
+        thread.join().unwrap();
     }
 }

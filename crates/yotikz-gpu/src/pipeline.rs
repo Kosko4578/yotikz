@@ -60,7 +60,7 @@ pub(crate) struct Shader {
     pub(crate) stage: &'static str,
     /// The first 8 bytes of its BLAKE3, as logged.
     pub(crate) hash: String,
-    container: Vec<u8>,
+    container: code::Container,
     translated: OnceLock<Option<Translated>>,
     /// A pixel program's quad mask variant ([`Shader::quad_translated`]).
     quad: OnceLock<Option<Translated>>,
@@ -88,8 +88,8 @@ impl std::fmt::Debug for Shader {
 /// Every container seen, by full content hash.
 static SHADERS: Mutex<Option<HashMap<[u8; 32], Arc<Shader>>>> = Mutex::new(None);
 
-/// For the memory lines: containers kept and their bytes, translations
-/// kept and the bytes of their host code. None of them is ever let go.
+/// For the memory lines: containers known and the bytes of those kept in memory, translations
+/// made and the bytes of their host code, kept or let go ([`code`]).
 static KEPT: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
 
 /// What the shader table keeps in memory: containers and their bytes,
@@ -106,18 +106,29 @@ pub(crate) fn kept() -> [u64; 4] {
 
 /// The shared container for `bytes`.
 fn shader(stage: &'static str, bytes: &[u8]) -> Arc<Shader> {
-    let full = blake3::hash(bytes);
+    shared_shader(stage, blake3::hash(bytes), || {
+        KEPT[1].fetch_add(bytes.len() as u64, std::sync::atomic::Ordering::Relaxed);
+        code::Container::Given(bytes.to_vec())
+    })
+}
+
+/// The shared container the lists' store has at `stored`, left there.
+fn stored_shader(stage: &'static str, stored: &code::Stored) -> Arc<Shader> {
+    shared_shader(stage, blake3::Hash::from_bytes(stored.hash), || code::Container::Stored(*stored))
+}
+
+/// The container with the content hash `full`, `container` when it is the first of it.
+fn shared_shader(stage: &'static str, full: blake3::Hash, container: impl FnOnce() -> code::Container) -> Arc<Shader> {
     let mut shaders = SHADERS.lock().unwrap_or_else(|e| e.into_inner());
     shaders
         .get_or_insert_with(HashMap::new)
         .entry(*full.as_bytes())
         .or_insert_with(|| {
             KEPT[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            KEPT[1].fetch_add(bytes.len() as u64, std::sync::atomic::Ordering::Relaxed);
             Arc::new(Shader {
                 stage,
                 hash: full.to_hex()[..16].to_owned(),
-                container: bytes.to_vec(),
+                container: container(),
                 translated: OnceLock::new(),
                 quad: OnceLock::new(),
                 paired: OnceLock::new(),
@@ -126,9 +137,23 @@ fn shader(stage: &'static str, bytes: &[u8]) -> Arc<Shader> {
         .clone()
 }
 
+/// Lets the host code of every program go that the shader cache has ([`code`]).
+fn let_code_go() {
+    let shaders = SHADERS.lock().unwrap_or_else(|e| e.into_inner());
+    for shader in shaders.iter().flat_map(HashMap::values) {
+        for form in [&shader.translated, &shader.quad, &shader.paired] {
+            if let Some(Some(t)) = form.get() {
+                t.code.let_go();
+            }
+        }
+    }
+}
+
 /// A translated shader and the console resources its code reads.
 pub(crate) struct Translated {
+    /// Its bindings; its `dxil` is empty, [`Shader::code`] has the code.
     pub(crate) host: yotikz_shader::emit::HostShader,
+    code: code::Code,
     pub(crate) used: Vec<yotikz_shader::UsedResource>,
     /// Whether the shader's code can store to buffer memory ([`stores`]);
     /// true when its code is not known.
@@ -146,7 +171,51 @@ pub(crate) struct Translated {
     pub(crate) replaced: bool,
 }
 
+impl Translated {
+    /// `made` with its code apart from its bindings, on pages of its own; `cached`: the shader
+    /// cache has the code too, and it may be let go. `None` when there is no memory for it.
+    fn kept(mut made: Made, cached: bool) -> Option<Translated> {
+        let code = code::Code::new(&std::mem::take(&mut made.host.dxil), cached && in_cache())?;
+        let Made { host, used, stores, stores_by_address, stores_images, threads, replaced } = made;
+        Some(Translated { host, code, used, stores, stores_by_address, stores_images, threads, replaced })
+    }
+}
+
+/// Whether translations come through the shader cache: one did (they are counted there only), as
+/// each is made before it is asked here.
+fn in_cache() -> bool {
+    crate::shader_cache::counts() != (0, 0)
+}
+
+/// [`Translated`] with its code still in `host`, as the translator and the cache give it.
+struct Made {
+    host: yotikz_shader::emit::HostShader,
+    used: Vec<yotikz_shader::UsedResource>,
+    stores: bool,
+    stores_by_address: bool,
+    stores_images: bool,
+    threads: Option<[u32; 3]>,
+    replaced: bool,
+}
+
 impl Shader {
+    /// The host code of the program in `form`: what the program's pipelines are made of. Read again
+    /// from the shader cache where it was let go ([`code`]).
+    pub(crate) fn code(&self, form: Form) -> Option<Arc<code::Pages>> {
+        self.in_form(form)?.code.get(|| {
+            let _zone = yotikz_tracy::zone!("shader code read again", "{} {}", self.stage, self.hash);
+            let container = self.container.bytes();
+            let read = match form {
+                Form::Plain => crate::shader_cache::host_shader(&container),
+                Form::QuadMasked => crate::shader_cache::host_shader_quad_masked(&container),
+                Form::Paired => crate::shader_cache::host_shader_paired(&container),
+            };
+            read.inspect_err(|e| tracing::error!(shader = ?self, error = %e, "shader: its code cannot be read again"))
+                .ok()
+                .map(|host| host.dxil)
+        })
+    }
+
     /// This program with the A/B folder's code in place of its translation's (`crate::ab`),
     /// all else of it kept (its replacement's interface, where it has one); known by its hash
     /// and `~b`. None without such code, and for a program that does not translate.
@@ -156,7 +225,7 @@ impl Shader {
         let mut host = t.host.clone();
         host.dxil = code.to_vec();
         let translated = OnceLock::new();
-        let _ = translated.set(Some(Translated {
+        let made = Made {
             host,
             used: t.used.clone(),
             stores: t.stores,
@@ -164,11 +233,12 @@ impl Shader {
             stores_images: t.stores_images,
             threads: t.threads,
             replaced: t.replaced,
-        }));
+        };
+        let _ = translated.set(Some(Translated::kept(made, false)?));
         Some(Arc::new(Shader {
             stage: self.stage,
             hash: format!("{}~b", self.hash),
-            container: self.container.clone(),
+            container: code::Container::Given(self.container.bytes().into_owned()),
             translated,
             quad: OnceLock::new(),
             paired: OnceLock::new(),
@@ -182,13 +252,14 @@ impl Shader {
             &self.translated,
             || {
                 let zone = yotikz_tracy::zone!("shader translation", "{} {}", self.stage, self.hash);
-                let mut done = translate(&self.container, Form::Plain);
+                let container = self.container.bytes();
+                let mut done = translate(&container, Form::Plain);
                 drop(zone);
                 // A program that does not translate, with a replacement whose interface is made
                 // from the console layout (`shader_replace::without_translation`).
                 let mut without = false;
                 if let Err(e) = &done
-                    && let Some(t) = untranslated(&self.container, &self.hash, self.stage)
+                    && let Some(t) = untranslated(&container, &self.hash, self.stage)
                 {
                     tracing::debug!(
                         stage = self.stage,
@@ -205,7 +276,7 @@ impl Shader {
                     let dir = std::path::PathBuf::from(dir);
                     let _ = std::fs::create_dir_all(&dir);
                     let stem = format!("{}.{}", self.hash, self.stage);
-                    let _ = std::fs::write(dir.join(format!("{stem}.cdxil")), &self.container);
+                    let _ = std::fs::write(dir.join(format!("{stem}.cdxil")), &container);
                     if let Ok(t) = &done {
                         let _ = std::fs::write(dir.join(format!("{stem}.dxil")), &t.host.dxil);
                     }
@@ -269,7 +340,7 @@ impl Shader {
                 }
                 #[cfg(feature = "diagnostics")]
                 if done.is_ok() && self.stage == "pixel" {
-                    let kills = yotikz_shader::emit::live_quad_kills(&self.container);
+                    let kills = yotikz_shader::emit::live_quad_kills(&container);
                     if kills > 0 {
                         use std::sync::atomic::Ordering::Relaxed;
                         LIVE_QUADS[0].fetch_add(1, Relaxed);
@@ -280,14 +351,16 @@ impl Shader {
                 #[cfg(feature = "diagnostics")]
                 if done.is_ok() {
                     use std::sync::atomic::Ordering::Relaxed;
-                    for (k, n) in yotikz_shader::emit::lane_reads(&self.container).into_iter().enumerate() {
+                    for (k, n) in yotikz_shader::emit::lane_reads(&container).into_iter().enumerate() {
                         if n > 0 {
                             LANE_READS[2 * k].fetch_add(1, Relaxed);
                             LANE_READS[2 * k + 1].fetch_add(n as u64, Relaxed);
                         }
                     }
                 }
-                done.ok()
+                let made = done.ok()?;
+                let cached = !made.replaced;
+                Translated::kept(made, cached)
             },
         )
     }
@@ -304,12 +377,13 @@ impl Shader {
                     return None;
                 }
                 let zone = yotikz_tracy::zone!("shader translation (paired halves)", "{}", self.hash);
-                let done = translate(&self.container, Form::Paired);
+                let done = translate(&self.container.bytes(), Form::Paired);
                 drop(zone);
                 done.inspect_err(|e| {
                     tracing::debug!(hash = %self.hash, error = %e, "paired halves: does not translate so, runs as translated");
                 })
                 .ok()
+                .and_then(|made| Translated::kept(made, true))
             },
         )
     }
@@ -345,11 +419,12 @@ impl Shader {
                     return None;
                 }
                 let zone = yotikz_tracy::zone!("shader translation (quad mask variant)", "{}", self.hash);
-                let done = translate(&self.container, Form::QuadMasked);
+                let container = self.container.bytes();
+                let done = translate(&container, Form::QuadMasked);
                 drop(zone);
                 match done {
                     Ok(t) => {
-                        let first = depth_first(&self.container);
+                        let first = depth_first(&container);
                         let stores = t.stores || t.stores_images;
                         tracing::trace!(
                             hash = %self.hash,
@@ -359,7 +434,7 @@ impl Shader {
                         );
                         #[cfg(feature = "diagnostics")]
                         crate::draw::quad_variant_translated(first, stores);
-                        Some(t)
+                        Translated::kept(t, true)
                     }
                     Err(e) => {
                         tracing::warn!(
@@ -424,7 +499,7 @@ fn depth_first(container: &[u8]) -> bool {
 /// its first stage `first` (`yotikz_shader::emit::quad_mask_ps`): it reads
 /// nothing of the title's and stores nothing.
 pub(crate) fn quad_mask_stage(first: &Shader) -> Option<Arc<Shader>> {
-    let host = match yotikz_shader::emit::quad_mask_ps(&first.translated()?.host.dxil) {
+    let host = match yotikz_shader::emit::quad_mask_ps(&first.code(Form::Plain)?) {
         Ok(host) => host,
         Err(e) => {
             tracing::warn!(first = %first.hash, error = %e, "quad mask variant: no pixel stage made");
@@ -432,7 +507,7 @@ pub(crate) fn quad_mask_stage(first: &Shader) -> Option<Arc<Shader>> {
         }
     };
     let translated = OnceLock::new();
-    let _ = translated.set(Some(Translated {
+    let made = Made {
         host,
         used: Vec::new(),
         stores: false,
@@ -440,12 +515,13 @@ pub(crate) fn quad_mask_stage(first: &Shader) -> Option<Arc<Shader>> {
         stores_images: false,
         threads: None,
         replaced: false,
-    }));
+    };
+    let _ = translated.set(Some(Translated::kept(made, false)?));
     Some(Arc::new(Shader {
         stage: "pixel",
         // (not a program's hash: nothing is found by it)
         hash: format!("{}-quad-mask", first.hash),
-        container: Vec::new(),
+        container: code::Container::Given(Vec::new()),
         translated,
         quad: OnceLock::new(),
         paired: OnceLock::new(),
@@ -455,7 +531,7 @@ pub(crate) fn quad_mask_stage(first: &Shader) -> Option<Arc<Shader>> {
 /// For a program that does not translate, what its replacement binds when
 /// the folder has one with an interface (`shader_replace::without_translation`),
 /// and the console resources its code reads, as [`translate`] gives them.
-fn untranslated(container: &[u8], hash: &str, stage: &str) -> Option<Translated> {
+fn untranslated(container: &[u8], hash: &str, stage: &str) -> Option<Made> {
     use yotikz_shader::{Container, FourCC};
     let c = Container::parse(container).ok()?;
     let programs = yotikz_shader::native_programs(c.part(FourCC::DXIL)?.data).ok()?;
@@ -466,7 +542,7 @@ fn untranslated(container: &[u8], hash: &str, stage: &str) -> Option<Translated>
 }
 
 /// The translation of `container` in `form`.
-fn translate(container: &[u8], form: Form) -> Result<Translated, String> {
+fn translate(container: &[u8], form: Form) -> Result<Made, String> {
     use yotikz_shader::{Container, FourCC};
     // The translation depends on it (a view index past a capped heap).
     crate::descriptor::host::probe_view_limit();
@@ -483,8 +559,8 @@ fn translate(container: &[u8], form: Form) -> Result<Translated, String> {
     Ok(native_half(host, programs))
 }
 
-/// [`Translated`] of `host` and the console programs of its container.
-fn native_half(host: yotikz_shader::emit::HostShader, programs: Vec<yotikz_shader::NativeProgram>) -> Translated {
+/// [`Made`] of `host` and the console programs of its container.
+fn native_half(host: yotikz_shader::emit::HostShader, programs: Vec<yotikz_shader::NativeProgram>) -> Made {
     use yotikz_shader::HwStage;
     let stores = programs.is_empty() || programs.iter().any(stores);
     let stores_by_address = programs.is_empty() || programs.iter().any(stores_by_address);
@@ -503,7 +579,7 @@ fn native_half(host: yotikz_shader::emit::HostShader, programs: Vec<yotikz_shade
         })
         .map(|p| p.used)
         .unwrap_or_default();
-    Translated { host, used, stores, stores_by_address, stores_images, threads, replaced: false }
+    Made { host, used, stores, stores_by_address, stores_images, threads, replaced: false }
 }
 
 /// The console's ray-tracing structure builder (`XboxBvhBuilder.dll`; its programs are the
@@ -518,7 +594,8 @@ fn of_builder(shaders: &[Arc<Shader>]) -> bool {
     if shader.stage != "compute" {
         return false;
     }
-    let Ok(c) = Container::parse(&shader.container) else {
+    let container = shader.container.bytes();
+    let Ok(c) = Container::parse(&container) else {
         return false;
     };
     c.part(FourCC::DXIL)
@@ -1039,6 +1116,7 @@ static FUNCTIONS: Table<24> = {
 };
 
 mod blobs;
+mod code;
 mod crashed;
 pub(crate) mod created;
 pub(crate) mod host;

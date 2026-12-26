@@ -138,6 +138,55 @@ mod tests {
         println!("{} pairs written to {}", ways().len(), to.display());
     }
 
+    /// What the shader and pipeline tables of a played game weigh in the PC's memory, with
+    /// `YOTIKZ_CACHE_DIR` its cache (read only) and `YOTIKZ_EARLIER` as for [`same_code`].
+    #[test]
+    #[ignore = "needs a played game's cache"]
+    fn weigh() {
+        let private = || crate::host::private_resident() as f64 / 1e6;
+        let that = pair(&earlier_version(), Way { amd: 0, wave32: true, fast_math: 2 }).1;
+        let dir = PathBuf::from(std::env::var_os("YOTIKZ_CACHE_DIR").expect("YOTIKZ_CACHE_DIR"));
+        let cache = Cache::open(dir.join("shaders")).expect("the cache");
+        let mut at = private();
+        let mut step = |what: &str| {
+            let now = private();
+            println!("{what}: {:+.0} MB", now - at);
+            at = now;
+        };
+        let list = crate::pipeline::created::parse(&std::fs::read(dir.join("pipelines/created-pipelines.bin")).unwrap()).0;
+        step(&format!("{} creations read", list.len()));
+        let states: Vec<_> = list.iter().filter_map(|l| l.graphics()).collect();
+        step(&format!("{} graphics states of {} bytes", states.len(), size_of_val(&*states[0])));
+        let stored = crate::pipeline::created::parse_shaders(&std::fs::read(dir.join("pipelines/created-shaders.bin")).unwrap()).0;
+        step(&format!("{} containers", stored.len()));
+        let all: Vec<_> = stored.values().collect();
+        let next = AtomicUsize::new(0);
+        let kept = std::sync::Mutex::new(Vec::new());
+        std::thread::scope(|s| {
+            for _ in 0..6 {
+                s.spawn(|| {
+                    while let Some(container) = all.get(next.fetch_add(1, Relaxed)) {
+                        let rules = yotikz_shader::emit::rules_for(container);
+                        let input = [&that[..], &[1], &[0], &rules[..], &container[..]].concat();
+                        let converter = Translate { id: "shader.dxil", translate: |_: &[u8]| Err(String::new()), ran: AtomicBool::new(false) };
+                        if let Some(shader) = std::fs::read(cache.path_for(&CacheKey::new(&converter, &input))).ok().and_then(|b| decode(&b)) {
+                            kept.lock().unwrap().push(shader);
+                        }
+                    }
+                });
+            }
+        });
+        let mut kept = kept.into_inner().unwrap();
+        let code: usize = kept.iter().map(|s| s.dxil.len()).sum();
+        step(&format!("{} translations, {:.0} MB of code", kept.len(), code as f64 / 1e6));
+        for s in &mut kept {
+            s.dxil = Vec::new();
+        }
+        step("their code let go");
+        drop(kept);
+        step("the rest of them let go");
+    }
+
     /// Run with `YOTIKZ_FAST_MATH` as the game was played with.
     #[test]
     #[ignore = "needs a played game's cache"]

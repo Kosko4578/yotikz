@@ -26,6 +26,11 @@ Smoother in town, more frames on NVIDIA cards, and AMD cards put right:
 - **Smoother in town:** about every five seconds, Yotikz made the game wait for the graphics card to finish
   everything, to clear away what was no longer used: a small jerk, again and again. It no longer does, and
   the drawing no longer waits for the threads that load textures.
+- **The big jerks:** the graphics driver's memory is now asked for ahead of time, by one thread instead of
+  many at once. In town on an RTX 4060, frames of more than a tenth of a second went from two or three a
+  minute to none in a drive of five minutes, the first minute left out.
+- **Less of your PC's memory:** 0.7 to 0.9 GB more stays free in town on a 16 GB PC.
+- **Calmer reflections on rough ground:** they blend twice as many rays.
 - **More frames on NVIDIA cards:** the shaders that shape cars, people, cables and shadows were rewritten
   for these cards: one to two frames a second more in town on an RTX 4060, old and new by turns in one run.
 - **Light that lets go:** at night, the glow of a street lamp, or a shadow, no longer stays on a character's

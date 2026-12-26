@@ -31,11 +31,11 @@
 //!
 //! **Heaps go back.** A piece is taken from the fullest heap that has room
 //! for it, so that pieces gather in few heaps and the others empty. A heap
-//! with every piece free is released, but for one spare of each kind kept
-//! empty for the next buffers: made and let go every frame, they would
-//! otherwise make and release a heap at the boundary, also while the card's
-//! use is past the layer's target, where it stays on a small card. So
-//! memory the reserved buffers give back is the card's again, but for one
+//! with every piece free is released after a while (below), but for one spare
+//! of each kind kept empty for the next buffers: made and let go every frame,
+//! they would otherwise make and release a heap at the boundary, also while
+//! the card's use is past the layer's target, where it stays on a small card.
+//! So memory the reserved buffers give back is the card's again, but for one
 //! heap. A heap's number stays its own while it lives (pieces name it); a released
 //! one's number is taken by the next heap made. Releasing is safe once every
 //! piece is free: a buffer's piece is given back when the host destroys the
@@ -45,12 +45,23 @@
 //! **The lock.** `POOLS` protects the table of heaps and their free pieces.
 //! The driver call that makes a heap is made with no lock held; the heap is
 //! installed under the lock afterwards, its number looked for again there
-//! ([`take`]). A heap is released after the lock is let go ([`put_back`]).
+//! ([`take`]).
+//!
+//! **Made ahead, released late, one at a time.** NVIDIA's driver makes and
+//! frees memory under one lock of the device's, which the title's recording
+//! threads need too (a view made, a buffer made). In one frame of 134 ms of a
+//! drive some eleven threads stood in it, most of them making memory of their
+//! own at the same moment (2026-12-26). So the heaps of a kind are made by one
+//! thread at a time, the others waiting for that one and cutting from it
+//! ([`MAKING`]), and a thread of ours ([`keeper`]) makes the next one when the
+//! last empty one is taken, and releases those empty for [`LATE`], one a turn.
 
 use std::collections::BTreeMap;
 use std::ffi::c_void;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::mpsc::{SyncSender, sync_channel};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::core::{GUID, HRESULT, IUnknown, Interface};
@@ -67,6 +78,7 @@ const MOST: u64 = 32 << 20;
 fn heap_size(kind: Kind) -> u64 {
     match kind {
         Kind::Card => 128 << 20,
+        Kind::Copies => 64 << 20,
         Kind::Upload | Kind::ReadBack | Kind::Shared => MOST,
     }
 }
@@ -86,12 +98,21 @@ pub(crate) enum Kind {
     /// System memory the CPU maps (write-back) and shaders read and write
     /// (`Host::shared_buffer`'s).
     Shared = 3,
+    /// The card's memory, for the copies of the title's buffer objects
+    /// (`Host::object_buffer`): apart from [`Kind::Card`]'s, whose pieces
+    /// come and go by the frame, since these stay.
+    Copies = 4,
 }
+
+const KINDS: [Kind; 5] = [Kind::Card, Kind::Upload, Kind::ReadBack, Kind::Shared, Kind::Copies];
 
 impl Kind {
     /// Where its heaps lie, for `crate::hostmem`.
     fn place(self) -> crate::hostmem::Place {
-        if self == Kind::Card { crate::hostmem::Place::Card } else { crate::hostmem::Place::Pc }
+        match self {
+            Kind::Card | Kind::Copies => crate::hostmem::Place::Card,
+            Kind::Upload | Kind::ReadBack | Kind::Shared => crate::hostmem::Place::Pc,
+        }
     }
 }
 
@@ -103,6 +124,8 @@ struct Heap {
     free: BTreeMap<u64, u64>,
     /// Their bytes.
     free_bytes: u64,
+    /// When its last piece came back (or it was made with none taken).
+    emptied: Instant,
 }
 
 impl Heap {
@@ -121,7 +144,8 @@ struct Pool {
 // SAFETY: D3D12 heaps are free-threaded.
 unsafe impl Send for Pool {}
 
-static POOLS: Mutex<[Pool; 4]> = Mutex::new([
+static POOLS: Mutex<[Pool; 5]> = Mutex::new([
+    Pool { heaps: Vec::new(), refused: false },
     Pool { heaps: Vec::new(), refused: false },
     Pool { heaps: Vec::new(), refused: false },
     Pool { heaps: Vec::new(), refused: false },
@@ -132,14 +156,14 @@ static POOLS: Mutex<[Pool; 4]> = Mutex::new([
 /// private data), heaps released.
 static COUNT: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 
-fn pools() -> std::sync::MutexGuard<'static, [Pool; 4]> {
+fn pools() -> std::sync::MutexGuard<'static, [Pool; 5]> {
     POOLS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// A piece of `len` bytes of a heap of `kind`: the heap, its number and the
 /// offset. Taken from the fullest heap with a free piece that long (module
 /// comment, "Heaps go back"), first fit within it; a heap is made when none
-/// has room.
+/// has room, by one thread at a time ([`MAKING`]).
 ///
 /// `POOLS` protects the table only: the heap is made with no lock held, so
 /// that a creation (a driver call of up to 128 MiB) never holds up the buffers the
@@ -147,11 +171,38 @@ fn pools() -> std::sync::MutexGuard<'static, [Pool; 4]> {
 /// heap is then installed under the lock, in a free number looked for again
 /// (one may have been released meanwhile), with its first piece cut from it.
 /// A heap is in `POOLS` only once installed, so nothing cuts from it or
-/// releases it before. Two takes short of room at once make a heap each; one
-/// that empties goes by the rule for empty heaps, as any other.
+/// releases it before.
 #[track_caller]
 fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usize, u64)> {
-    {
+    if let Some(answer) = cut(kind, len) {
+        return answer;
+    }
+    let _making = MAKING[kind as usize].lock().unwrap_or_else(|e| e.into_inner());
+    // (Another thread's, or the keeper's, may have come while this waited.)
+    if let Some(answer) = cut(kind, len) {
+        return answer;
+    }
+    let heap = make(device, kind)?;
+    let size = heap_size(kind);
+    let mut free = BTreeMap::new();
+    if size > len {
+        free.insert(len, size - len);
+    }
+    let made = Heap { heap: heap.clone(), size, free, free_bytes: size - len, emptied: Instant::now() };
+    let number = install(kind, made);
+    nudge();
+    Some((heap, number, 0))
+}
+
+/// One heap of a kind is made at a time: whoever else is short of room waits
+/// for it, and most cut their piece from it (module comment). Taken before
+/// [`POOLS`], never with it held.
+static MAKING: [Mutex<()>; 5] = [const { Mutex::new(()) }; 5];
+
+/// [`take`] from the heaps there are; `None` where none has room and one may
+/// be made, `Some(None)` where none can be.
+fn cut(kind: Kind, len: u64) -> Option<Option<(ID3D12Heap, usize, u64)>> {
+    let (answer, last_empty) = {
         let mut pools = pools();
         let pool = &mut pools[kind as usize];
         let fullest = pool
@@ -167,21 +218,35 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
         if let Some((_, i, at, n)) = fullest
             && let Some(h) = pool.heaps[i].as_mut()
         {
+            let was_empty = h.empty();
             h.free.remove(&at);
             if n > len {
                 h.free.insert(at + len, n - len);
             }
             h.free_bytes -= len;
-            return Some((h.heap.clone(), i, at));
+            (Some(Some((h.heap.clone(), i, at))), was_empty && !pool.heaps.iter().flatten().any(Heap::empty))
+        } else {
+            (pool.refused.then_some(None), false)
         }
-        if pool.refused {
-            return None;
-        }
+    };
+    if last_empty {
+        nudge();
     }
-    let desc = D3D12_HEAP_DESC {
+    answer
+}
+
+/// Whether the host takes [`D3D12_HEAP_FLAG_CREATE_NOT_ZEROED`]: no taker here
+/// counts on zeros (module comment), and the card need not write them.
+static NOT_ZEROED: AtomicBool = AtomicBool::new(true);
+
+/// A heap of `kind` from the host, counted; `None`, said once, where it makes
+/// none, and none is asked for again.
+#[track_caller]
+fn make(device: &ID3D12Device, kind: Kind) -> Option<ID3D12Heap> {
+    let mut desc = D3D12_HEAP_DESC {
         SizeInBytes: heap_size(kind),
         Properties: match kind {
-            Kind::Card => D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },
+            Kind::Card | Kind::Copies => D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },
             Kind::Upload => D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_UPLOAD, ..Default::default() },
             Kind::ReadBack => D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_READBACK, ..Default::default() },
             Kind::Shared => D3D12_HEAP_PROPERTIES {
@@ -194,10 +259,25 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
         Alignment: 0,
         Flags: D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS,
     };
-    let mut heap: Option<ID3D12Heap> = None;
-    // SAFETY: plain creation.
-    let made = unsafe { device.CreateHeap(&desc, &mut heap) };
-    let Some(heap) = made.ok().and(heap) else {
+    let began = Instant::now();
+    let mut create = |flags| {
+        desc.Flags = flags;
+        let mut heap: Option<ID3D12Heap> = None;
+        // SAFETY: plain creation.
+        unsafe { device.CreateHeap(&desc, &mut heap) }.ok().and(heap)
+    };
+    let mut heap = None;
+    if NOT_ZEROED.load(Ordering::Relaxed) {
+        heap = create(D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS | D3D12_HEAP_FLAG_CREATE_NOT_ZEROED);
+    }
+    if heap.is_none() {
+        heap = create(D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS);
+        if heap.is_some() {
+            NOT_ZEROED.store(false, Ordering::Relaxed);
+        }
+    }
+    crate::made::took(crate::made::Step::Heap, began);
+    let Some(heap) = heap else {
         let mut pools = pools();
         let pool = &mut pools[kind as usize];
         if !pool.refused {
@@ -210,14 +290,14 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
     crate::made::at("heap of placed buffers", size);
     crate::hostmem::heap_of_pieces(kind.place(), size);
     crate::host::name(&heap, || "a heap of placed buffers".into());
-    let mut free = BTreeMap::new();
-    if size > len {
-        free.insert(len, size - len);
-    }
-    let made = Heap { heap: heap.clone(), size, free, free_bytes: size - len };
+    Some(heap)
+}
+
+/// `made` in its kind's table; its number there.
+fn install(kind: Kind, made: Heap) -> usize {
     let mut pools = pools();
     let pool = &mut pools[kind as usize];
-    let number = match pool.heaps.iter().position(Option::is_none) {
+    match pool.heaps.iter().position(Option::is_none) {
         Some(i) => {
             pool.heaps[i] = Some(made);
             i
@@ -226,8 +306,87 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
             pool.heaps.push(Some(made));
             pool.heaps.len() - 1
         }
-    };
-    Some((heap, number, 0))
+    }
+}
+
+/// How long a heap stays empty beside another before it is released.
+const LATE: Duration = Duration::from_secs(8);
+
+/// Has the keeper look now: a kind has no empty heap left.
+fn nudge() {
+    static KEEPER: OnceLock<Option<SyncSender<()>>> = OnceLock::new();
+    let keeper = KEEPER.get_or_init(|| {
+        let (send, receive) = sync_channel::<()>(1);
+        let work = move || {
+            loop {
+                match receive.recv_timeout(Duration::from_secs(1)) {
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+                    Ok(()) | Err(std::sync::mpsc::RecvTimeoutError::Timeout) => keeper(),
+                }
+            }
+        };
+        match std::thread::Builder::new().name("yotikz-heaps".into()).spawn(work) {
+            Ok(_) => Some(send),
+            Err(e) => {
+                tracing::warn!("no thread for the heaps of placed buffers: each is made when it is needed, none is released: {e}");
+                None
+            }
+        }
+    });
+    if let Some(keeper) = keeper {
+        // (Full: a look is on its way.)
+        let _ = keeper.try_send(());
+    }
+}
+
+/// The keeper's look at every kind in use: one with no empty heap gets one
+/// (on the card, while its budget has room for it), and of several empty ones
+/// the one empty the longest goes, past [`LATE`], or at once where the card's
+/// use is past its target.
+fn keeper() {
+    let Some(host) = crate::host::host() else { return };
+    for kind in KINDS {
+        let size = heap_size(kind);
+        let on_card = matches!(kind.place(), crate::hostmem::Place::Card);
+        let wants = || {
+            let pools = pools();
+            let pool = &pools[kind as usize];
+            !pool.refused && pool.heaps.iter().flatten().next().is_some() && !pool.heaps.iter().flatten().any(Heap::empty)
+        };
+        // (Read-back buffers are few, and none is waited for in a frame.)
+        if kind != Kind::ReadBack && wants() && (!on_card || crate::cardmem::may_grow(size)) {
+            let _making = MAKING[kind as usize].lock().unwrap_or_else(|e| e.into_inner());
+            if wants()
+                && let Some(heap) = make(&host.device, kind)
+            {
+                let free = BTreeMap::from([(0, size)]);
+                install(kind, Heap { heap, size, free, free_bytes: size, emptied: Instant::now() });
+            }
+        }
+        let late = if on_card && !crate::cardmem::may_grow(0) { Duration::ZERO } else { LATE };
+        let released = {
+            let mut pools = pools();
+            let pool = &mut pools[kind as usize];
+            let empty: Vec<(Instant, usize)> = pool
+                .heaps
+                .iter()
+                .enumerate()
+                .filter_map(|(i, h)| h.as_ref().filter(|h| h.empty()).map(|h| (h.emptied, i)))
+                .collect();
+            match empty.iter().min() {
+                Some(&(since, i)) if empty.len() > 1 && since.elapsed() >= late => pool.heaps[i].take(),
+                _ => None,
+            }
+        };
+        // Dropped outside the lock: the host's release of the heap.
+        if let Some(h) = released {
+            crate::hostmem::heap_of_pieces_gone(kind.place(), h.size);
+            COUNT[3].fetch_add(1, Ordering::Relaxed);
+            let began = Instant::now();
+            drop(h);
+            crate::made::took(crate::made::Step::Release, began);
+        }
+    }
 }
 
 /// Gives a placed buffer's piece back ([`put_back`]), counted.
@@ -237,39 +396,25 @@ fn give(kind: usize, heap: usize, at: u64, len: u64) {
 }
 
 /// A piece free again: joined with the free pieces beside it. A heap it
-/// leaves empty is released unless it is its kind's spare (module comment,
-/// "Heaps go back").
+/// leaves empty is the keeper's to release ([`keeper`]).
 fn put_back(kind: usize, heap: usize, mut at: u64, mut len: u64) {
-    let released = {
-        let mut pools = pools();
-        let pool = &mut pools[kind];
-        let Some(Some(h)) = pool.heaps.get_mut(heap) else { return };
-        h.free_bytes += len;
-        if let Some((&before, &n)) = h.free.range(..at).next_back()
-            && before + n == at
-        {
-            h.free.remove(&before);
-            at = before;
-            len += n;
-        }
-        if let Some(&n) = h.free.get(&(at + len)) {
-            h.free.remove(&(at + len));
-            len += n;
-        }
-        h.free.insert(at, len);
-        let other_empty = || pool.heaps.iter().enumerate().any(|(i, h)| i != heap && h.as_ref().is_some_and(Heap::empty));
-        if pool.heaps[heap].as_ref().is_some_and(Heap::empty) && other_empty() {
-            pool.heaps[heap].take()
-        } else {
-            None
-        }
-    };
-    // Dropped outside the lock: the host's release of the heap.
-    if let Some(h) = released {
-        let place = if kind == Kind::Card as usize { crate::hostmem::Place::Card } else { crate::hostmem::Place::Pc };
-        crate::hostmem::heap_of_pieces_gone(place, h.size);
-        COUNT[3].fetch_add(1, Ordering::Relaxed);
-        drop(h);
+    let mut pools = pools();
+    let Some(Some(h)) = pools[kind].heaps.get_mut(heap) else { return };
+    h.free_bytes += len;
+    if let Some((&before, &n)) = h.free.range(..at).next_back()
+        && before + n == at
+    {
+        h.free.remove(&before);
+        at = before;
+        len += n;
+    }
+    if let Some(&n) = h.free.get(&(at + len)) {
+        h.free.remove(&(at + len));
+        len += n;
+    }
+    h.free.insert(at, len);
+    if h.empty() {
+        h.emptied = Instant::now();
     }
 }
 
