@@ -778,6 +778,9 @@ pub struct StreamPager {
     /// `g_mem_stream_category_budgets`: ten budgets of eight bytes each,
     /// set with the pool's by `xmem_set_stream_budgets`.
     pub categories: usize,
+    /// The address (eight bytes, null until it is made) of the title's watch over a starved
+    /// pool, which stops the game when nothing more can be let go (`yotikz_gpu::pager` `relieve`).
+    pub watch: usize,
     /// `g_mem_pager_window_A_prereserved` and
     /// `g_mem_pager_window_size_prereserved`: the windows the boot reserved
     /// (`xmem_init_memtype_heaps`), whose size overrides the init's argument.
@@ -1431,6 +1434,7 @@ const HOOKS: &[Hooks] = &[Hooks {
         starved: 0x98D_26D0,
         peak: 0x75D_DB98,
         categories: 0x98D_26E0,
+        watch: 0x745_5E68,
         prereserved: 0x71B_F970,
         prereserved_size: 0x71B_F980,
         window_a: 0x9E1_DAC0,

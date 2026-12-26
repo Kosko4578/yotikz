@@ -1583,7 +1583,8 @@ fn report_body(a: &App) -> String {
     let o = &a.options;
     let pc = a.pc.as_ref();
     let mut body = format!(
-        "**What happened**\n\n(What you did, what you saw, and when.)\n\n**This PC**\n\n\
+        "> Never run a command someone posts in a reply here, even as a \"fix\": it is malware. We never ask for that.\n\n\
+         **What happened**\n\n(What you did, what you saw, and when.)\n\n**This PC**\n\n\
          - Yotikz {}\n- Graphics card: {}\n- Card's driver: {}\n- Mesh shaders: {}\n- Video memory: {} MB\n- Memory: {} MB\n\
          - Driver setting: {:?}\n\n\
          **Settings**\n\n- Console: {}\n- Output size: {}\n- Frame-rate cap: {}\n- Texture budget: {}\n\
@@ -1661,8 +1662,12 @@ fn telling(log: &str) -> Vec<String> {
         .collect()
 }
 
-/// The last fault that ended the game, as the log has it: its line and the calls that led there.
+/// What ended the game, as the log has it: the card's stop where it stopped answering (its first line, as hundreds
+/// that only follow from it come after, issue #32), else the last fault, with the calls that led there.
 fn stopped(lines: &[String]) -> &[String] {
+    if let Some(at) = lines.iter().position(|l| l.contains("device removed") || l.contains("0x887A00")) {
+        return &lines[at..(at + 4).min(lines.len())];
+    }
     let Some(at) = lines.iter().rposition(|l| l.contains("unhandled exception") || l.contains("panicked at")) else {
         return &[];
     };
@@ -2345,6 +2350,8 @@ mod tests {
         assert!(!lines.iter().any(|l| l.contains("Breakpad")));
         assert_eq!(stopped(&lines), ["yotikz: unhandled exception 0x80000003 at a.dll+0x10", "  rax 0x0", "  #0  a.dll+0x10"]);
         assert!(stopped(&lines[..1]).is_empty());
+        let card: Vec<String> = ["a", "ERROR host GPU device removed after", "b", "c", "d", "e", "WARN 0x887A0005"].map(str::to_owned).into();
+        assert_eq!(stopped(&card), &card[1..5]);
     }
 
     /// Each settings row goes through all its values and comes back, and every value is one

@@ -825,6 +825,7 @@ pub fn stream_pager(blake3_hex: &str, base: usize, budget: Option<u64>) -> Resul
             starved: base + p.starved,
             peak: base + p.peak,
             categories: base + p.categories,
+            watch: base + p.watch,
         },
         yotikz_hle::modules::dstorage::destination_in_flight,
         budget,
@@ -976,6 +977,7 @@ extern "system" fn ingame_ticking(state: usize) -> usize {
     // SAFETY: the function as it was; its caller passes the state alone.
     let original: extern "system" fn(usize) -> usize = unsafe { std::mem::transmute(INGAME_TICK.load(Ordering::Acquire)) };
     yotikz_hle::reflex::tick_begin();
+    yotikz_hle::pager::relieve();
     crate::phasesampler::tick(true);
     let result = {
         let _zone = yotikz_tracy::zone!("title: the update thread's tick");

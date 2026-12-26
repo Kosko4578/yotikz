@@ -119,6 +119,8 @@ pub struct Title {
     /// `g_mem_stream_category_budgets`: [`CATEGORIES`] budgets of eight
     /// bytes each.
     pub categories: usize,
+    /// Where the title keeps the address of its watch over a starved pool ([`relieve`]).
+    pub watch: usize,
 }
 
 /// The title's streaming categories, each with a budget of its own.
@@ -194,6 +196,7 @@ fn lower_budget() {
     if own == 0 {
         return;
     }
+    OWN.store(own, Relaxed);
     if asked == 0 || asked >= own {
         if asked != 0 {
             tracing::warn!(
@@ -315,6 +318,76 @@ fn write_categories(of: &[u64; CATEGORIES], budget: u64, full: u64) {
 /// where it is lowered, kept [`POOL_MARGIN`] above what is handed out, but never raised for it.
 fn pool_budget(want: u64, pool: u64, current: u64) -> u64 {
     want.max(current.min(pool.saturating_add(POOL_MARGIN))) & !0xFFFF
+}
+
+/// The title's own pool budget, as it was before [`lower_budget`]; 0 until then.
+static OWN: AtomicU64 = AtomicU64::new(0);
+
+/// In the title's watch: the last step it took against a starved pool (-1 for none, 5 the last), and the times it
+/// found nothing to let go with every step taken.
+const WATCH_STEP: usize = 0xDFC;
+const WATCH_SPENT: usize = 0xDF0;
+
+/// Whether the title is running out of ways to make room: it took a second step, or has none left.
+fn runs_out(step: i32, spent: u32) -> bool {
+    step >= 1 || spent > 0
+}
+
+/// The pool's budget for a title that runs out ([`runs_out`]) with `pool` handed out and `current` in force: room
+/// above what it holds, up to its `own`; never less than it was.
+fn relief(pool: u64, current: u64, own: u64) -> u64 {
+    current.max(pool.saturating_add(POOL_MARGIN).min(own)) & !0xFFFF
+}
+
+/// Before each of the title's in-game ticks: gives a pool room that the title cannot make itself.
+///
+/// While a hand-out is refused for the pool's budget and nothing is left that the title may let go, its watch takes
+/// six steps, one a look; three looks later it empties what it can and, still refused, stops the game (an `int3`:
+/// "crash 0x80000003"). [`follow_card`] only ever lowered the pool's budget to the use and a margin: as the use fell
+/// for a moment the budget came down with it, and the use then grew back to it for good. An RTX 5060 (v4.5.1,
+/// 2026-12-26) held 2641 MB of 2641 for its last minute and a half, and was stopped so. A card past its budget is
+/// slower; a stopped game is worse.
+pub fn relieve() {
+    let Some(t) = TITLE.get() else { return };
+    let own = OWN.load(Relaxed);
+    if own == 0 || t.watch == 0 {
+        return;
+    }
+    // SAFETY: the title's global, eight aligned bytes in its mapped image: null, or its watch, which lives as long
+    // as the title; both counts are four aligned bytes of it, written on the thread that calls this.
+    let (step, spent) = unsafe {
+        let watch = (t.watch as *const usize).read_volatile();
+        if watch == 0 {
+            return;
+        }
+        (((watch + WATCH_STEP) as *const i32).read_volatile(), ((watch + WATCH_SPENT) as *const u32).read_volatile())
+    };
+    if !runs_out(step, spent) {
+        return;
+    }
+    // SAFETY: the title's pool use and budget, eight aligned bytes each, read and written whole.
+    let (pool, current, now) = unsafe {
+        let budget = t.budget as *mut u64;
+        let (pool, current) = ((t.used as *const u64).read_volatile(), budget.read_volatile());
+        let now = relief(pool, current, own);
+        if now > current {
+            budget.write_volatile(now);
+        }
+        (pool, current, now)
+    };
+    if now > current {
+        static TIMES: AtomicU64 = AtomicU64::new(0);
+        let times = TIMES.fetch_add(1, Relaxed) + 1;
+        if times <= 16 || times.is_power_of_two() {
+            tracing::info!(
+                "streamed memory: the title runs out of room (step {step}, {spent} times with none left) with {} MB held: its \
+                 pool's budget {} MB → {} MB so that it goes on ({times} times so far)",
+                pool >> 20,
+                current >> 20,
+                now >> 20
+            );
+        }
+    }
 }
 
 /// What [`follow_card`] keeps the pool budget above the title's pool use.
@@ -1345,5 +1418,22 @@ mod tests {
         assert_eq!(pool(2500, 2450, 2500), 2500);
         assert_eq!(pool(2000, 2600, 2650), 2650);
         assert_eq!(pool(3000, 2450, 2500), 3000);
+    }
+
+    /// The end of an RTX 5060's game (v4.5.1): the use fell, the budget followed it down, the use came back to it.
+    #[test]
+    fn a_title_out_of_room_is_given_some() {
+        const MB: u64 = 1 << 20;
+        assert_eq!(pool_budget(2386 * MB, 2449 * MB, 3055 * MB) / MB, 2641, "followed down");
+        assert_eq!(pool_budget(2386 * MB, 2641 * MB, 2641 * MB) / MB, 2641, "and no room any more");
+        let given = |pool: u64, current: u64| relief(pool * MB, current * MB, 3977 * MB) / MB;
+        assert_eq!(given(2641, 2641), 2833);
+        assert_eq!(given(2700, 2833), 2892);
+        assert_eq!(given(3900, 3900), 3977, "the title's own at most");
+        assert_eq!(given(1000, 2641), 2641, "never less");
+        // What was given stays: the next look does not take it back.
+        assert_eq!(pool_budget(2386 * MB, 2641 * MB, 2833 * MB) / MB, 2833);
+        // A pool at its budget that still finds things to let go is left alone.
+        assert_eq!([runs_out(-1, 0), runs_out(0, 0), runs_out(1, 0), runs_out(5, 2)], [false, false, true, true]);
     }
 }
