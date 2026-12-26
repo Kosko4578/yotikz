@@ -3170,20 +3170,20 @@ ja 以前の Yotikz がここにあります:\n\n{0}\n最終使用 {1}。\n\nオ
 ko 이전 Yotikz가 여기 있습니다:\n\n{0}\n마지막 사용 {1}.\n\n옵션, 저장 데이터와 게임 설정, 키 설정, 배경, DLSS와 FSR, 캐시(첫 실행이 짧도록 이동)를 모두 이쪽으로 가져올까요? 이 설치의 저장 데이터는 먼저 따로 보관됩니다.\n\n예: 모두 가져오기.   아니요: 다른 런처의 저장 데이터만.   취소: 아무것도 안 함.
 zh 找到之前的 Yotikz：\n\n{0}\n上次使用于 {1}。\n\n要把它的一切带到这里吗：选项、存档和游戏设置、按键、背景、DLSS 和 FSR，以及缓存（会移动过来，让首次启动更快）？此安装自己的存档会先另行保存。\n\n是：全部带来。   否：仅导入其他启动器的存档。   取消：不做任何操作。
 
-= Update from your earlier Yotikz?\n\n{0}\nlast used {1}.\n\nEverything it kept comes into this new version: its options, saves and game settings, key bindings, mods, background, DLSS and FSR, and its caches (so the shaders are not prepared again).\n\nThe earlier version is then deleted, to free its space.
-fr Mettre à jour depuis votre Yotikz précédent ?\n\n{0}\nutilisé {1}.\n\nTout ce qu'il gardait passe dans cette nouvelle version : options, sauvegardes et réglages du jeu, touches, mods, fond, DLSS et FSR, et ses caches (pour ne pas préparer les shaders à nouveau).\n\nL'ancienne version est ensuite supprimée, pour libérer sa place.
-de Von deinem früheren Yotikz aktualisieren?\n\n{0}\nzuletzt benutzt {1}.\n\nAlles, was es hatte, kommt in diese neue Version: Optionen, Spielstände und Spieleinstellungen, Tastenbelegung, Mods, Hintergrund, DLSS und FSR und seine Caches (damit die Shader nicht erneut vorbereitet werden).\n\nDie frühere Version wird danach gelöscht, um ihren Platz freizugeben.
-es ¿Actualizar desde tu Yotikz anterior?\n\n{0}\nusado por última vez {1}.\n\nTodo lo que guardaba pasa a esta nueva versión: opciones, partidas y ajustes del juego, teclas, mods, fondo, DLSS y FSR y sus cachés (para no volver a preparar los shaders).\n\nLa versión anterior se elimina después, para liberar su espacio.
-it Aggiornare dal tuo Yotikz precedente?\n\n{0}\nusato l'ultima volta {1}.\n\nTutto ciò che conservava passa a questa nuova versione: opzioni, salvataggi e impostazioni del gioco, tasti, mod, sfondo, DLSS e FSR e la sua cache (così gli shader non vengono preparati di nuovo).\n\nLa versione precedente viene poi eliminata, per liberare il suo spazio.
-pt Atualizar a partir do seu Yotikz anterior?\n\n{0}\nusado pela última vez {1}.\n\nTudo o que ele guardava vem para esta nova versão: opções, saves e configurações do jogo, teclas, mods, fundo, DLSS e FSR e os caches (para os shaders não serem preparados de novo).\n\nA versão anterior é apagada em seguida, para liberar o espaço dela.
-pl Zaktualizować z wcześniejszego Yotikz?\n\n{0}\nostatnio używany {1}.\n\nWszystko, co trzymał, trafi do tej nowej wersji: opcje, zapisy i ustawienia gry, klawisze, mody, tło, DLSS i FSR oraz pamięć podręczna (by nie przygotowywać shaderów ponownie).\n\nWcześniejsza wersja zostanie potem usunięta, by zwolnić miejsce.
-ru Обновиться с прежнего Yotikz?\n\n{0}\nпоследнее использование {1}.\n\nВсё, что он хранил, перейдёт в новую версию: параметры, сохранения и настройки игры, клавиши, моды, фон, DLSS и FSR и его кэши (чтобы не готовить шейдеры заново).\n\nЗатем прежняя версия удаляется, чтобы освободить место.
-uk Оновитися з попереднього Yotikz?\n\n{0}\nостаннє використання {1}.\n\nУсе, що він зберігав, перейде в нову версію: параметри, збереження й налаштування гри, клавіші, моди, фон, DLSS і FSR та його кеші (щоб не готувати шейдери знову).\n\nПотім попередня версія видаляється, щоб звільнити місце.
-tr Önceki Yotikz'inizden güncellensin mi?\n\n{0}\nson kullanım {1}.\n\nSakladığı her şey bu yeni sürüme geçer: seçenekler, kayıtlar ve oyun ayarları, tuşlar, modlar, arka plan, DLSS ve FSR ve önbellekleri (gölgelendiriciler yeniden hazırlanmasın diye).\n\nÖnceki sürüm ardından yer açmak için silinir.
-nl Bijwerken vanuit je eerdere Yotikz?\n\n{0}\nlaatst gebruikt {1}.\n\nAlles wat die bewaarde komt in deze nieuwe versie: opties, opslagen en spelinstellingen, toetsen, mods, achtergrond, DLSS en FSR, en de caches (zodat de shaders niet opnieuw worden voorbereid).\n\nDe eerdere versie wordt daarna verwijderd om ruimte vrij te maken.
-ja 以前の Yotikz から更新しますか?\n\n{0}\n最終使用 {1}。\n\nオプション、セーブとゲーム設定、キー割り当て、Mod、背景、DLSS と FSR、キャッシュ (シェーダーを準備し直さないため) をすべてこの新しいバージョンに引き継ぎます。\n\nその後、容量を空けるために以前のバージョンは削除されます。
-ko 이전 Yotikz에서 업데이트할까요?\n\n{0}\n마지막 사용 {1}.\n\n옵션, 저장 데이터와 게임 설정, 키 설정, 모드, 배경, DLSS와 FSR, 캐시(셰이더를 다시 준비하지 않도록)까지 모두 이 새 버전으로 옮깁니다.\n\n그런 다음 공간을 확보하기 위해 이전 버전을 삭제합니다.
-zh 要从之前的 Yotikz 更新吗？\n\n{0}\n上次使用于 {1}。\n\n它保存的一切都会带到这个新版本：选项、存档和游戏设置、按键、模组、背景、DLSS 和 FSR，以及缓存（无需重新准备着色器）。\n\n之后会删除旧版本以释放空间。
+= Update from your earlier Yotikz, last used {0}?\n\nYour saves, settings, mods and prepared shaders come along. The earlier version is then deleted.
+fr Mettre à jour depuis votre Yotikz précédent, utilisé {0} ?\n\nVos sauvegardes, réglages, mods et shaders préparés suivent. L'ancienne version est ensuite supprimée.
+de Von deinem früheren Yotikz aktualisieren, zuletzt benutzt {0}?\n\nSpielstände, Einstellungen, Mods und vorbereitete Shader kommen mit. Die frühere Version wird danach gelöscht.
+es ¿Actualizar desde tu Yotikz anterior, usado por última vez {0}?\n\nTus partidas, ajustes, mods y shaders preparados pasan a esta versión. La anterior se elimina después.
+it Aggiornare dal tuo Yotikz precedente, usato l'ultima volta {0}?\n\nSalvataggi, impostazioni, mod e shader preparati passano a questa versione. La precedente viene poi eliminata.
+pt Atualizar a partir do seu Yotikz anterior, usado pela última vez {0}?\n\nSeus saves, configurações, mods e shaders preparados vêm junto. A versão anterior é apagada em seguida.
+pl Zaktualizować z wcześniejszego Yotikz, ostatnio używanego {0}?\n\nZapisy, ustawienia, mody i przygotowane shadery przejdą do tej wersji. Wcześniejsza zostanie potem usunięta.
+ru Обновиться с прежнего Yotikz (последнее использование {0})?\n\nСохранения, настройки, моды и подготовленные шейдеры перейдут сюда. Затем прежняя версия удаляется.
+uk Оновитися з попереднього Yotikz (останнє використання {0})?\n\nЗбереження, налаштування, моди й підготовлені шейдери перейдуть сюди. Потім попередня версія видаляється.
+tr Önceki Yotikz'inizden güncellensin mi (son kullanım {0})?\n\nKayıtlarınız, ayarlarınız, modlarınız ve hazırlanmış gölgelendiriciler de gelir. Önceki sürüm ardından silinir.
+nl Bijwerken vanuit je eerdere Yotikz, laatst gebruikt {0}?\n\nJe saves, instellingen, mods en voorbereide shaders gaan mee. De eerdere versie wordt daarna verwijderd.
+ja 以前の Yotikz (最終使用 {0}) から更新しますか?\n\nセーブ、設定、Mod、準備済みシェーダーを引き継ぎます。その後、以前のバージョンは削除されます。
+ko 이전 Yotikz(마지막 사용 {0})에서 업데이트할까요?\n\n저장 데이터, 설정, 모드, 준비된 셰이더를 함께 옮깁니다. 그런 다음 이전 버전은 삭제됩니다.
+zh 要从之前的 Yotikz（上次使用于 {0}）更新吗？\n\n存档、设置、模组和已准备的着色器会一并带来。之后会删除旧版本。
 
 = Nothing could be brought from {0}: {1}
 fr Rien n'a pu être ramené de {0} : {1}
@@ -3772,20 +3772,20 @@ ja 新しいバージョンをダウンロードして検証し、同じフォ�
 ko 새 버전을 내려받아 확인하고 같은 폴더에서 이 버전과 바꾼 뒤 실행합니다. 바로 가기는 그대로 쓸 수 있습니다. 설정, 저장 파일, 준비된 셰이더는 옮기지 않으므로 바뀐 부분만 다시 준비됩니다. 새 버전이 실행되면 이전 버전의 파일은 삭제됩니다.
 zh 新版本会被下载、校验，在同一文件夹中替换当前版本，然后启动：你的快捷方式仍然有效。你的设置、存档和已准备的着色器都不会移动，因此只有更改过的部分会重新准备。新版本运行后，旧版本的文件会被删除。
 
-= Yotikz {0} is out: click here to update
-fr Yotikz {0} est sorti : cliquez ici pour mettre à jour
-de Yotikz {0} ist da: zum Aktualisieren hier klicken
-es Yotikz {0} ya está disponible: haz clic aquí para actualizar
-it Yotikz {0} è disponibile: fai clic qui per aggiornare
-pt Yotikz {0} já está disponível: clique aqui para atualizar
-pl Yotikz {0} jest dostępny: kliknij tutaj, aby zaktualizować
-ru Вышел Yotikz {0}: нажмите здесь, чтобы обновить
-uk Вийшов Yotikz {0}: натисніть тут, щоб оновити
-tr Yotikz {0} çıktı: güncellemek için buraya tıklayın
-nl Yotikz {0} is uit: klik hier om bij te werken
-ja Yotikz {0} が公開されました。ここをクリックしてアップデート
-ko Yotikz {0} 출시: 여기를 클릭하여 업데이트
-zh Yotikz {0} 已发布：点击此处更新
+= An update is available
+fr Une mise à jour est disponible
+de Ein Update ist verfügbar
+es Hay una actualización disponible
+it È disponibile un aggiornamento
+pt Uma atualização está disponível
+pl Dostępna jest aktualizacja
+ru Доступно обновление
+uk Доступне оновлення
+tr Bir güncelleme var
+nl Er is een update beschikbaar
+ja アップデートがあります
+ko 업데이트가 있습니다
+zh 有可用更新
 
 = Update to {0}
 fr Mettre à jour vers {0}

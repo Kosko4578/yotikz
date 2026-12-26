@@ -673,7 +673,7 @@ fn announce_update() {
     let told = app(|a| {
         let newer = a.update_latest.as_ref().map(|l| l.version.clone()).filter(|v| update::newer(v, intro::RELEASE));
         let Some(version) = newer.filter(|v| !a.running && *v != a.update_told) else { return false };
-        a.tell(Note::Update, tf("Yotikz {0} is out: click here to update", &[&version]));
+        a.tell(Note::Update, t("An update is available"));
         a.update_told = version;
         true
     });
@@ -938,8 +938,8 @@ fn offer_transfer(hwnd: HWND, earlier: &[transfer::Earlier], saves_too: bool) ->
         )
     } else {
         tf(
-            "Update from your earlier Yotikz?\n\n{0}\nlast used {1}.\n\nEverything it kept comes into this new version: its options, saves and game settings, key bindings, mods, background, DLSS and FSR, and its caches (so the shaders are not prepared again).\n\nThe earlier version is then deleted, to free its space.",
-            &[&e.dir.display(), &saves::age(e.used)],
+            "Update from your earlier Yotikz, last used {0}?\n\nYour saves, settings, mods and prepared shaders come along. The earlier version is then deleted.",
+            &[&saves::age(e.used)],
         )
     };
     let answer = if saves_too { ask_three(hwnd, &ask) } else { message(hwnd, &ask, MB_ICONQUESTION) };
