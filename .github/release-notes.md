@@ -1,19 +1,34 @@
 <p align="center"><img src="https://raw.githubusercontent.com/Kosko4578/yotikz/main/.github/logo.png" alt="Yotikz" width="110"></p>
 
-**v4.5.5: textures keep their room on a full graphics card. Everything of v4.5.4 is in it.**
+**v4.5.6: a full graphics card gets its memory back, and textures come sooner. Everything of v4.5.5 is in it.**
 
 **Download** `yotikz-<version>-windows-x64.zip`, unpack it anywhere, start `Yotikz.exe` and
 press PLAY. You need your own copy of the game. The first start prepares the game's shaders
 (15 to 30 minutes, the progress at the top of the screen); later starts take under a minute.
 
-**Updating:** open the launcher's **Update** tab and click **Update to 4.5.5**.
+**Updating:** open the launcher's **Update** tab and click **Update to 4.5.6**.
 
 - From v4.2 or newer, the update goes into the same folder: nothing else to do.
 - From v4.1.1 or older, the old launcher puts it into a new folder beside the old one: answer **Yes**
   when it offers to bring everything over. The earlier version is then deleted, once your saves have
   been read again in the new one. Make your desktop shortcut again, this once.
 
-## New in v4.5.5
+## New in v4.5.6
+
+- **A full graphics card gets its memory back:** when the card is full, Yotikz empties blocks of memory to give them
+  back. New textures were put into those blocks at once, so hardly any was given back: up to 0.9 GB lay in holes,
+  the card stayed past its limit, and a frame could hang there (seen in a log, RTX 4060 8 GB). They are now left
+  alone until they are gone.
+- **Fewer textures read twice:** for the same reason, Yotikz threw away textures still of use and read them again a
+  moment later, thousands of times a minute while driving. It throws away far less now.
+- **Textures come sooner while you drive:** Yotikz asks the disk for twice as many pieces at once. What they cost the
+  processor stays held to as much at once as before.
+- **The same picture.** Tell us with `logs\play.log` if roads still come late at speed, or if flames flicker.
+
+Nothing is prepared again after updating from v4.4 or newer.
+
+# From v4.5.5
+
 
 - **Textures keep their room on a full graphics card:** as soon as the card went a little past its limit, Yotikz cut
   the room of the game's textures by up to a third, gave it back, and cut it again, while it held more than 1 GB

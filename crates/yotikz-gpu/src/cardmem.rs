@@ -135,11 +135,14 @@ impl Figures {
     /// The free space wanted in the streamed textures' heaps now, of which `cushion` is what the next frames' textures
     /// take. Kept textures are dropped for it, which lowers the use only once a whole heap is empty: with the use a
     /// little past the target and well under the budget it frees nothing that is short. So past the target it is no
-    /// more than the cushion, up to half the margin; from there on all that the use is too high by, as heaps then have
-    /// to go back.
+    /// more than the cushion, up to half the margin; from there on a heap's worth more, the room what is moved out of
+    /// the next heap takes: heaps then have to go back, and only `crate::mips` `empty_a_heap` brings that about. (Asked
+    /// for all that the use was too high by, an RTX 4060 dropped 14,000 to 18,000 kept textures in 30 s while driving,
+    /// for up to 938 MB of holes, and read 20,000 again, v4.5.5, 2026-12-27.)
     pub(crate) fn free_wanted(&self, cushion: u64) -> u64 {
         let aim = self.used + self.reserve();
-        aim.saturating_sub(self.target()).min(cushion.max(aim.saturating_sub(self.most())))
+        let more = if self.short() { crate::texheap::BLOCK } else { 0 };
+        aim.saturating_sub(self.target()).min(cushion + more)
     }
 
     /// Half the margin past the target: from there the use has to come down.
@@ -147,10 +150,10 @@ impl Figures {
         self.budget - (self.budget - self.target()) / 2
     }
 
-    /// Whether the use is at the budget, or two heaps from it: what is only kept for later goes for whole heaps
+    /// Whether the use is at the budget, or three heaps from it: what is only kept for later goes for whole heaps
     /// (`crate::mips` `empty_a_heap`), before the system moves what the frames need out of the card.
     pub(crate) fn full(&self) -> bool {
-        self.used + 2 * crate::texheap::BLOCK > self.budget
+        self.used + 3 * crate::texheap::BLOCK > self.budget
     }
 
     /// Whether the use is so high that heaps have to go back whatever it costs ([`Figures::free_wanted`]).
@@ -520,11 +523,11 @@ mod free_wanted {
         assert_eq!(free(6300), 95);
         assert_eq!(free(6400), 170);
         assert_eq!(free(6580), 170);
-        // From half the margin on, what the use is too high by.
-        assert_eq!(free(6700), 282);
-        assert_eq!(free(7300), 882);
+        // From half the margin on, a heap's worth more, however high the use is.
+        assert_eq!(free(6700), 234);
+        assert_eq!(free(7300), 234);
         assert!(!f(6580).short() && f(6600).short());
-        assert!(!f(6672).full() && f(6673).full());
+        assert!(!f(6608).full() && f(6609).full());
         // Never more than what was asked with no cushion.
         assert_eq!(f(6400).free_wanted(600 * MB) / MB, 195);
     }

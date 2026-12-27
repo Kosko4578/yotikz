@@ -1,5 +1,6 @@
 // The layer's use of D3D12 Memory Allocator (D3D12MemAlloc.h, D3D12MemAlloc.cpp: AMD's, v3.3.0, as
-// released; LICENSE.txt, NOTICES.txt), as C functions for `yotikz_gpu::texheap`.
+// released but for the heap it avoids, marked "Changed for Yotikz"; LICENSE.txt, NOTICES.txt), as C
+// functions for `yotikz_gpu::texheap`.
 //
 // A texture is placed in a piece of a heap of one of four pools of the allocator's: by what the heap
 // may hold (textures that are targets, and those that are not: as the lowest heap tier wants them),
@@ -23,6 +24,16 @@
 // The piece is the texture's private data, so it goes back to the allocator when the host destroys
 // the texture, whoever held it last.
 #include "D3D12MemAlloc.h"
+
+#include <atomic>
+
+// (D3D12MemAlloc.cpp.)
+extern std::atomic<ID3D12Heap*> g_YotikzAvoided;
+
+// `heap` is taken from only where no other heap has room, from now on (null: none is).
+extern "C" void yotikz_d3d12ma_avoid(void* heap) {
+    g_YotikzAvoided.store(static_cast<ID3D12Heap*>(heap), std::memory_order_relaxed);
+}
 
 // {5C2E8E1B-93F4-4B0C-A6D1-3E7F0B2A9C44}
 static const GUID PIECE = { 0x5c2e8e1b, 0x93f4, 0x4b0c, { 0xa6, 0xd1, 0x3e, 0x7f, 0x0b, 0x2a, 0x9c, 0x44 } };

@@ -151,7 +151,7 @@ pub use host::{alt_enter, on_every_report, on_failure, on_frame_thread, on_repor
 pub use hostmem::{room_for_reset, title_wc_heap};
 pub use submitzones::last_present;
 pub use titleviews::title_memory_view;
-pub use turns::options_given_by;
+pub use turns::{few_readers, options_given_by};
 /// For the runtime's changes of mapping (`yotikz-hle` xmem): `f`, a call
 /// that maps (`unmap` false) or takes away (true) a view of title memory,
 /// timed with our own memory-map calls in diagnostics builds.

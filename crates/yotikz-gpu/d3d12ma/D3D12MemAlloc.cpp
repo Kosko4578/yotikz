@@ -33,6 +33,11 @@
     #include <shared_mutex>
 #endif
 
+// Changed for Yotikz: the heap that is being emptied, taken from only where no other has room
+// (`BlockVector::AllocatePage`, shim.cpp `yotikz_d3d12ma_avoid`).
+#include <atomic>
+std::atomic<ID3D12Heap*> g_YotikzAvoided{ nullptr };
+
 // On older mingw versions, using the Agility SDK will cause linker errors unless dxguids.h is included.
 // But on newer mingw versions, the includes aren't necessary thus no need to grab DirectX-Headers.
 // Release cycles are slow for LTS distros on Linux, so this codeblock will need to stay for a few years.
@@ -8936,10 +8941,15 @@ HRESULT BlockVector::AllocatePage(
     // 1. Search existing allocations
     {
         // Forward order in m_Blocks - prefer blocks with smallest amount of free space.
+        // Changed for Yotikz: a second pass takes the avoided one, before a new block is made.
+        ID3D12Heap* const avoided = g_YotikzAvoided.load(std::memory_order_relaxed);
+        for (int pass = 0; pass < (avoided ? 2 : 1); ++pass)
         for (size_t blockIndex = 0; blockIndex < m_Blocks.size(); ++blockIndex)
         {
             NormalBlock* const pCurrBlock = m_Blocks[blockIndex];
             D3D12MA_ASSERT(pCurrBlock);
+            if (avoided && (pCurrBlock->GetHeap() == avoided) != (pass == 1))
+                continue;
             HRESULT hr = AllocateFromBlock(
                 pCurrBlock,
                 size,

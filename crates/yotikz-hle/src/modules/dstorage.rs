@@ -342,6 +342,41 @@ struct Scheduler {
     work: Condvar,
     /// A request finished (for full queues and `close`).
     finished: Condvar,
+    /// A place among those that compute is free, for a worker whose read is done ([`Turnstile`]).
+    resume: Condvar,
+}
+
+/// How many workers run a request, and how many of them do anything but wait for the disk.
+///
+/// A worker waiting for the disk costs no processor, but it kept its place: with six workers on a 12-thread processor
+/// half of their time was that wait, a burst of 2000 requests while driving stood up to 1.3 s in the queue, and roads
+/// came late (an RTX 4060 and a Ryzen 5 7600X, v4.5.5, 2026-12-27: 2300 reads a second where the disk gives 6000). So
+/// there are twice the workers, and as many as before inflate, copy and detile at once: a worker gives its place up
+/// for its read, and takes one again before it goes on, ahead of new requests.
+#[derive(Default)]
+struct Turnstile {
+    /// The most that compute at once.
+    most: usize,
+    computing: usize,
+    /// Requests running, their reads among them.
+    running: usize,
+    /// Workers whose read is done, waiting for a place.
+    resuming: usize,
+}
+
+impl Turnstile {
+    /// Whether a worker may begin a request (`few`: with no readers beside those that compute).
+    fn open(&self, few: bool) -> bool {
+        self.computing < self.most && self.resuming == 0 && !(few && self.running >= self.most)
+    }
+    fn begin(&mut self) {
+        self.computing += 1;
+        self.running += 1;
+    }
+    fn end(&mut self) {
+        self.computing -= 1;
+        self.running -= 1;
+    }
 }
 
 /// Priority weights per class (low, normal, high and real-time), as the
@@ -351,6 +386,7 @@ const COST: [u64; 3] = [100, 10, 1];
 const STAGING: u64 = 32 << 20;
 
 struct Lanes {
+    turnstile: Turnstile,
     lanes: HashMap<u64, Lane>,
     next_id: u64,
     /// Submission order over all queues.
@@ -416,6 +452,7 @@ fn scheduler() -> Option<&'static Scheduler> {
         .get_or_init(|| {
             Some(Scheduler {
                 lanes: Mutex::new(Lanes {
+                    turnstile: Turnstile::default(),
                     lanes: HashMap::new(),
                     next_id: 0,
                     next_seq: 0,
@@ -428,12 +465,14 @@ fn scheduler() -> Option<&'static Scheduler> {
                 }),
                 work: Condvar::new(),
                 finished: Condvar::new(),
+                resume: Condvar::new(),
             })
         })
         .as_ref()?;
     STARTED.call_once(|| {
-        // Half the processor's threads (at least four), or
-        // `YOTIKZ_DSTORAGE_WORKERS` (at least one). One a thread ran up to
+        // Those that compute at once: half the processor's threads (at least four), or
+        // `YOTIKZ_DSTORAGE_WORKERS` (at least one); as many again read meanwhile
+        // ([`Turnstile`]). One a thread ran up to
         // twelve inflating, copying and detiling at once in a burst, beside
         // the title's eight recording threads, whose phases took twice as long
         // in those frames: fewer at once spread a burst over more frames.
@@ -442,7 +481,8 @@ fn scheduler() -> Option<&'static Scheduler> {
             .and_then(|v| v.trim().parse::<usize>().ok())
             .filter(|&n| n > 0)
             .unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |n| (n.get() / 2).max(4)));
-        let started = (0..workers)
+        scheduler.lock().turnstile.most = workers;
+        let started = (0..workers * 2)
             .filter(|i| {
                 std::thread::Builder::new()
                     .name(format!("dstorage {i}"))
@@ -450,7 +490,7 @@ fn scheduler() -> Option<&'static Scheduler> {
                     .is_ok()
             })
             .count();
-        tracing::info!(workers = started, "dstorage: workers (YOTIKZ_DSTORAGE_WORKERS)");
+        tracing::info!(workers = started, computing = workers, "dstorage: workers, and how many compute at once (YOTIKZ_DSTORAGE_WORKERS)");
         #[cfg(feature = "diagnostics")]
         yotikz_gpu::on_report(stats::report);
         #[cfg(not(feature = "diagnostics"))]
@@ -536,6 +576,10 @@ fn work(scheduler: &'static Scheduler) {
         }
         stats::finished(&job.request, *result.as_ref().unwrap_or(&Served::Failed));
         lanes = scheduler.lock();
+        lanes.turnstile.end();
+        if lanes.turnstile.resuming > 0 {
+            scheduler.resume.notify_one();
+        }
         lanes.finish(&job, result.map(drop));
         if std::mem::take(&mut lanes.starved) {
             scheduler.work.notify_all();
@@ -549,6 +593,9 @@ impl Lanes {
     /// its lane that has started the fewest bytes, if the staging buffer
     /// has room for it (or nothing else holds any).
     fn start(&mut self) -> Option<Job> {
+        if !self.turnstile.open(yotikz_gpu::few_readers()) {
+            return None;
+        }
         let busy = || self.lanes.iter().filter(|(_, l)| !l.reads.is_empty());
         let (_, class) = busy().map(|(_, l)| (self.clock[l.class], l.class)).min()?;
         let (_, _, id) = busy()
@@ -563,6 +610,7 @@ impl Lanes {
             return None;
         }
         let (seq, request, queued, into) = lane.reads.pop_front()?;
+        self.turnstile.begin();
         lane.running.insert(seq, request.address_destination());
         self.staged += staging;
         let size = u64::from(request.destination_size.max(request.source_size)).max(1);
@@ -1174,7 +1222,34 @@ fn read_source(request: &Request) -> Result<Cow<'static, [u8]>, HRESULT> {
 /// Fills `out` (the source size) from the request's file or memory.
 fn read_into(request: &Request, out: &mut [u8]) -> Result<(), HRESULT> {
     let _zone = yotikz_tracy::zone!("dstorage: read");
-    stats::timed(Phase::Read, || read_from(request, out))
+    if request.options & MEMORY_SOURCE != 0 {
+        return stats::timed(Phase::Read, || read_from(request, out));
+    }
+    // The place among those that compute is another's while the disk works ([`Turnstile`]). (Only the workers read.)
+    let Some(scheduler) = scheduler() else {
+        return read_from(request, out);
+    };
+    let waited_for = {
+        let mut lanes = scheduler.lock();
+        lanes.turnstile.computing -= 1;
+        lanes.turnstile.resuming > 0
+    };
+    if waited_for { scheduler.resume.notify_one() } else { scheduler.work.notify_one() }
+    let read = stats::timed(Phase::Read, || read_from(request, out));
+    let mut lanes = scheduler.lock();
+    lanes.turnstile.resuming += 1;
+    while lanes.turnstile.computing >= lanes.turnstile.most {
+        lanes = scheduler.resume.wait(lanes).unwrap_or_else(|e| e.into_inner());
+    }
+    lanes.turnstile.resuming -= 1;
+    lanes.turnstile.computing += 1;
+    let wake = lanes.turnstile.open(false);
+    drop(lanes);
+    // (Places free and nobody left to come back: a worker turned away meanwhile may begin.)
+    if wake {
+        scheduler.work.notify_one();
+    }
+    read
 }
 
 fn read_from(request: &Request, out: &mut [u8]) -> Result<(), HRESULT> {
@@ -1344,6 +1419,116 @@ pub(crate) fn module() -> HleModule {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reader_gives_its_place_up_and_comes_back_before_a_new_request() {
+        let mut t = Turnstile { most: 2, ..Default::default() };
+        t.begin();
+        t.begin();
+        assert!(!t.open(false), "two compute");
+        // One reads: another may begin, but not where there are no readers beside.
+        t.computing -= 1;
+        assert!(t.open(false) && !t.open(true));
+        t.begin();
+        // Its read is done: it goes before a new request, also once a place is free.
+        t.resuming += 1;
+        assert!(!t.open(false));
+        t.end();
+        assert!(!t.open(false));
+        (t.resuming, t.computing) = (0, t.computing + 1);
+        t.end();
+        t.end();
+        assert_eq!((t.computing, t.running), (0, 0));
+        assert!(t.open(true));
+    }
+
+    /// Three queues at once, of the three priorities, each full of reads of a file, plain and packed: every byte comes,
+    /// nothing stands still, and never more compute at once than may.
+    #[test]
+    fn bursts_of_reads_on_several_queues_all_land() {
+        use std::os::windows::fs::OpenOptionsExt;
+        const PIECE: usize = 20_000;
+        const PIECES: usize = 200;
+        const READS: usize = 4_000;
+        let piece = |i: usize| -> Vec<u8> { (0..PIECE).map(|b| ((b * (i + 3)) % 253) as u8).collect() };
+        let (mut bytes, mut packed) = (Vec::new(), Vec::new());
+        for i in 0..PIECES {
+            bytes.extend(piece(i));
+        }
+        for i in 0..PIECES {
+            let mut out = vec![0u8; PIECE * 2];
+            let n = libdeflater::Compressor::new(libdeflater::CompressionLvl::default()).zlib_compress(&piece(i), &mut out).unwrap();
+            packed.push((bytes.len(), n));
+            bytes.extend(&out[..n]);
+        }
+        let path = std::env::temp_dir().join(format!("yotikz-reads-{}.bin", std::process::id()));
+        std::fs::write(&path, &bytes).unwrap();
+        let file = std::fs::OpenOptions::new().read(true).custom_flags(0x4000_0000).open(&path).unwrap();
+        let file = Instance::create(Object::new("test file", &FILE_VTABLE), File { file, id: None }) as usize;
+        let scheduler = scheduler().unwrap();
+        let most = scheduler.lock().turnstile.most;
+        let queues: Vec<_> = [-1i8, 0, 1]
+            .into_iter()
+            .map(|priority| {
+                let packed = packed.clone();
+                std::thread::spawn(move || {
+                    let desc = QueueDesc { source_type: 0, capacity: 1000, priority, name: std::ptr::null(), unknown: 1 };
+                    let mut this: *mut c_void = std::ptr::null_mut();
+                    assert_eq!(create_queue(std::ptr::null(), &desc, std::ptr::null(), &mut this), S_OK);
+                    let this: QueueRef = this.cast();
+                    let mut landed = vec![0u8; PIECE * READS];
+                    for r in 0..READS {
+                        let i = (r * 7) % PIECES;
+                        let (options, offset, source_size) =
+                            if r % 3 == 0 { (0, i * PIECE, PIECE) } else { (ZLIB, packed[i].0, packed[i].1) };
+                        let request = Request {
+                            options,
+                            destination: landed[r * PIECE..].as_mut_ptr().cast(),
+                            _page_offset: 0,
+                            destination_size: PIECE as u32,
+                            source: file as *const c_void,
+                            offset: offset as u64,
+                            source_size: source_size as u32,
+                            intermediate_size: 0,
+                            tag: 0,
+                            name: std::ptr::null(),
+                        };
+                        queue(this, Command::Read(request, Some(Destination::Title)));
+                        if r % 97 == 0 {
+                            submit(this);
+                        }
+                    }
+                    submit(this);
+                    // SAFETY: our queue.
+                    let id = unsafe { &*this }.state.id;
+                    let began = std::time::Instant::now();
+                    loop {
+                        let lanes = super::scheduler().unwrap().lock();
+                        assert!(lanes.turnstile.computing <= most);
+                        let lane = &lanes.lanes[&id];
+                        assert!(lane.failures.is_empty(), "a read failed");
+                        if lane.reads.is_empty() && lane.running.is_empty() {
+                            break;
+                        }
+                        drop(lanes);
+                        assert!(began.elapsed().as_secs() < 60, "the reads stand still");
+                        std::thread::sleep(std::time::Duration::from_millis(1));
+                    }
+                    for r in 0..READS {
+                        assert!(landed[r * PIECE..][..PIECE] == piece((r * 7) % PIECES)[..], "read {r}");
+                    }
+                    close(this);
+                })
+            })
+            .collect();
+        for q in queues {
+            q.join().unwrap();
+        }
+        let lanes = scheduler.lock();
+        assert_eq!((lanes.turnstile.computing, lanes.turnstile.running, lanes.turnstile.resuming, lanes.staged), (0, 0, 0, 0));
+        drop(lanes);
+        let _ = std::fs::remove_file(&path);
+    }
 
     #[test]
     fn a_whole_stream_inflates_a_short_one_passes_and_garbage_fails() {

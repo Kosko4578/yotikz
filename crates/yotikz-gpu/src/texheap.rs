@@ -58,6 +58,7 @@ unsafe extern "C" {
         how: *mut u32,
         saved: *mut u64,
     ) -> HRESULT;
+    fn yotikz_d3d12ma_avoid(heap: *mut c_void);
     fn yotikz_d3d12ma_bytes(heaps: *mut c_void, all: *mut u64, taken: *mut u64);
     fn yotikz_d3d12ma_heap_of(texture: *mut c_void, bytes: *mut u64) -> *mut c_void;
     fn yotikz_d3d12ma_blocks(heaps: *mut c_void, count: *mut u64, bytes: *mut u64);
@@ -183,6 +184,14 @@ pub(crate) fn texture(
     Some(unsafe { ID3D12Resource::from_raw(texture) })
 }
 
+/// `heap` ([`heap_of`]) is being emptied: until the next one is, textures are placed in it only where no other heap has
+/// room. (Without it the new ones went on filling what was moved out: an RTX 4060, v4.5.5, 2026-12-27, emptied ten
+/// heaps in 30 s and gave none back, while the free space in them grew to 938 MB.)
+pub(crate) fn avoid(heap: usize) {
+    // SAFETY: a name, compared and never read.
+    unsafe { yotikz_d3d12ma_avoid(heap as *mut c_void) };
+}
+
 thread_local! {
     /// Whether the textures made on this thread now stay where they are put ([`fixed`]).
     static FIXED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -302,6 +311,23 @@ mod tests {
             assert_eq!(held().0, 3);
             drop((large, small, large_stays, small_stays));
             assert_eq!(held().1, 0);
+            // A heap being emptied: a new texture goes into the other, though this one is the fuller; into it all the
+            // same before a heap is made.
+            let full: Vec<_> = (0..64).map(|_| make(1024, 0)).collect();
+            let more: Vec<_> = (0..8).map(|_| make(1024, 0)).collect();
+            assert!(full.iter().all(|t| heap(t) == heap(&full[0])) && more.iter().all(|t| heap(t) == heap(&more[0])));
+            let (first, other) = (heap(&full[0]), heap(&more[0]));
+            assert_ne!(first, other);
+            let mut full = full;
+            full.truncate(32);
+            assert_eq!(heap(&make(1024, 0)), first, "the fuller one, as ever");
+            avoid(first);
+            let moved: Vec<_> = (0..56).map(|_| make(1024, 0)).collect();
+            assert!(moved.iter().all(|t| heap(t) == other));
+            let heaps_then = held().0;
+            assert_eq!(heap(&make(1024, 0)), first, "no other has room");
+            assert_eq!(held().0, heaps_then);
+            avoid(0);
         }
     }
 }

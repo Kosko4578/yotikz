@@ -104,9 +104,17 @@ pub(crate) enum Way {
     /// Every streamed texture placed anew, none taken from those let go
     /// ([`crate::spares`]); the picture is the same.
     NoSpares = 29,
+    /// As many storage requests at once as may compute, as up to v4.5.5 ([`few_readers`]); the picture is the same.
+    FewReaders = 30,
 }
 
-const WAYS: [(&str, Way); 30] = [
+/// Whether the storage workers go without the readers beside them now ([`Way::FewReaders`]).
+pub fn few_readers() -> bool {
+    on(Way::FewReaders)
+}
+
+const WAYS: [(&str, Way); 31] = [
+    ("fewreaders", Way::FewReaders),
     ("nospares", Way::NoSpares),
     ("firstbias", Way::FirstBias),
     ("rec5", Way::Recorders5),
