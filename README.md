@@ -19,7 +19,13 @@ comes with its own launcher: unpack it, start it, press PLAY.
 **This repository contains no game files, code or assets.** You need your own copy of the
 game. Yotikz is not affiliated with or endorsed by the game's developer or publisher.
 
-## What's new in v4.5.3
+## What's new in v4.5.4
+
+- **Long sessions stay smooth:** after about half an hour of play, one of Yotikz's own checks took longer and longer and
+  held up a frame again and again. It now takes the same short time from the first minute to the last.
+- **More room on full graphics cards:** the memory of the game's geometry is packed tighter. The picture is the same.
+
+## What was new in v4.5.3
 
 - **Room on small graphics cards** (less than 10 GB): less of the card's memory is held empty, and textures are not
   thrown away and read again for nothing when it is nearly full. The picture is the same.

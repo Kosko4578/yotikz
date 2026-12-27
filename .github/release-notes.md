@@ -1,19 +1,35 @@
 <p align="center"><img src="https://raw.githubusercontent.com/Kosko4578/yotikz/main/.github/logo.png" alt="Yotikz" width="110"></p>
 
-**v4.5.3: less of the graphics card's memory held for nothing, for cards of less than 10 GB. Everything of v4.5.2 is in it.**
+**v4.5.4: long sessions no longer get jerkier with time. Everything of v4.5.3 is in it.**
 
 **Download** `yotikz-<version>-windows-x64.zip`, unpack it anywhere, start `Yotikz.exe` and
 press PLAY. You need your own copy of the game. The first start prepares the game's shaders
 (15 to 30 minutes, the progress at the top of the screen); later starts take under a minute.
 
-**Updating:** open the launcher's **Update** tab and click **Update to 4.5.3**.
+**Updating:** open the launcher's **Update** tab and click **Update to 4.5.4**.
 
 - From v4.2 or newer, the update goes into the same folder: nothing else to do.
 - From v4.1.1 or older, the old launcher puts it into a new folder beside the old one: answer **Yes**
   when it offers to bring everything over. The earlier version is then deleted, once your saves have
   been read again in the new one. Make your desktop shortcut again, this once.
 
-## New in v4.5.3
+## New in v4.5.4
+
+- **Long sessions stay smooth:** Yotikz keeps a list of the textures and shapes the game shows. In a long session it
+  grew without end, and going through it held up a frame for some 45 thousandths of a second, again and again, after
+  about 40 minutes of play (seen in a log of two hours, RTX 5060). It now goes only through what is in use, and
+  old entries of the list are used again.
+- **A full graphics card:** a clean-up added in v4.5.3 held up a frame for 15 to 30 thousandths of a second every few
+  seconds while the card was full. It is now spread over many frames.
+- **Room on the graphics card:** the game's geometry is kept apart from small, short-lived data, so that less of the
+  card's memory is lost in holes between them.
+- **The same picture.** The graphics driver also keeps more of the card's memory as you see more of the game. That part is
+  not solved yet; `logs\play.log` now says more about it.
+
+Nothing is prepared again after updating from v4.4 or newer.
+
+# From v4.5.3
+
 
 - **Room on small graphics cards:** on cards of less than 10 GB, Yotikz kept large pieces of the card's memory
   empty, ready for later. It keeps less of it, and gives more back when the card is full.
@@ -23,9 +39,6 @@ press PLAY. You need your own copy of the game. The first start prepares the gam
 - **The same picture.** We do not know yet how many frames it gives: on our RTX 4060, on a calm route, none that we could
   measure. It is made for long sessions in dense town on a card that fills up.
 - **A log that says more:** `logs\play.log` now says how the card's memory is used, for the rest of this work.
-
-**Slow in dense town on an 8 GB card?** Play there for ten minutes with this version, close the game, and send us
-`logs\play.log`. Look through it before you post it.
 
 Nothing is prepared again after updating from v4.4 or newer.
 

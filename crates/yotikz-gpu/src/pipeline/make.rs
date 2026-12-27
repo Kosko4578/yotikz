@@ -392,6 +392,15 @@ pub(crate) fn alive() -> u64 {
     KEPT_FOR_DRAWS.load(Ordering::Relaxed) + KEPT_COMPUTE.load(Ordering::Relaxed)
 }
 
+/// Pipelines a draw or dispatch asked for since the start: the driver puts a
+/// pipeline's code in the card's memory at its first run, and keeps the room
+/// when the pipeline goes (measured alone, 2026-12-27).
+static ASKED: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn asked() -> u64 {
+    ASKED.load(Ordering::Relaxed)
+}
+
 /// Signalled whenever a worker has made a pipeline.
 static DONE: (Mutex<()>, Condvar) = (Mutex::new(()), Condvar::new());
 
@@ -463,6 +472,7 @@ pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
     if p.asked.load(Ordering::Relaxed) == u64::MAX
         && p.asked.compare_exchange(u64::MAX, frame, Ordering::Relaxed, Ordering::Relaxed).is_ok()
     {
+        ASKED.fetch_add(1, Ordering::Relaxed);
         if let Some(base) = &p.base {
             // The next start makes the variant with its pipeline ([`listed`]).
             super::created::note_quad(&base.key);

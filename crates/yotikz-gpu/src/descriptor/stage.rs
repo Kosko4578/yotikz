@@ -823,27 +823,67 @@ struct Entry {
 const PAGE: usize = 1 << 12;
 const PAGES: usize = 1 << 10;
 
-/// Entries by index, in pages made at their first use.
-struct Table([OnceLock<Box<[Entry]>>; PAGES]);
+/// Entries by index, in pages made at their first use, and a bit for each
+/// that holds a kept view, set and cleared under the entry's lock: the
+/// [`sweep`] goes to those alone. (It went through every entry there was,
+/// 48 bytes each: after 40 minutes of a session it took 45 ms at once on
+/// the submitting thread, 3 ms at the start. RTX 5060, 2026-12-27.)
+struct Table {
+    pages: [OnceLock<Box<[Entry]>>; PAGES],
+    held: [AtomicU64; HELD_WORDS],
+}
+const HELD_WORDS: usize = PAGE * PAGES / 64;
 
 impl Table {
+    const fn new() -> Table {
+        Table { pages: [const { OnceLock::new() }; PAGES], held: [const { AtomicU64::new(0) }; HELD_WORDS] }
+    }
+
     /// Entry `i`, its page made now if it is not yet; none past the table.
     fn entry(&self, i: u32) -> Option<&Entry> {
-        let page = self.0.get(i as usize / PAGE)?.get_or_init(|| (0..PAGE).map(|_| Entry::default()).collect());
+        let page = self.pages.get(i as usize / PAGE)?.get_or_init(|| (0..PAGE).map(|_| Entry::default()).collect());
         page.get(i as usize % PAGE)
     }
 
     /// Entry `i`, if its page is made.
     fn made(&self, i: u32) -> Option<&Entry> {
-        self.0.get(i as usize / PAGE)?.get()?.get(i as usize % PAGE)
+        self.pages.get(i as usize / PAGE)?.get()?.get(i as usize % PAGE)
+    }
+
+    /// Entry `i` holds a kept view from now on, or none (under its lock).
+    fn hold(&self, i: u32, holds: bool) {
+        let Some(word) = self.held.get(i as usize / 64) else { return };
+        let bit = 1 << (i % 64);
+        if holds {
+            word.fetch_or(bit, Release);
+        } else {
+            word.fetch_and(!bit, Release);
+        }
+    }
+
+    /// Whether entry `i` holds a kept view.
+    fn holds(&self, i: u32) -> bool {
+        self.held.get(i as usize / 64).is_some_and(|word| word.load(Acquire) & (1 << (i % 64)) != 0)
+    }
+
+    /// The entries that hold a kept view, in order.
+    fn holding(&self) -> impl Iterator<Item = u32> + '_ {
+        self.held.iter().enumerate().flat_map(|(w, word)| {
+            let mut left = word.load(Acquire);
+            std::iter::from_fn(move || {
+                let bit = (left != 0).then(|| left.trailing_zeros())?;
+                left &= left - 1;
+                Some(w as u32 * 64 + bit)
+            })
+        })
     }
 }
 
-static TABLE: Table = Table([const { OnceLock::new() }; PAGES]);
+static TABLE: Table = Table::new();
 /// The entries of the views of placed memory whose end is told (shader
 /// views of placed textures and of mip handles, views of the pieces of
 /// streamed buffers), by the number their records carry ([`named`]).
-static PLACED_TABLE: Table = Table([const { OnceLock::new() }; PAGES]);
+static PLACED_TABLE: Table = Table::new();
 /// The flag of [`Entry::key`] in the generation's kind bits (0 for a
 /// table entry): the view is of a texture.
 const TEXTURE: u32 = 1 << 31;
@@ -986,6 +1026,77 @@ struct Named {
     free: Vec<u32>,
     /// Entries never given out start here.
     next: u32,
+    /// By entry: the record's words and the place it is given out for, and
+    /// the frame of the last write of such a record.
+    given: Vec<(u64, u64, u64)>,
+    /// Where the next look for an old entry begins ([`Named::old`]), and how
+    /// many it ended.
+    look: u32,
+    old: u64,
+}
+
+/// Entries of [`PLACED_TABLE`] given out past which an old one is given out
+/// again before a new one is.
+const MANY: u32 = 1 << 18;
+/// How old, in frames since the last write of its record, and how many are
+/// looked at for one given.
+const OLD: u64 = 3600;
+const LOOKS: u32 = 16;
+
+impl Named {
+    /// Entry `i` ends: a record that still carries it finds it ended and
+    /// names its view by its words ([`take_placed`]). (It is taken out of
+    /// `by_place` by the caller.)
+    fn end(&mut self, i: u32, key: u64) {
+        self.by_record.remove(&key);
+        if let Some(e) = PLACED_TABLE.made(i) {
+            // The generation first: a making that stores its view after
+            // this looks at it again and clears what it stored
+            // ([`take_entry`]).
+            let generation = e.generation.load(Acquire);
+            e.generation.store(if generation >= super::GENERATIONS { 1 } else { generation + 1 }, Release);
+            if e.key.swap(0, AcqRel) != 0 {
+                moved_now();
+            }
+        }
+        self.free.push(i);
+        count(N::NamedEnded);
+    }
+
+    /// Where there are [`MANY`] entries: ends one whose record was not
+    /// written for [`OLD`] frames and that holds no view, so that no list
+    /// used it for [`IDLE_FRAMES`]. What some views name never leaves as far
+    /// as the layer is told, and the entries grew to the table's end.
+    fn old(&mut self, frame: u64) {
+        if self.next < MANY {
+            return;
+        }
+        for _ in 0..LOOKS {
+            let i = self.look % self.next;
+            self.look = i + 1;
+            let Some(&(key, place, at)) = self.given.get(i as usize) else { continue };
+            // (One that ended already is another record's, or free.)
+            if at + OLD > frame || PLACED_TABLE.holds(i) || self.by_record.get(&key).is_none_or(|found| found.0 != i) {
+                continue;
+            }
+            if let Some(there) = self.by_place.get_mut(&place) {
+                there.retain(|&(n, _)| n != i);
+                if there.is_empty() {
+                    self.by_place.remove(&place);
+                }
+            }
+            self.end(i, key);
+            self.old += 1;
+            return;
+        }
+    }
+}
+
+/// For the account's line: the entries of views of placed memory given out
+/// now, those there ever were, and how many old ones were given out again.
+pub(crate) fn given_out() -> [u64; 3] {
+    let named = crate::contention::lock(&NAMED, crate::contention::NAMED);
+    named.as_ref().map_or([0; 3], |n| [n.by_record.len() as u64, u64::from(n.next), n.old])
 }
 static NAMED: Mutex<Option<Named>> = Mutex::new(None);
 
@@ -997,9 +1108,16 @@ static NAMED: Mutex<Option<Named>> = Mutex::new(None);
 fn named(key: u64, place: u64) -> Option<(u32, u32)> {
     let mut named = crate::contention::lock(&NAMED, crate::contention::NAMED);
     let named = named.get_or_insert_with(Named::default);
+    let frame = crate::frame::current();
     if let Some(&found) = named.by_record.get(&key) {
+        if let Some(given) = named.given.get_mut(found.0 as usize) {
+            given.2 = frame;
+        }
         count(N::NamedAgain);
         return Some(found);
+    }
+    if named.free.is_empty() {
+        named.old(frame);
     }
     let i = match named.free.pop() {
         Some(i) => i,
@@ -1007,11 +1125,13 @@ fn named(key: u64, place: u64) -> Option<(u32, u32)> {
             let i = named.next;
             PLACED_TABLE.entry(i)?;
             named.next += 1;
+            named.given.push((0, 0, 0));
             i
         }
     };
     let e = PLACED_TABLE.entry(i)?;
-    // (Moved under this lock alone, here and in [`left`]: 1 at the first.)
+    named.given[i as usize] = (key, place, frame);
+    // (Moved under this lock alone, here and in [`Named::end`]: 1 at the first.)
     let generation = e.generation.load(Acquire).max(1);
     e.generation.store(generation, Release);
     named.by_record.insert(key, (i, generation));
@@ -1034,19 +1154,7 @@ pub(crate) fn left(start: u64, end: u64) {
     let places: Vec<u64> = named.by_place.range(start..end).map(|(place, _)| *place).collect();
     for place in places {
         for (i, key) in named.by_place.remove(&place).unwrap_or_default() {
-            named.by_record.remove(&key);
-            if let Some(e) = PLACED_TABLE.made(i) {
-                // The generation first: a making that stores its view after
-                // this looks at it again and clears what it stored
-                // ([`take_entry`]).
-                let generation = e.generation.load(Acquire);
-                e.generation.store(if generation >= super::GENERATIONS { 1 } else { generation + 1 }, Release);
-                if e.key.swap(0, AcqRel) != 0 {
-                    moved_now();
-                }
-            }
-            named.free.push(i);
-            count(N::NamedEnded);
+            named.end(i, key);
         }
     }
 }
@@ -1501,7 +1609,7 @@ fn take_kept(i: u32, generation: u32) -> Got {
         Ok(kept) => kept,
         Err(got) => return got,
     };
-    let new = match keep_made(e, held, &kept, &RANGED, i, generation, now) {
+    let new = match keep_made(e, held, &kept, (&TABLE, &RANGED), i, generation, now) {
         Ok(new) => new,
         Err(got) => return got,
     };
@@ -1515,14 +1623,14 @@ fn take_kept(i: u32, generation: u32) -> Got {
 
 /// Entry `e`, number `i` of its table, keeps `kept`, just made for it under
 /// its lock (`held`), and is found by the changes that meet the view's
-/// memory (`table`, the entries by range of `e`'s table): the key it answers
+/// memory (`e`'s table and `ranges`, its entries by range): the key it answers
 /// by now. Where a change that meets it was told while it was made, the
 /// binding thread's own answer instead, and nothing is kept.
 fn keep_made(
     e: &Entry,
     mut held: std::sync::MutexGuard<Option<Arc<Kept>>>,
     kept: &Arc<Kept>,
-    table: &Mutex<Option<Ranged<u32, u32>>>,
+    (table, ranges): (&Table, &Mutex<Option<Ranged<u32, u32>>>),
     i: u32,
     generation: u32,
     now: u64,
@@ -1533,7 +1641,7 @@ fn keep_made(
     }
     let new = u64::from(generation | flags) << 32 | u64::from(kept.staged.index);
     let old = {
-        let mut ranged = crate::contention::lock(table, crate::contention::RANGED);
+        let mut ranged = crate::contention::lock(ranges, crate::contention::RANGED);
         let ranged = ranged.get_or_insert_with(Ranged::default);
         // A change told while it was made (after the stamp) that meets it:
         // this bind uses it, no other finds it, and it ends now, counted as
@@ -1550,6 +1658,7 @@ fn keep_made(
             Some((start, end)) => ranged.insert(i, generation, start, end),
             None => ranged.remove(i),
         };
+        table.hold(i, true);
         put_kept(e, &mut held, kept, new, now)
     };
     drop(held);
@@ -1602,7 +1711,7 @@ fn take_entry(r: &Record, make: bool) -> Got {
         Ok(kept) => kept,
         Err(got) => return got,
     };
-    let new = match keep_made(e, held, &kept, &RANGED_ENTRIES, i, generation, now) {
+    let new = match keep_made(e, held, &kept, (&PLACED_TABLE, &RANGED_ENTRIES), i, generation, now) {
         Ok(new) => new,
         Err(got) => return got,
     };
@@ -2125,37 +2234,33 @@ pub(crate) fn sweep() {
     }
     let now = frame + 1;
     for (table, ranged, let_go) in [(&TABLE, &RANGED, N::LetGo), (&PLACED_TABLE, &RANGED_ENTRIES, N::LetGoPlaced)] {
-        for (p, page) in table.0.iter().enumerate() {
-            let Some(page) = page.get() else { continue };
-            for (n, e) in page.iter().enumerate() {
-                let used = e.used.load(Relaxed);
-                if used == 0 {
-                    continue;
-                }
-                let key = e.key.load(Acquire);
-                if key != 0 && (used + IDLE_FRAMES >= now || e.key.compare_exchange(key, 0, AcqRel, Relaxed).is_err()) {
-                    continue;
-                }
-                if key != 0 {
-                    moved_now();
-                }
-                // (Busy: a making; looked at again next time.)
-                let Ok(mut held) = e.kept.try_lock() else { continue };
-                if e.key.load(Acquire) != 0 {
-                    continue;
-                }
-                e.used.store(0, Relaxed);
-                // Its key cleared, then its place: it answers no more, and
-                // ends.
-                e.view.store(std::ptr::null_mut(), Release);
-                if let Some(kept) = held.take() {
-                    count(let_go);
-                    retire(Ended::Kept(kept));
-                }
-                // Under the entry's lock: a making of it inserts its range so.
-                if let Some(ranged) = ranged.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
-                    ranged.remove((p * PAGE + n) as u32);
-                }
+        for i in table.holding() {
+            let Some(e) = table.made(i) else { continue };
+            let used = e.used.load(Relaxed);
+            let key = e.key.load(Acquire);
+            if key != 0 && (used + IDLE_FRAMES >= now || e.key.compare_exchange(key, 0, AcqRel, Relaxed).is_err()) {
+                continue;
+            }
+            if key != 0 {
+                moved_now();
+            }
+            // (Busy: a making; looked at again next time.)
+            let Ok(mut held) = e.kept.try_lock() else { continue };
+            if e.key.load(Acquire) != 0 {
+                continue;
+            }
+            e.used.store(0, Relaxed);
+            // Its key cleared, then its place: it answers no more, and
+            // ends.
+            e.view.store(std::ptr::null_mut(), Release);
+            table.hold(i, false);
+            if let Some(kept) = held.take() {
+                count(let_go);
+                retire(Ended::Kept(kept));
+            }
+            // Under the entry's lock: a making of it inserts its range so.
+            if let Some(ranged) = ranged.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                ranged.remove(i);
             }
         }
     }
@@ -2399,11 +2504,11 @@ pub(crate) fn line(frames: f64) {
     let changes = SEQ.load(Relaxed);
     let changes = changes - SEEN.swap(changes, Relaxed);
     let mut kept = 0;
-    for page in TABLE.0.iter().filter_map(OnceLock::get) {
+    for page in TABLE.pages.iter().filter_map(OnceLock::get) {
         kept += page.iter().filter(|e| e.key.load(Relaxed) != 0).count();
     }
     let mut kept_named = 0;
-    for page in PLACED_TABLE.0.iter().filter_map(OnceLock::get) {
+    for page in PLACED_TABLE.pages.iter().filter_map(OnceLock::get) {
         kept_named += page.iter().filter(|e| e.key.load(Relaxed) != 0).count();
     }
     let named = crate::contention::lock(&NAMED, crate::contention::NAMED).as_ref().map_or(0, |n| n.by_record.len());
@@ -2543,4 +2648,47 @@ pub(crate) fn line(frames: f64) {
         per(N::EndedSets.into()),
     );
     ways::line(frames);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_sweep_finds_the_entries_that_hold_a_view_alone() {
+        let table: Box<Table> = Box::new(Table::new());
+        let last = (PAGE * PAGES - 1) as u32;
+        for i in [last, 0, 63, 64, 70_000] {
+            table.hold(i, true);
+        }
+        table.hold(last + 1, true);
+        assert_eq!(table.holding().collect::<Vec<_>>(), [0, 63, 64, 70_000, last]);
+        table.hold(63, false);
+        assert!(!table.holds(63) && table.holds(64) && !table.holds(last + 1));
+        assert_eq!(table.holding().collect::<Vec<_>>(), [0, 64, 70_000, last]);
+    }
+
+    /// Entries far past those other tests may use in [`PLACED_TABLE`].
+    #[test]
+    fn old_numbers_are_given_again_once_there_are_many() {
+        let mut n = Named::default();
+        for i in 0..MANY {
+            // All written at frame 0, but for number 1; two at each place.
+            n.given.push((u64::from(i) + 1, u64::from(i / 2), if i == 1 { 9000 } else { 0 }));
+            n.by_record.insert(u64::from(i) + 1, (i, 1));
+            n.by_place.entry(u64::from(i / 2)).or_default().push((i, u64::from(i) + 1));
+        }
+        n.next = MANY - 1;
+        n.old(10_000);
+        assert!(n.free.is_empty(), "not many yet");
+        n.next = MANY;
+        n.old(OLD - 1);
+        assert!(n.free.is_empty(), "none is old");
+        n.look = 0;
+        n.old(10_000);
+        n.old(10_000);
+        assert_eq!((n.free.as_slice(), n.old), ([0, 2].as_slice(), 2));
+        assert_eq!(n.by_place[&0], [(1, 2)]);
+        assert!(!n.by_record.contains_key(&1) && n.by_record.contains_key(&2) && !n.by_record.contains_key(&3));
+    }
 }

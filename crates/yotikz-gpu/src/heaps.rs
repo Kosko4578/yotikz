@@ -79,7 +79,7 @@ const MOST: u64 = 32 << 20;
 /// a gigabyte free), and the PC's are the RAM the title runs short of.
 fn heap_size(kind: Kind) -> u64 {
     match kind {
-        Kind::Card => card_heap(),
+        Kind::Card | Kind::Chunks => card_heap(),
         Kind::Copies => 64 << 20,
         Kind::Upload | Kind::ReadBack | Kind::Shared => MOST,
     }
@@ -124,15 +124,21 @@ pub(crate) enum Kind {
     /// (`Host::object_buffer`): apart from [`Kind::Card`]'s, whose pieces
     /// come and go by the frame, since these stay.
     Copies = 4,
+    /// The card's memory, for the chunks of streamed geometry's buffers
+    /// (`crate::sparse`): all of one size, so that every hole one leaves
+    /// takes the next. Among [`Kind::Card`]'s small pieces they left 230 to
+    /// 580 MB of holes no chunk went into, on a card past its budget (an RTX
+    /// 5060, two hours, 2026-12-27).
+    Chunks = 5,
 }
 
-const KINDS: [Kind; 5] = [Kind::Card, Kind::Upload, Kind::ReadBack, Kind::Shared, Kind::Copies];
+const KINDS: [Kind; 6] = [Kind::Card, Kind::Upload, Kind::ReadBack, Kind::Shared, Kind::Copies, Kind::Chunks];
 
 impl Kind {
     /// Where its heaps lie, for `crate::hostmem`.
     fn place(self) -> crate::hostmem::Place {
         match self {
-            Kind::Card | Kind::Copies => crate::hostmem::Place::Card,
+            Kind::Card | Kind::Copies | Kind::Chunks => crate::hostmem::Place::Card,
             Kind::Upload | Kind::ReadBack | Kind::Shared => crate::hostmem::Place::Pc,
         }
     }
@@ -166,7 +172,8 @@ struct Pool {
 // SAFETY: D3D12 heaps are free-threaded.
 unsafe impl Send for Pool {}
 
-static POOLS: Mutex<[Pool; 5]> = Mutex::new([
+static POOLS: Mutex<[Pool; 6]> = Mutex::new([
+    Pool { heaps: Vec::new(), refused: false },
     Pool { heaps: Vec::new(), refused: false },
     Pool { heaps: Vec::new(), refused: false },
     Pool { heaps: Vec::new(), refused: false },
@@ -178,7 +185,7 @@ static POOLS: Mutex<[Pool; 5]> = Mutex::new([
 /// private data), heaps released.
 static COUNT: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 
-fn pools() -> std::sync::MutexGuard<'static, [Pool; 5]> {
+fn pools() -> std::sync::MutexGuard<'static, [Pool; 6]> {
     POOLS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -219,7 +226,7 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
 /// One heap of a kind is made at a time: whoever else is short of room waits
 /// for it, and most cut their piece from it (module comment). Taken before
 /// [`POOLS`], never with it held.
-static MAKING: [Mutex<()>; 5] = [const { Mutex::new(()) }; 5];
+static MAKING: [Mutex<()>; 6] = [const { Mutex::new(()) }; 6];
 
 /// [`take`] from the heaps there are; `None` where none has room and one may
 /// be made, `Some(None)` where none can be.
@@ -268,7 +275,7 @@ fn make(device: &ID3D12Device, kind: Kind, size: u64) -> Option<ID3D12Heap> {
     let mut desc = D3D12_HEAP_DESC {
         SizeInBytes: size,
         Properties: match kind {
-            Kind::Card | Kind::Copies => D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },
+            Kind::Card | Kind::Copies | Kind::Chunks => D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },
             Kind::Upload => D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_UPLOAD, ..Default::default() },
             Kind::ReadBack => D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_READBACK, ..Default::default() },
             Kind::Shared => D3D12_HEAP_PROPERTIES {
@@ -623,11 +630,11 @@ pub(crate) fn tiles(device: &ID3D12Device, kind: Kind, pool: crate::hostmem::Poo
     Some(Tiles { heap, number, at, len, kind, pool })
 }
 
-/// For the account's line: the free bytes of the card's heaps, of the frame's pieces ([`Kind::Card`]) and of the
-/// copies ([`Kind::Copies`]), each with what of them is in empty heaps.
-pub(crate) fn card_free() -> [[u64; 2]; 2] {
+/// For the account's line: the free bytes of the card's heaps, of the frame's pieces ([`Kind::Card`]), of the
+/// copies ([`Kind::Copies`]) and of geometry's chunks ([`Kind::Chunks`]), each with what of them is in empty heaps.
+pub(crate) fn card_free() -> [[u64; 2]; 3] {
     let pools = pools();
-    [Kind::Card, Kind::Copies].map(|k| {
+    [Kind::Card, Kind::Copies, Kind::Chunks].map(|k| {
         pools[k as usize].heaps.iter().flatten().fold([0, 0], |[free, empty], h| {
             [free + h.free_bytes, empty + if h.empty() { h.size } else { 0 }]
         })
@@ -660,6 +667,11 @@ mod spare_heaps {
         // Alone: kept, but for a card past its target that did not need it for a while.
         assert!(!goes(1, s(60), LATE, false));
         assert!(goes(1, s(8), Duration::ZERO, true) && !goes(1, s(7), Duration::ZERO, true));
+    }
+
+    #[test]
+    fn each_kind_is_at_its_place_in_the_tables() {
+        assert!(KINDS.iter().enumerate().all(|(i, &k)| k as usize == i));
     }
 
     #[test]

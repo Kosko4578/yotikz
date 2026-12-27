@@ -1810,6 +1810,7 @@ struct Emptied {
 #[derive(Default)]
 struct Emptying {
     now: Option<Emptied>,
+    look: Option<Look>,
     looked: Option<std::time::Instant>,
     frame: u64,
     alone: BTreeMap<usize, std::time::Instant>,
@@ -1872,9 +1873,15 @@ fn empty_a_heap(m: &mut Mips) {
             move_out(m);
             EMPTIED[4].fetch_max(begun.elapsed().as_micros() as u64, Relaxed);
         }
-    } else if m.emptying.looked.is_none_or(|at| at.elapsed() >= LOOK_EVERY) {
+    } else if let Some(look) = m.emptying.look.take() {
         let begun = std::time::Instant::now();
-        m.emptying.looked = Some(begun);
+        m.emptying.now = look_on(m, look, frame);
+        if let Some(now) = &m.emptying.now {
+            crate::spares::empty(now.heap);
+        }
+        EMPTIED[4].fetch_max(begun.elapsed().as_micros() as u64, Relaxed);
+    } else if m.emptying.looked.is_none_or(|at| at.elapsed() >= LOOK_EVERY) {
+        m.emptying.looked = Some(std::time::Instant::now());
         let short = crate::cardmem::figures().map(|f| {
             let room = crate::texheap::bytes().map_or(0, |[heaps, taken]| heaps.saturating_sub(taken));
             let spare = f.used + crate::texheap::BLOCK > f.target()
@@ -1884,65 +1891,114 @@ fn empty_a_heap(m: &mut Mips) {
         if let Some((short, spare)) = short
             && (short || spare)
         {
-            m.emptying.now = look_for_a_heap(m, frame, short);
-            crate::spares::empty(m.emptying.now.as_ref().map_or(0, |e| e.heap));
-            EMPTIED[4].fetch_max(begun.elapsed().as_micros() as u64, Relaxed);
+            m.emptying.look = Some(Look::new(short));
         }
     }
 }
 
-/// The heap to empty now, if there is one, with what is to be moved out of
-/// it; the kept textures in it are dropped (the cache the budget drops
-/// anyway). `short`: the heaps of the textures on 4 KiB too
-/// ([`empty_a_heap`]).
-fn look_for_a_heap(m: &mut Mips, frame: u64, short: bool) -> Option<Emptied> {
-    let stays = |r: &Record, h: &Hosted| r.loaded.is_some() || r.range.cpu_read || !r.changes.is_empty() || !h.ready();
-    // By pool (a heap holds textures of one): their heaps, each with the bytes that can go and those that stay.
-    let mut heaps: [BTreeMap<usize, (u64, u64)>; 2] = Default::default();
-    let mut seen = std::collections::HashSet::new();
-    for r in m.slots.iter().filter_map(|s| s.record.as_ref()) {
-        let Some((_, _, hosted)) = &r.shown else { continue };
-        let Some((heap, bytes, on_4k)) = hosted.heap() else { continue };
-        if seen.insert(Arc::as_ptr(hosted) as usize) {
-            let h = heaps[usize::from(on_4k)].entry(heap).or_default();
-            *(if stays(r, hosted) { &mut h.1 } else { &mut h.0 }) += bytes;
+/// A look for a heap to empty, a slice of the handles a submission: first what lies in each heap, then what is to be
+/// moved out of the one chosen. What changes meanwhile is seen at the move ([`can_move`]). (At once it held the
+/// submission and the handles' lock 15 to 30 ms, every two seconds while the card was short: an RTX 5060, 2026-12-27.)
+struct Look {
+    /// The heaps of the textures on 4 KiB too ([`empty_a_heap`]).
+    short: bool,
+    /// Its number: a texture several handles show is counted once ([`Hosted::first_in`]).
+    number: u64,
+    /// The next handle, and the last kept texture gone through.
+    slot: usize,
+    kept: Option<u64>,
+    /// By pool (a heap holds textures of one): their heaps, each with the bytes that can go and those that stay.
+    heaps: [BTreeMap<usize, (u64, u64)>; 2],
+    /// The one chosen, and what is to be moved out of it.
+    heap: Option<usize>,
+    list: HashMap<usize, (Arc<Hosted>, Vec<u64>)>,
+}
+
+/// Handles, and kept textures, gone through a submission.
+const SLICE: usize = 512;
+
+impl Look {
+    fn new(short: bool) -> Look {
+        static NUMBER: AtomicU64 = AtomicU64::new(0);
+        Look {
+            short,
+            number: NUMBER.fetch_add(1, Relaxed) + 1,
+            slot: 0,
+            kept: None,
+            heaps: Default::default(),
+            heap: None,
+            list: HashMap::new(),
         }
     }
-    for s in m.store.by_name.values().filter(|s| s.users == 0) {
-        if let Some((heap, bytes, on_4k)) = s.hosted.heap() {
-            heaps[usize::from(on_4k)].entry(heap).or_default().0 += bytes;
-        }
-    }
-    let now = std::time::Instant::now();
-    m.emptying.alone.retain(|_, until| *until > now);
-    let alone = &m.emptying.alone;
-    let [large, small] = heaps.map(|heaps| -> Vec<_> {
-        heaps.into_iter().map(|(h, (go, stay))| (h, go, if alone.contains_key(&h) { stay.max(1) } else { stay })).collect()
-    });
-    let block = crate::texheap::BLOCK;
-    let heap = heap_to_empty(&large, block / 3 * 2)
-        .or_else(|| if short { heap_to_empty(&small, block / 4) } else { None })?;
-    let within = |h: &Hosted| h.heap().is_some_and(|(at, ..)| at == heap);
-    let kept: Vec<u64> = m
+}
+
+/// The next slice of `look`; the heap to empty now at its end, if there is one; the kept textures in it are dropped (the
+/// cache the budget drops anyway).
+fn look_on(m: &mut Mips, mut look: Look, frame: u64) -> Option<Emptied> {
+    let slots = look.slot..(look.slot + SLICE).min(m.slots.len());
+    look.slot = slots.end;
+    let after = look.kept.map_or(std::ops::Bound::Unbounded, std::ops::Bound::Excluded);
+    let kept: Vec<(u64, usize, u64, bool)> = m
         .store
         .kept
-        .iter()
-        .filter(|(_, name)| m.store.by_name.get(name).is_some_and(|s| within(&s.hosted)))
-        .map(|(&since, _)| since)
+        .range((after, std::ops::Bound::Unbounded))
+        .take(SLICE)
+        .map(|(&since, name)| {
+            let (heap, bytes, on_4k) = m.store.by_name.get(name).and_then(|s| s.hosted.heap()).unwrap_or_default();
+            (since, heap, bytes, on_4k)
+        })
         .collect();
-    for since in kept {
+    look.kept = kept.last().map(|k| k.0).or(look.kept);
+    let ended = slots.is_empty() && kept.is_empty();
+    let Some(heap) = look.heap else {
+        let stays =
+            |r: &Record, h: &Hosted| r.loaded.is_some() || r.range.cpu_read || !r.changes.is_empty() || !h.ready();
+        for r in m.slots[slots].iter().filter_map(|s| s.record.as_ref()) {
+            let Some((_, _, hosted)) = &r.shown else { continue };
+            let Some((heap, bytes, on_4k)) = hosted.heap() else { continue };
+            if hosted.first_in(look.number) {
+                let h = look.heaps[usize::from(on_4k)].entry(heap).or_default();
+                *(if stays(r, hosted) { &mut h.1 } else { &mut h.0 }) += bytes;
+            }
+        }
+        for (_, heap, bytes, on_4k) in kept.into_iter().filter(|k| k.1 != 0) {
+            look.heaps[usize::from(on_4k)].entry(heap).or_default().0 += bytes;
+        }
+        if ended {
+            let now = std::time::Instant::now();
+            m.emptying.alone.retain(|_, until| *until > now);
+            let alone = &m.emptying.alone;
+            let [large, small] = std::mem::take(&mut look.heaps).map(|heaps| -> Vec<_> {
+                let held = |h, stay: u64| if alone.contains_key(&h) { stay.max(1) } else { stay };
+                heaps.into_iter().map(|(h, (go, stay))| (h, go, held(h, stay))).collect()
+            });
+            let block = crate::texheap::BLOCK;
+            look.heap = Some(
+                heap_to_empty(&large, block / 3 * 2)
+                    .or_else(|| if look.short { heap_to_empty(&small, block / 4) } else { None })?,
+            );
+            (look.slot, look.kept) = (0, None);
+        }
+        m.emptying.look = Some(look);
+        return None;
+    };
+    for (since, ..) in kept.into_iter().filter(|k| k.1 == heap) {
         m.store.drop_kept(since, frame);
     }
-    let mut list: HashMap<usize, (Arc<Hosted>, Vec<u64>)> = HashMap::new();
-    for (i, slot) in m.slots.iter().enumerate() {
+    for i in slots {
+        let slot = &m.slots[i];
         if let Some((_, _, hosted)) = slot.record.as_ref().and_then(|r| r.shown.as_ref())
-            && within(hosted)
+            && hosted.heap().is_some_and(|(at, ..)| at == heap)
         {
-            let entry = list.entry(Arc::as_ptr(hosted) as usize).or_insert_with(|| (hosted.clone(), Vec::new()));
+            let entry = look.list.entry(Arc::as_ptr(hosted) as usize).or_insert_with(|| (hosted.clone(), Vec::new()));
             entry.1.push(handle_of(i as u32, slot.generation));
         }
     }
-    Some(Emptied { heap, begun: now, list: list.into_values().collect(), left: 0 })
+    if !ended {
+        m.emptying.look = Some(look);
+        return None;
+    }
+    Some(Emptied { heap, begun: std::time::Instant::now(), list: look.list.into_values().collect(), left: 0 })
 }
 
 /// Whether `handles` are all that use `old`, and none has a change open: it

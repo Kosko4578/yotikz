@@ -460,6 +460,8 @@ pub(crate) struct Hosted {
     left: AtomicBool,
     /// The registry's entries that hold it.
     entries: std::sync::atomic::AtomicU32,
+    /// The last look at the heaps that counted it ([`Hosted::first_in`]).
+    looked: AtomicU64,
     /// The state each drain leaves it in, where every slot showing it reads
     /// it: the shader-read state ([`SHADER_READ`]); with a copy source too
     /// for a loaded handle's texture ([`Hosted::for_loaded`]).
@@ -529,6 +531,7 @@ impl Hosted {
             queued: Default::default(),
             left: AtomicBool::new(false),
             entries: Default::default(),
+            looked: AtomicU64::new(0),
             rest: SHADER_READ,
             #[cfg(feature = "diagnostics")]
             present: std::sync::atomic::AtomicU32::new(crate::texlevels::NEVER_READ),
@@ -655,6 +658,12 @@ impl Hosted {
     /// whether it is one on 4 KiB, if it was made in one.
     pub(crate) fn heap(&self) -> Option<(usize, u64, bool)> {
         self.heap.get().copied()
+    }
+
+    /// Whether look `number` at what lies in the heaps (`crate::mips`)
+    /// comes to it for the first time.
+    pub(crate) fn first_in(&self, number: u64) -> bool {
+        self.looked.swap(number, Relaxed) != number
     }
 
     /// The host had no memory for it (it never will).

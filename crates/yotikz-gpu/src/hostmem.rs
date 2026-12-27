@@ -422,16 +422,24 @@ pub(crate) fn second() {
 /// The end of the account's line: what of the buffers' heaps on the card is free, and the counts of what the driver
 /// keeps on the card outside every pool (an RTX 5060's grew from 1.1 to 1.8 GB in twenty minutes, 2026-12-26).
 fn others() -> String {
-    let [frame, copies] = crate::heaps::card_free().map(|k| k.map(|b| b >> 20));
+    let numbers = crate::descriptor::stage::given_out();
+    let [frame, copies, geometry] = crate::heaps::card_free().map(|k| k.map(|b| b >> 20));
     format!(
-        "; free in the buffers' heaps on the card: the frame's {} ({} in empty ones), the copies' {} ({}); alive: {} \
-         command allocators, {} pipelines",
+        "; free in the buffers' heaps on the card: the frame's {} ({} in empty ones), the copies' {} ({}), the geometry's {} ({}); alive: {} \
+         command allocators, {} pipelines ({} asked for by a draw or dispatch); views of placed memory numbered: {} now, {} \
+         at most, {} old numbers given again",
         frame[0],
         frame[1],
         copies[0],
         copies[1],
+        geometry[0],
+        geometry[1],
         crate::allocators::alive(),
-        crate::pipeline::alive()
+        crate::pipeline::alive(),
+        crate::pipeline::asked(),
+        numbers[0],
+        numbers[1],
+        numbers[2],
     )
 }
 
