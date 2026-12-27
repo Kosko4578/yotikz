@@ -19,7 +19,12 @@ comes with its own launcher: unpack it, start it, press PLAY.
 **This repository contains no game files, code or assets.** You need your own copy of the
 game. Yotikz is not affiliated with or endorsed by the game's developer or publisher.
 
-## What's new in v4.5.4
+## What's new in v4.5.5
+
+- **Textures keep their room on a full graphics card:** Yotikz no longer cuts the room of the game's textures while it
+  still holds memory of its own for later, and gives that back sooner. Roads could turn coarse because of it.
+
+## What was new in v4.5.4
 
 - **Long sessions stay smooth:** after about half an hour of play, one of Yotikz's own checks took longer and longer and
   held up a frame again and again. It now takes the same short time from the first minute to the last.

@@ -1,19 +1,32 @@
 <p align="center"><img src="https://raw.githubusercontent.com/Kosko4578/yotikz/main/.github/logo.png" alt="Yotikz" width="110"></p>
 
-**v4.5.4: long sessions no longer get jerkier with time. Everything of v4.5.3 is in it.**
+**v4.5.5: textures keep their room on a full graphics card. Everything of v4.5.4 is in it.**
 
 **Download** `yotikz-<version>-windows-x64.zip`, unpack it anywhere, start `Yotikz.exe` and
 press PLAY. You need your own copy of the game. The first start prepares the game's shaders
 (15 to 30 minutes, the progress at the top of the screen); later starts take under a minute.
 
-**Updating:** open the launcher's **Update** tab and click **Update to 4.5.4**.
+**Updating:** open the launcher's **Update** tab and click **Update to 4.5.5**.
 
 - From v4.2 or newer, the update goes into the same folder: nothing else to do.
 - From v4.1.1 or older, the old launcher puts it into a new folder beside the old one: answer **Yes**
   when it offers to bring everything over. The earlier version is then deleted, once your saves have
   been read again in the new one. Make your desktop shortcut again, this once.
 
-## New in v4.5.4
+## New in v4.5.5
+
+- **Textures keep their room on a full graphics card:** as soon as the card went a little past its limit, Yotikz cut
+  the room of the game's textures by up to a third, gave it back, and cut it again, while it held more than 1 GB
+  itself for later. Roads and other textures could then be coarse (seen in a log, RTX 4060 8 GB). What Yotikz only
+  keeps for later now goes first, and the game's textures keep their room.
+- **Memory really given back:** a full card gets whole blocks of memory back sooner, so that it spends less time past
+  its limit, which costs frames.
+- **Known, and not solved yet:** while driving fast, some textures can still arrive late. `logs\play.log` now says
+  where the time of loading them goes.
+
+Nothing is prepared again after updating from v4.4 or newer.
+
+# From v4.5.4
 
 - **Long sessions stay smooth:** Yotikz keeps a list of the textures and shapes the game shows. In a long session it
   grew without end, and going through it held up a frame for some 45 thousandths of a second, again and again, after

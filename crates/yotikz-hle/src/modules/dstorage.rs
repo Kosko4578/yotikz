@@ -532,7 +532,7 @@ fn work(scheduler: &'static Scheduler) {
         // names a level whose copy is not queued. Its hold on the buffer's
         // memory goes with it.
         if let Some(into) = job.into.take() {
-            yotikz_gpu::mips::landed(into, result.is_ok());
+            stats::landing(|| yotikz_gpu::mips::landed(into, result.is_ok()));
         }
         stats::finished(&job.request, *result.as_ref().unwrap_or(&Served::Failed));
         lanes = scheduler.lock();

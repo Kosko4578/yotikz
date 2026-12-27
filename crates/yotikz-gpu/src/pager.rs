@@ -419,10 +419,18 @@ const SETTLES: std::time::Duration = std::time::Duration::from_secs(4);
 /// to the title's, so it does not hold the budget down. Counted as use, a
 /// session stood at 3512 MB of 3977 for ten minutes beside 1.2 GB of it.
 /// But [`KEPT_ROOM`] of it stays the layer's.
+///
+/// Past the card's budget it is the layer's part beyond that room which goes first (`crate::mips` `empty_a_heap`), and
+/// the title's is lowered only by what that does not cover. An RTX 4060 (v4.5.4, 2026-12-27) went 8 MB past its budget
+/// with 1.5 GB kept for later: the title's budget fell from 3140 to 1988 MB in 25 seconds, came back in the next two
+/// minutes and fell again, and the player saw coarse roads and textures that flickered.
 fn wanted(card: u64, used: u64, spare: u64, now: u64, full: u64, pool: u64) -> u64 {
     let least = (full / 2).max(1 << 30).min(full);
-    (if used > card {
-        now.min(pool).saturating_sub((used - card).min(512 << 20)).max(least).min(now)
+    let over = used.saturating_sub(card).saturating_sub(spare.saturating_sub(KEPT_ROOM));
+    (if over > 0 {
+        now.min(pool).saturating_sub(over.min(512 << 20)).max(least).min(now)
+    } else if used > card {
+        now
     } else if used.saturating_sub(spare) + (512 << 20) + KEPT_ROOM.min(spare) < card && pool + (256 << 20) > now {
         (now + (128 << 20)).min(full)
     } else {
@@ -1407,17 +1415,31 @@ mod tests {
         assert_eq!(next(1400, 2500, 300), 2500, "nothing asks for more yet");
         assert_eq!(next(5000, 3900, 3800), 3977, "the launch's at most");
         assert_eq!(next(6900, 1988, 1500), 1988);
-        // What the layer only keeps for later is room, but the use past the card's budget is past it.
+        // What the layer only keeps for later is room, and what goes first past the card's budget.
         let spared = |used: u64, spare: u64| wanted(5900 * MB, used * MB, spare * MB, 3512 * MB, 3977 * MB, 3400 * MB) / MB;
         assert_eq!(spared(5800, 0), 3512);
         assert_eq!(spared(5800, 1200), 3640);
-        assert!(spared(6100, 1200) < 3512);
+        assert_eq!(spared(6100, 1200), 3512, "the layer's own covers it");
+        assert_eq!(spared(6100, 600), 3288, "but for the last of it");
+        assert_eq!(spared(6100, 0), 3200);
         // The pool's own: above what is handed out where lowered, not following it up.
         let pool = |want: u64, held: u64, current: u64| pool_budget(want * MB, held * MB, current * MB) / MB;
         assert_eq!(pool(2000, 2600, 3977), 2792);
         assert_eq!(pool(2500, 2450, 2500), 2500);
         assert_eq!(pool(2000, 2600, 2650), 2650);
         assert_eq!(pool(3000, 2450, 2500), 3000);
+    }
+
+    /// The looks of an RTX 4060 in town (v4.5.4): cut to half within 25 seconds, with 1.5 GB of the layer's own to give.
+    #[test]
+    fn the_title_keeps_its_budget_while_the_layer_has_its_own_to_give() {
+        const MB: u64 = 1 << 20;
+        let next = |used: u64, spare: u64, now: u64, pool: u64| {
+            wanted(6994 * MB, used * MB, spare * MB, now * MB, 3977 * MB, pool * MB) / MB
+        };
+        for (used, spare, pool) in [(7002, 1590, 2850), (7081, 1567, 3002), (7156, 1630, 3039), (7146, 1518, 2848)] {
+            assert_eq!(next(used, spare, 3140, pool), 3140);
+        }
     }
 
     /// The end of an RTX 5060's game (v4.5.1): the use fell, the budget followed it down, the use came back to it.

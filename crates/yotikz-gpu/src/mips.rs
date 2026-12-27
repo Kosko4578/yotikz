@@ -1799,9 +1799,11 @@ pub(crate) fn kept_bytes() -> u64 {
 struct Emptied {
     heap: usize,
     begun: std::time::Instant,
-    list: Vec<(Arc<Hosted>, Vec<u64>)>,
-    left: u64,
+    list: Vec<ToMove>,
 }
+
+/// A texture to move out of a heap: the handles that showed it at the look, and its name.
+type ToMove = (Arc<Hosted>, Vec<u64>, Option<Name>);
 
 /// What [`empty_a_heap`] is at: the heap being emptied, the last look for
 /// one, the frame of the last move, and the heaps left alone until a time
@@ -1825,20 +1827,33 @@ const EMPTY_WITHIN: std::time::Duration = std::time::Duration::from_secs(8);
 /// The most moved in a frame: textures, and their bytes.
 const MOVES: usize = 16;
 const MOVED_BYTES: u64 = 6 << 20;
+/// The most found in use in a frame, to be tried again in the next.
+const TRIES: usize = 64;
 /// Free space the other heaps must have beyond what the emptied one holds.
 const ROOM_LEFT: u64 = 48 << 20;
 
-/// The heap to empty, of `heaps` (its name, the bytes in it that can go,
-/// the bytes that cannot): the one with least in it of those that hold
-/// nothing that must stay, if it is at most two thirds full (`most`) and the others
-/// have room for it with [`ROOM_LEFT`] over.
-/// `most`: what it may hold at most.
-fn heap_to_empty(heaps: &[(usize, u64, u64)], most: u64) -> Option<usize> {
+/// What a heap holds ([`heap_to_empty`]), in bytes: shown (to be moved), only kept for later (dropped), and what cannot go.
+#[derive(Clone, Copy, Default)]
+struct Held {
+    shown: u64,
+    kept: u64,
+    stay: u64,
+}
+
+/// The heap to empty, of `heaps` (its name and what it holds): the one with
+/// least in it of those that hold nothing that must stay, if that is at most
+/// `most` and the others have room for it with [`ROOM_LEFT`] over. On a `full`
+/// card ([`crate::cardmem::Figures::full`]) what is only kept does not count: it goes.
+/// (Counted, an RTX 4060 stayed past its budget with 1 GB kept, v4.5.4, 2026-12-27: the
+/// heaps were too full of kept textures for one to be emptied, 0 to 3 of them in 30 s.)
+fn heap_to_empty(heaps: &[(usize, Held)], most: u64, full: bool) -> Option<usize> {
     let block = crate::texheap::BLOCK;
-    let free: u64 = heaps.iter().map(|&(_, go, stay)| block.saturating_sub(go + stay)).sum();
-    let &(heap, go, _) = heaps.iter().filter(|h| h.2 == 0).min_by_key(|h| h.1)?;
-    let elsewhere = free - block.saturating_sub(go);
-    (go <= most && elsewhere >= go + go / 4 + ROOM_LEFT).then_some(heap)
+    let room = |h: &Held| block.saturating_sub(h.shown + h.kept + h.stay);
+    let goes = |h: &Held| if full { h.shown } else { h.shown + h.kept };
+    let (heap, held) = heaps.iter().filter(|(_, h)| h.stay == 0).min_by_key(|(_, h)| (goes(h), h.kept))?;
+    let elsewhere = heaps.iter().map(|(_, h)| room(h)).sum::<u64>() - room(held);
+    let go = goes(held);
+    (go <= most && elsewhere >= go + go / 4 + ROOM_LEFT).then_some(*heap)
 }
 
 /// Gives heaps of the streamed textures back to the system while the card's
@@ -1856,8 +1871,8 @@ fn heap_to_empty(heaps: &[(usize, u64, u64)], most: u64) -> Option<usize> {
 /// free space beyond what the next textures take ([`Cushion`]): the kept ones in
 /// it would go for nothing. The heaps of the textures on 4 KiB, thousands to a
 /// heap, are emptied only where the card is short and little is shown from one.
-/// A handle with a
-/// change open, a loaded one, and one the CPU reads keep their texture.
+/// A loaded handle and one the CPU reads keep their texture (the loaded ones have heaps of
+/// their own, `crate::texheap::fixed`); one with a change open is tried again until it is done.
 /// `YOTIKZ_HEAP_EMPTYING=0` turns it off.
 fn empty_a_heap(m: &mut Mips) {
     static ON: std::sync::LazyLock<bool> =
@@ -1886,12 +1901,12 @@ fn empty_a_heap(m: &mut Mips) {
             let room = crate::texheap::bytes().map_or(0, |[heaps, taken]| heaps.saturating_sub(taken));
             let spare = f.used + crate::texheap::BLOCK > f.target()
                 && room >= f.reserve() + m.store.cushion.more + crate::texheap::BLOCK;
-            (f.short(), spare)
+            (f.short(), spare, f.full())
         });
-        if let Some((short, spare)) = short
+        if let Some((short, spare, full)) = short
             && (short || spare)
         {
-            m.emptying.look = Some(Look::new(short));
+            m.emptying.look = Some(Look::new(short, full));
         }
     }
 }
@@ -1902,26 +1917,29 @@ fn empty_a_heap(m: &mut Mips) {
 struct Look {
     /// The heaps of the textures on 4 KiB too ([`empty_a_heap`]).
     short: bool,
+    /// What is only kept goes for a whole heap ([`heap_to_empty`]).
+    full: bool,
     /// Its number: a texture several handles show is counted once ([`Hosted::first_in`]).
     number: u64,
     /// The next handle, and the last kept texture gone through.
     slot: usize,
     kept: Option<u64>,
-    /// By pool (a heap holds textures of one): their heaps, each with the bytes that can go and those that stay.
-    heaps: [BTreeMap<usize, (u64, u64)>; 2],
+    /// By pool (a heap holds textures of one): their heaps, each with what it holds.
+    heaps: [BTreeMap<usize, Held>; 2],
     /// The one chosen, and what is to be moved out of it.
     heap: Option<usize>,
-    list: HashMap<usize, (Arc<Hosted>, Vec<u64>)>,
+    list: HashMap<usize, ToMove>,
 }
 
 /// Handles, and kept textures, gone through a submission.
 const SLICE: usize = 512;
 
 impl Look {
-    fn new(short: bool) -> Look {
+    fn new(short: bool, full: bool) -> Look {
         static NUMBER: AtomicU64 = AtomicU64::new(0);
         Look {
             short,
+            full,
             number: NUMBER.fetch_add(1, Relaxed) + 1,
             slot: 0,
             kept: None,
@@ -1951,18 +1969,17 @@ fn look_on(m: &mut Mips, mut look: Look, frame: u64) -> Option<Emptied> {
     look.kept = kept.last().map(|k| k.0).or(look.kept);
     let ended = slots.is_empty() && kept.is_empty();
     let Some(heap) = look.heap else {
-        let stays =
-            |r: &Record, h: &Hosted| r.loaded.is_some() || r.range.cpu_read || !r.changes.is_empty() || !h.ready();
+        let stays = |r: &Record| r.loaded.is_some() || r.range.cpu_read;
         for r in m.slots[slots].iter().filter_map(|s| s.record.as_ref()) {
             let Some((_, _, hosted)) = &r.shown else { continue };
             let Some((heap, bytes, on_4k)) = hosted.heap() else { continue };
             if hosted.first_in(look.number) {
                 let h = look.heaps[usize::from(on_4k)].entry(heap).or_default();
-                *(if stays(r, hosted) { &mut h.1 } else { &mut h.0 }) += bytes;
+                *(if stays(r) { &mut h.stay } else { &mut h.shown }) += bytes;
             }
         }
         for (_, heap, bytes, on_4k) in kept.into_iter().filter(|k| k.1 != 0) {
-            look.heaps[usize::from(on_4k)].entry(heap).or_default().0 += bytes;
+            look.heaps[usize::from(on_4k)].entry(heap).or_default().kept += bytes;
         }
         if ended {
             let now = std::time::Instant::now();
@@ -1970,12 +1987,15 @@ fn look_on(m: &mut Mips, mut look: Look, frame: u64) -> Option<Emptied> {
             let alone = &m.emptying.alone;
             let [large, small] = std::mem::take(&mut look.heaps).map(|heaps| -> Vec<_> {
                 let held = |h, stay: u64| if alone.contains_key(&h) { stay.max(1) } else { stay };
-                heaps.into_iter().map(|(h, (go, stay))| (h, go, held(h, stay))).collect()
+                heaps.into_iter().map(|(h, held_now)| (h, Held { stay: held(h, held_now.stay), ..held_now })).collect()
             });
             let block = crate::texheap::BLOCK;
+            let stay = large.iter().chain(&small).filter(|(_, h)| h.stay > 0).count();
+            SEEN[0].store((large.len() + small.len()) as u64, Relaxed);
+            SEEN[1].store(stay as u64, Relaxed);
             look.heap = Some(
-                heap_to_empty(&large, block / 3 * 2)
-                    .or_else(|| if look.short { heap_to_empty(&small, block / 4) } else { None })?,
+                heap_to_empty(&large, block / 3 * 2, look.full)
+                    .or_else(|| if look.short { heap_to_empty(&small, block / 4, look.full) } else { None })?,
             );
             (look.slot, look.kept) = (0, None);
         }
@@ -1987,10 +2007,12 @@ fn look_on(m: &mut Mips, mut look: Look, frame: u64) -> Option<Emptied> {
     }
     for i in slots {
         let slot = &m.slots[i];
-        if let Some((_, _, hosted)) = slot.record.as_ref().and_then(|r| r.shown.as_ref())
+        if let Some(r) = slot.record.as_ref()
+            && let Some((_, _, hosted)) = r.shown.as_ref()
             && hosted.heap().is_some_and(|(at, ..)| at == heap)
         {
-            let entry = look.list.entry(Arc::as_ptr(hosted) as usize).or_insert_with(|| (hosted.clone(), Vec::new()));
+            let entry =
+                look.list.entry(Arc::as_ptr(hosted) as usize).or_insert_with(|| (hosted.clone(), Vec::new(), r.shown_name));
             entry.1.push(handle_of(i as u32, slot.generation));
         }
     }
@@ -1998,7 +2020,7 @@ fn look_on(m: &mut Mips, mut look: Look, frame: u64) -> Option<Emptied> {
         m.emptying.look = Some(look);
         return None;
     }
-    Some(Emptied { heap, begun: std::time::Instant::now(), list: look.list.into_values().collect(), left: 0 })
+    Some(Emptied { heap, begun: std::time::Instant::now(), list: look.list.into_values().collect() })
 }
 
 /// Whether `handles` are all that use `old`, and none has a change open: it
@@ -2027,14 +2049,24 @@ fn can_move(m: &mut Mips, old: &Arc<Hosted>, handles: &[u64]) -> bool {
 fn move_out(m: &mut Mips) {
     let Some(mut now) = m.emptying.now.take() else { return };
     let (mut moves, mut bytes, mut full) = (0, 0, false);
-    while moves < MOVES && bytes < MOVED_BYTES {
-        let Some((old, handles)) = now.list.pop() else { break };
+    // In use for now (a change of its handle's is open): tried again in the next frames.
+    let mut later: Vec<ToMove> = Vec::new();
+    while moves < MOVES && bytes < MOVED_BYTES && later.len() < TRIES {
+        let Some((old, handles, name)) = now.list.pop() else { break };
         // Gone since the look (let go, or its handles show another).
         if Arc::strong_count(&old) == 1 {
             continue;
         }
         if !can_move(m, &old, &handles) {
-            now.left += 1;
+            // Let go by its handles since the look, and kept: dropped as the others in the heap were.
+            let kept = name
+                .and_then(|n| m.store.by_name.get(&n))
+                .filter(|s| s.users == 0 && Arc::ptr_eq(&s.hosted, &old))
+                .map(|s| s.since);
+            match kept {
+                Some(since) => drop(m.store.drop_kept(since, crate::frame::current())),
+                None => later.push((old, handles, name)),
+            }
             continue;
         }
         let Some(shape) = mip_record(m, handles[0]).ok().and_then(|r| r.shown.as_ref()).map(|(_, shape, _)| shape.clone()) else {
@@ -2070,11 +2102,13 @@ fn move_out(m: &mut Mips) {
     }
     EMPTIED[1].fetch_add(moves as u64, Relaxed);
     EMPTIED[2].fetch_add(bytes, Relaxed);
+    // (Taken from the end: those come last.)
+    now.list.splice(0..0, later);
     if !full && !now.list.is_empty() && now.begun.elapsed() < EMPTY_WITHIN {
         m.emptying.now = Some(now);
         return;
     }
-    let whole = !full && now.list.is_empty() && now.left == 0;
+    let whole = !full && now.list.is_empty();
     EMPTIED[if whole { 0 } else { 3 }].fetch_add(1, Relaxed);
     crate::spares::empty(0);
     m.emptying.alone.insert(now.heap, std::time::Instant::now() + ALONE);
@@ -2083,13 +2117,15 @@ fn move_out(m: &mut Mips) {
 /// Since the last line: heaps emptied, textures moved for it, their bytes,
 /// heaps given up before they were empty, and the longest look or move (us).
 static EMPTIED: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
+/// The heaps at the last look for one to empty, and those of them that hold something that must stay.
+static SEEN: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 
 /// The emptied heaps' part of the budget's line.
 pub(crate) fn emptied_line() -> String {
     let c: [u64; 5] = std::array::from_fn(|i| EMPTIED[i].swap(0, Relaxed));
     let a: [u64; 3] = std::array::from_fn(|i| ASKED[i].swap(0, Relaxed));
     let asked = format!("; texture changes answered from a shown one {}, from a kept one {}, read again {}", a[0], a[1], a[2]);
-    format!("{asked}; heaps emptied {}, by {} textures moved ({} MB), given up {}, {:.2} ms at most in a frame", c[0], c[1], c[2] >> 20, c[3], c[4] as f64 / 1e3)
+    format!("{asked}; heaps emptied {}, by {} textures moved ({} MB), given up {}, {:.2} ms at most in a frame; {} heaps at the last look, {} with what must stay", c[0], c[1], c[2] >> 20, c[3], c[4] as f64 / 1e3, SEEN[0].load(Relaxed), SEEN[1].load(Relaxed))
 }
 
 /// The store's look at the card's memory once a submission
@@ -3082,19 +3118,40 @@ pub(crate) fn line(frames: f64) {
 
 #[cfg(test)]
 mod tests {
-    use super::Cushion;
+    use super::{Cushion, Held};
 
     const MB: u64 = 1 << 20;
 
+    fn held(heaps: &[(usize, u64, u64)]) -> Vec<(usize, Held)> {
+        heaps.iter().map(|&(h, shown, stay)| (h, Held { shown, kept: 0, stay })).collect()
+    }
+
     fn heap_to_empty(heaps: &[(usize, u64, u64)]) -> Option<usize> {
-        super::heap_to_empty(heaps, crate::texheap::BLOCK / 3 * 2)
+        super::heap_to_empty(&held(heaps), crate::texheap::BLOCK / 3 * 2, false)
+    }
+
+    #[test]
+    fn on_a_full_card_what_is_only_kept_does_not_hold_a_heap() {
+        let most = crate::texheap::BLOCK / 3 * 2;
+        let heap = |shown: u64, kept: u64, stay: u64| Held { shown: shown * MB, kept: kept * MB, stay: stay * MB };
+        // Every heap nearly full, half of it only kept: none goes while there is room on the card.
+        let heaps = [(1, heap(30, 25, 0)), (2, heap(20, 36, 0)), (3, heap(0, 40, 8)), (4, heap(40, 4, 0)), (5, heap(24, 6, 0))];
+        assert_eq!(super::heap_to_empty(&heaps[..4], most, false), None);
+        // (The fifth has 30 MB to move, the others 53 free: 85 are asked for.)
+        assert_eq!(super::heap_to_empty(&heaps, most, false), None);
+        // Full: the one with least to move, its kept ones dropped; never one with what must stay.
+        assert_eq!(super::heap_to_empty(&heaps, most, true), Some(2));
+        // What is shown still needs its room in the others.
+        assert_eq!(super::heap_to_empty(&[(1, heap(30, 34, 0)), (2, heap(20, 44, 0))], most, true), None);
+        // Nothing shown: dropped whole.
+        assert_eq!(super::heap_to_empty(&[(1, heap(10, 0, 0)), (2, heap(0, 64, 0))], most, true), Some(2));
     }
 
     #[test]
     fn a_heap_with_more_in_it_than_asked_stays() {
         let heaps = [(1, 30 * MB, 0), (2, 17 * MB, 0), (3, 14 * MB, 0)];
-        assert_eq!(super::heap_to_empty(&heaps, 16 * MB), Some(3));
-        assert_eq!(super::heap_to_empty(&heaps[..2], 16 * MB), None);
+        assert_eq!(super::heap_to_empty(&held(&heaps), 16 * MB, false), Some(3));
+        assert_eq!(super::heap_to_empty(&held(&heaps[..2]), 16 * MB, false), None);
     }
 
     #[test]

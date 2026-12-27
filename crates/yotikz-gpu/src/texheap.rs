@@ -52,6 +52,7 @@ unsafe extern "C" {
         desc: *const D3D12_RESOURCE_DESC,
         state: i32,
         grow: i32,
+        fixed: i32,
         texture: *mut *mut c_void,
         bytes: *mut u64,
         how: *mut u32,
@@ -133,6 +134,7 @@ pub(crate) fn texture(
                 desc,
                 state.0,
                 grow,
+                i32::from(FIXED.get()),
                 &mut texture,
                 &mut bytes,
                 &mut how,
@@ -181,6 +183,20 @@ pub(crate) fn texture(
     Some(unsafe { ID3D12Resource::from_raw(texture) })
 }
 
+thread_local! {
+    /// Whether the textures made on this thread now stay where they are put ([`fixed`]).
+    static FIXED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The textures `make` makes stay where they are put, as a loaded handle's (`crate::mips`): they get heaps of their own.
+/// One of them among the streamed ones keeps its whole heap from being emptied.
+pub(crate) fn fixed<R>(make: impl FnOnce() -> R) -> R {
+    let before = FIXED.replace(true);
+    let made = make();
+    FIXED.set(before);
+    made
+}
+
 /// Heaps made past the target since the start ([`past`]).
 static PAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -227,4 +243,65 @@ pub(crate) fn blocks() -> Option<[u64; 3]> {
         yotikz_d3d12ma_bytes(allocator.0, &mut all, &mut taken);
     }
     Some([count, pooled, all])
+}
+
+#[cfg(test)]
+mod tests {
+    use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_12_0;
+    use windows::Win32::Graphics::Direct3D12::*;
+    use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_BC7_UNORM, DXGI_SAMPLE_DESC};
+
+    use super::*;
+
+    /// On the card of this PC: the textures that stay lie in heaps of their own, large and small, and a heap goes back
+    /// when it is empty.
+    #[test]
+    #[ignore = "needs a graphics card"]
+    fn textures_that_stay_have_heaps_of_their_own() {
+        // SAFETY: plain creations; the textures go before the allocator, which stays.
+        unsafe {
+            let factory: IDXGIFactory4 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0)).unwrap();
+            let adapter = factory.EnumAdapters1(0).unwrap();
+            let mut device: Option<ID3D12Device> = None;
+            D3D12CreateDevice(&adapter, D3D_FEATURE_LEVEL_12_0, &mut device).unwrap();
+            let device = device.unwrap();
+            let mut heaps = std::ptr::null_mut();
+            yotikz_d3d12ma_create(device.as_raw(), adapter.as_raw(), BLOCK, &mut heaps).ok().unwrap();
+            let make = |size: u32, fixed: i32| {
+                let desc = D3D12_RESOURCE_DESC {
+                    Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+                    Width: size.into(),
+                    Height: size,
+                    DepthOrArraySize: 1,
+                    MipLevels: 1,
+                    Format: DXGI_FORMAT_BC7_UNORM,
+                    SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                    ..Default::default()
+                };
+                let (mut texture, mut bytes, mut how, mut saved) = (std::ptr::null_mut(), 0, 0, 0);
+                let state = D3D12_RESOURCE_STATE_COPY_DEST.0;
+                yotikz_d3d12ma_texture(
+                    heaps, device.as_raw(), &desc, state, 1, fixed, &mut texture, &mut bytes, &mut how, &mut saved,
+                )
+                .ok()
+                .unwrap();
+                ID3D12Resource::from_raw(texture)
+            };
+            let heap = |t: &ID3D12Resource| heap_of(t).unwrap().0;
+            let (large, small) = (make(1024, 0), make(64, 0));
+            let (large_stays, small_stays) = (make(1024, 1), make(64, 1));
+            assert_ne!(heap(&large), heap(&small));
+            assert_eq!(heap(&large_stays), heap(&small_stays), "one kind of heap for those that stay");
+            assert!(heap(&large_stays) != heap(&large) && heap(&large_stays) != heap(&small));
+            assert_eq!(heap(&make(1024, 0)), heap(&large));
+            let held = || {
+                let (mut all, mut taken) = (0, 0);
+                yotikz_d3d12ma_bytes(heaps, &mut all, &mut taken);
+                (all / BLOCK, taken)
+            };
+            assert_eq!(held().0, 3);
+            drop((large, small, large_stays, small_stays));
+            assert_eq!(held().1, 0);
+        }
+    }
 }

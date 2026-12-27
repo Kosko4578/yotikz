@@ -8,8 +8,8 @@
 //! Submit to the status entry it polls), the queue's depth, the staging
 //! refusals and the decoded-result store's counts. A release build keeps
 //! the same calls and one line of them with each report: the requests, their
-//! bytes and how long they waited for a worker (what makes a texture come
-//! late); the rest do nothing.
+//! bytes, how long they waited for a worker (what makes a texture come
+//! late) and where the workers' time went; the rest do nothing.
 
 /// Where a worker's time goes while it runs a request.
 #[derive(Clone, Copy)]
@@ -66,11 +66,36 @@ mod brief {
     /// microseconds they waited for a worker, the longest such wait, those
     /// that waited over 100 ms, the most waiting after a submission.
     static COUNTS: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
+    /// The workers' time since the last report, in nanoseconds: in all, reading, inflating and unpacking, in the
+    /// decoded-result store, and in what follows the bytes' landing ([`landing`]).
+    static SPENT: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
 
-    pub(crate) fn timed<T>(_: Phase, f: impl FnOnce() -> T) -> T {
-        f()
+    thread_local! {
+        /// When this worker began its request.
+        static BEGAN: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
+    }
+
+    fn spent<T>(on: usize, f: impl FnOnce() -> T) -> T {
+        let began = Instant::now();
+        let done = f();
+        SPENT[on].fetch_add(began.elapsed().as_nanos() as u64, Relaxed);
+        done
+    }
+
+    pub(crate) fn timed<T>(phase: Phase, f: impl FnOnce() -> T) -> T {
+        match phase {
+            Phase::Read => spent(1, f),
+            Phase::Inflate | Phase::Unpack => spent(2, f),
+            Phase::Store => spent(3, f),
+            // (Those above run inside it: it is what is left.)
+            Phase::Write => f(),
+        }
+    }
+    pub(crate) fn landing<T>(f: impl FnOnce() -> T) -> T {
+        spent(4, f)
     }
     pub(crate) fn started(queued: Stamp) {
+        BEGAN.set(Some(Instant::now()));
         let us = queued.0.elapsed().as_micros() as u64;
         COUNTS[2].fetch_add(us, Relaxed);
         COUNTS[3].fetch_max(us, Relaxed);
@@ -79,6 +104,9 @@ mod brief {
     pub(crate) fn finished(request: &super::super::Request, _: Served) {
         COUNTS[0].fetch_add(1, Relaxed);
         COUNTS[1].fetch_add(u64::from(request.destination_size), Relaxed);
+        if let Some(began) = BEGAN.take() {
+            SPENT[0].fetch_add(began.elapsed().as_nanos() as u64, Relaxed);
+        }
     }
     pub(crate) fn status_written(_: Stamp) {}
     pub(crate) fn depth(waiting: usize) {
@@ -90,10 +118,12 @@ mod brief {
     /// nothing was read.
     pub(crate) fn report() {
         let [n, bytes, waited, longest, late, most] = COUNTS.each_ref().map(|c| c.swap(0, Relaxed));
+        let [all, read, unpacked, stored, landed] = SPENT.each_ref().map(|c| c.swap(0, Relaxed) as f64 / 1e9);
         if n > 0 {
             tracing::info!(
                 "storage: {n} reads, {:.1} MB of them; the wait for a worker {:.1} ms on average, {:.0} at most, over 100 ms \
-                 for {late}; {most} waiting at most",
+                 for {late}; {most} waiting at most; the workers' time {all:.2} s: the disk {read:.2}, inflating {unpacked:.2}, \
+                 the store {stored:.2}, landing {landed:.2}",
                 bytes as f64 / 1e6,
                 waited as f64 / 1e3 / n as f64,
                 longest as f64 / 1e3
@@ -226,6 +256,11 @@ mod on {
 
     pub(crate) fn status_written(submitted: Stamp) {
         push(&STATUS_US, submitted.0.elapsed().as_micros());
+    }
+
+    /// What follows a request's bytes landing: not in any phase here.
+    pub(crate) fn landing<T>(f: impl FnOnce() -> T) -> T {
+        f()
     }
 
     /// Requests waiting for a worker after a submission.

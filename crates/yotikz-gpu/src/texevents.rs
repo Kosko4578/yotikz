@@ -462,6 +462,8 @@ pub(crate) struct Hosted {
     entries: std::sync::atomic::AtomicU32,
     /// The last look at the heaps that counted it ([`Hosted::first_in`]).
     looked: AtomicU64,
+    /// It stays in the heap it is made in ([`Hosted::for_loaded`], `crate::texheap::fixed`).
+    fixed: bool,
     /// The state each drain leaves it in, where every slot showing it reads
     /// it: the shader-read state ([`SHADER_READ`]); with a copy source too
     /// for a loaded handle's texture ([`Hosted::for_loaded`]).
@@ -532,6 +534,7 @@ impl Hosted {
             left: AtomicBool::new(false),
             entries: Default::default(),
             looked: AtomicU64::new(0),
+            fixed: false,
             rest: SHADER_READ,
             #[cfg(feature = "diagnostics")]
             present: std::sync::atomic::AtomicU32::new(crate::texlevels::NEVER_READ),
@@ -551,6 +554,7 @@ impl Hosted {
     pub(crate) fn for_loaded(shape: &Shape) -> Option<Arc<Hosted>> {
         let mut hosted = Hosted::make(shape, MIP_HANDLE)?;
         hosted.rest = D3D12_RESOURCE_STATES(SHADER_READ.0 | D3D12_RESOURCE_STATE_COPY_SOURCE.0);
+        hosted.fixed = true;
         Some(Arc::new(hosted))
     }
 
@@ -595,13 +599,17 @@ impl Hosted {
             .get_or_init(|| {
                 let _zone = yotikz_tracy::zone!("texture events: a host texture for the placement");
                 let host = crate::host::host()?;
-                if let Some(spare) = crate::spares::take(&self.desc) {
+                // (One let go lies among the streamed ones: not for one that stays.)
+                if !self.fixed
+                    && let Some(spare) = crate::spares::take(&self.desc)
+                {
                     self.born.store(spare.state.0, Relaxed);
                     let _ = self.heap.set(spare.place);
                     self.count_made(spare.bytes, by);
                     return Some((spare.texture, spare.bytes));
                 }
-                let Some(texture) = crate::resource::placed_host_texture(&self.title) else {
+                let make = || crate::resource::placed_host_texture(&self.title);
+                let Some(texture) = (if self.fixed { crate::texheap::fixed(make) } else { make() }) else {
                     NOT_MADE.fetch_add(1, Relaxed);
                     return None;
                 };

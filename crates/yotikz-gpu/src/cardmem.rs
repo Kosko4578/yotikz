@@ -147,6 +147,12 @@ impl Figures {
         self.budget - (self.budget - self.target()) / 2
     }
 
+    /// Whether the use is at the budget, or two heaps from it: what is only kept for later goes for whole heaps
+    /// (`crate::mips` `empty_a_heap`), before the system moves what the frames need out of the card.
+    pub(crate) fn full(&self) -> bool {
+        self.used + 2 * crate::texheap::BLOCK > self.budget
+    }
+
     /// Whether the use is so high that heaps have to go back whatever it costs ([`Figures::free_wanted`]).
     pub(crate) fn short(&self) -> bool {
         self.used > self.most()
@@ -518,6 +524,7 @@ mod free_wanted {
         assert_eq!(free(6700), 282);
         assert_eq!(free(7300), 882);
         assert!(!f(6580).short() && f(6600).short());
+        assert!(!f(6672).full() && f(6673).full());
         // Never more than what was asked with no cushion.
         assert_eq!(f(6400).free_wanted(600 * MB) / MB, 195);
     }
