@@ -113,9 +113,9 @@ static HRESULT place(Heaps* heaps, ID3D12Device* device, const D3D12_RESOURCE_DE
     } else {
         D3D12MA::ALLOCATION_DESC in = {};
         in.CustomPool = heaps->pools[on_small ? 2 : target];
-        in.Flags = grow ? D3D12MA::ALLOCATION_FLAG_NONE : D3D12MA::ALLOCATION_FLAG_NEVER_ALLOCATE;
+        in.Flags = grow > 0 ? D3D12MA::ALLOCATION_FLAG_NONE : D3D12MA::ALLOCATION_FLAG_NEVER_ALLOCATE;
         hr = heaps->allocator->AllocateMemory(&in, info, &piece);
-        if (FAILED(hr) && !grow) {
+        if (FAILED(hr) && grow == 0) {
             in.Flags = D3D12MA::ALLOCATION_FLAG_NONE;
             hr = heaps->allocator->AllocateMemory(&in, info, &piece);
             *how = 1;
@@ -135,7 +135,8 @@ static HRESULT place(Heaps* heaps, ID3D12Device* device, const D3D12_RESOURCE_DE
 
 // A texture of `asked` in `state`, placed in a piece of a heap; `bytes` is the piece's size. With
 // `grow` its pool may make a heap for it; without, it is placed in the heaps there are, and only
-// where none has room is a heap made all the same (`how` 1: the texture is needed). A texture
+// where none has room is a heap made all the same (`how` 1: the texture is needed); with `grow`
+// under 0 none is made for it, and the call fails (E_OUTOFMEMORY or the allocator's). A texture
 // larger than a heap gets a heap of its own (`how` 2). `how` has 4 added for a texture placed on
 // 4 KiB, and `saved` is what that took less than the default alignment would have. A texture the
 // device said it places on 4 KiB and then does not is placed at the default alignment.
@@ -156,6 +157,7 @@ extern "C" HRESULT yotikz_d3d12ma_texture(Heaps* heaps, ID3D12Device* device, co
             *saved = whole.SizeInBytes - info.SizeInBytes;
             return S_OK;
         }
+        if (grow < 0) return E_OUTOFMEMORY;
         desc.Alignment = 0;
     }
     *bytes = whole.SizeInBytes;

@@ -258,6 +258,12 @@ pub(crate) fn closed_list(kind: usize, device: &ID3D12Device) -> windows::core::
     unsafe { device.cast::<ID3D12Device4>()?.CreateCommandList1(0, KINDS[kind], D3D12_COMMAND_LIST_FLAG_NONE) }
 }
 
+/// Command allocators alive (the account's line: the driver keeps what is recorded partly in the card's memory, a pool
+/// it never gives back; measured 2026-12-27 on an RTX 4060).
+pub(crate) fn alive() -> u64 {
+    COUNTS[ALIVE].load(Relaxed)
+}
+
 const USED: usize = 0;
 const RESET: usize = 1;
 const LISTS: usize = 2;

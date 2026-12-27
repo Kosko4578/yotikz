@@ -19,7 +19,12 @@ comes with its own launcher: unpack it, start it, press PLAY.
 **This repository contains no game files, code or assets.** You need your own copy of the
 game. Yotikz is not affiliated with or endorsed by the game's developer or publisher.
 
-## What's new in v4.5.2
+## What's new in v4.5.3
+
+- **Room on small graphics cards** (less than 10 GB): less of the card's memory is held empty, and textures are not
+  thrown away and read again for nothing when it is nearly full. The picture is the same.
+
+## What was new in v4.5.2
 
 - **A crash fixed** on graphics cards whose memory is full (`0x80000003`): the game's textures could be left with too
   little room for good, and the game stopped itself.

@@ -33,8 +33,9 @@
 //! for it, so that pieces gather in few heaps and the others empty. A heap
 //! with every piece free is released after a while (below), but for one spare
 //! of each kind kept empty for the next buffers: made and let go every frame,
-//! they would otherwise make and release a heap at the boundary, also while
-//! the card's use is past the layer's target, where it stays on a small card.
+//! they would otherwise make and release a heap at the boundary. While
+//! the card's use is past the layer's target the spare goes too once nothing
+//! needed it for [`LATE`]: there memory held for nothing slows every frame.
 //! So memory the reserved buffers give back is the card's again, but for one
 //! heap. A heap's number stays its own while it lives (pieces name it); a released
 //! one's number is taken by the next heap made. Releasing is safe once every
@@ -70,18 +71,39 @@ use windows::core::{GUID, HRESULT, IUnknown, Interface};
 /// before).
 const MOST: u64 = 32 << 20;
 
-/// A heap's size: 128 MiB on the card, 32 MiB (the largest piece) in the
+/// A heap's size: 128 MiB on the card (64 on a card whose budget is under
+/// [`SMALL_CARD`]), 32 MiB (the largest piece) in the
 /// PC's memory. Each kind keeps one empty heap spare and the free room of
 /// the heaps it cuts from; with 128 MiB heaps that was 0.58 GB of the PC's
 /// memory taken and unused of 0.90 GB (one run, a 15 GB PC left with half
 /// a gigabyte free), and the PC's are the RAM the title runs short of.
 fn heap_size(kind: Kind) -> u64 {
     match kind {
-        Kind::Card => 128 << 20,
+        Kind::Card => card_heap(),
         Kind::Copies => 64 << 20,
         Kind::Upload | Kind::ReadBack | Kind::Shared => MOST,
     }
 }
+
+/// [`Kind::Card`]'s heaps: the size by the first figures there are, and then
+/// for the run.
+fn card_heap() -> u64 {
+    static SIZE: OnceLock<u64> = OnceLock::new();
+    match SIZE.get() {
+        Some(&size) => size,
+        None => crate::cardmem::figures().map_or(128 << 20, |f| *SIZE.get_or_init(|| card_heap_of(f.budget))),
+    }
+}
+
+fn card_heap_of(budget: u64) -> u64 {
+    if budget < SMALL_CARD { 64 << 20 } else { 128 << 20 }
+}
+
+/// A budget of a card short of memory. An RTX 5060 (v4.5.2, 2026-12-26) had
+/// 360 to 490 MB of these heaps empty while its use was up to 0.5 GB past its
+/// budget; 380 MB of them stood empty at the title's menu, before a world.
+const SMALL_CARD: u64 = 10 << 30;
+
 /// What a buffer is placed on (`D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT`).
 const STEP: u64 = 64 << 10;
 
@@ -182,8 +204,8 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
     if let Some(answer) = cut(kind, len) {
         return answer;
     }
-    let heap = make(device, kind)?;
     let size = heap_size(kind);
+    let heap = make(device, kind, size)?;
     let mut free = BTreeMap::new();
     if size > len {
         free.insert(len, size - len);
@@ -239,12 +261,12 @@ fn cut(kind: Kind, len: u64) -> Option<Option<(ID3D12Heap, usize, u64)>> {
 /// counts on zeros (module comment), and the card need not write them.
 static NOT_ZEROED: AtomicBool = AtomicBool::new(true);
 
-/// A heap of `kind` from the host, counted; `None`, said once, where it makes
+/// A heap of `kind` and `size` from the host, counted; `None`, said once, where it makes
 /// none, and none is asked for again.
 #[track_caller]
-fn make(device: &ID3D12Device, kind: Kind) -> Option<ID3D12Heap> {
+fn make(device: &ID3D12Device, kind: Kind, size: u64) -> Option<ID3D12Heap> {
     let mut desc = D3D12_HEAP_DESC {
-        SizeInBytes: heap_size(kind),
+        SizeInBytes: size,
         Properties: match kind {
             Kind::Card | Kind::Copies => D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },
             Kind::Upload => D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_UPLOAD, ..Default::default() },
@@ -286,7 +308,6 @@ fn make(device: &ID3D12Device, kind: Kind) -> Option<ID3D12Heap> {
         }
         return None;
     };
-    let size = heap_size(kind);
     crate::made::at("heap of placed buffers", size);
     crate::hostmem::heap_of_pieces(kind.place(), size);
     crate::host::name(&heap, || "a heap of placed buffers".into());
@@ -339,10 +360,16 @@ fn nudge() {
     }
 }
 
+/// Whether the one empty the longest of `empty` empty heaps is released, empty for `since`: it goes after `late` beside
+/// another, and the last one too where the card's use is `past` its target and nothing needed it for [`LATE`].
+fn goes(empty: usize, since: Duration, late: Duration, past: bool) -> bool {
+    since >= if empty > 1 { late } else { LATE } && (empty > 1 || past)
+}
+
 /// The keeper's look at every kind in use: one with no empty heap gets one
 /// (on the card, while its budget has room for it), and of several empty ones
 /// the one empty the longest goes, past [`LATE`], or at once where the card's
-/// use is past its target.
+/// use is past its target ([`goes`]).
 fn keeper() {
     let Some(host) = crate::host::host() else { return };
     for kind in KINDS {
@@ -357,13 +384,14 @@ fn keeper() {
         if kind != Kind::ReadBack && wants() && (!on_card || crate::cardmem::may_grow(size)) {
             let _making = MAKING[kind as usize].lock().unwrap_or_else(|e| e.into_inner());
             if wants()
-                && let Some(heap) = make(&host.device, kind)
+                && let Some(heap) = make(&host.device, kind, size)
             {
                 let free = BTreeMap::from([(0, size)]);
                 install(kind, Heap { heap, size, free, free_bytes: size, emptied: Instant::now() });
             }
         }
-        let late = if on_card && !crate::cardmem::may_grow(0) { Duration::ZERO } else { LATE };
+        let past = on_card && !crate::cardmem::may_grow(0);
+        let late = if past { Duration::ZERO } else { LATE };
         let released = {
             let mut pools = pools();
             let pool = &mut pools[kind as usize];
@@ -374,7 +402,7 @@ fn keeper() {
                 .filter_map(|(i, h)| h.as_ref().filter(|h| h.empty()).map(|h| (h.emptied, i)))
                 .collect();
             match empty.iter().min() {
-                Some(&(since, i)) if empty.len() > 1 && since.elapsed() >= late => pool.heaps[i].take(),
+                Some(&(since, i)) if goes(empty.len(), since.elapsed(), late, past) => pool.heaps[i].take(),
                 _ => None,
             }
         };
@@ -595,6 +623,17 @@ pub(crate) fn tiles(device: &ID3D12Device, kind: Kind, pool: crate::hostmem::Poo
     Some(Tiles { heap, number, at, len, kind, pool })
 }
 
+/// For the account's line: the free bytes of the card's heaps, of the frame's pieces ([`Kind::Card`]) and of the
+/// copies ([`Kind::Copies`]), each with what of them is in empty heaps.
+pub(crate) fn card_free() -> [[u64; 2]; 2] {
+    let pools = pools();
+    [Kind::Card, Kind::Copies].map(|k| {
+        pools[k as usize].heaps.iter().flatten().fold([0, 0], |[free, empty], h| {
+            [free + h.free_bytes, empty + if h.empty() { h.size } else { 0 }]
+        })
+    })
+}
+
 /// For the line of `crate::made`: buffers placed and given back since the
 /// start, pieces lost, heaps held, heaps released since the start.
 pub(crate) fn counts() -> [u64; 5] {
@@ -606,4 +645,26 @@ pub(crate) fn counts() -> [u64; 5] {
         heaps,
         COUNT[3].load(Ordering::Relaxed),
     ]
+}
+
+#[cfg(test)]
+mod spare_heaps {
+    use super::*;
+
+    #[test]
+    fn the_last_empty_heap_goes_only_where_the_card_is_past_its_target() {
+        let s = Duration::from_secs;
+        // Beside another: at its time, at once past the target.
+        assert!(goes(2, s(8), LATE, false) && !goes(2, s(7), LATE, false));
+        assert!(goes(2, s(0), Duration::ZERO, true));
+        // Alone: kept, but for a card past its target that did not need it for a while.
+        assert!(!goes(1, s(60), LATE, false));
+        assert!(goes(1, s(8), Duration::ZERO, true) && !goes(1, s(7), Duration::ZERO, true));
+    }
+
+    #[test]
+    fn a_small_cards_heaps_hold_the_largest_piece() {
+        assert_eq!((card_heap_of(7 << 30), card_heap_of(11 << 30)), (64 << 20, 128 << 20));
+        assert!(card_heap_of(0) >= MOST);
+    }
 }

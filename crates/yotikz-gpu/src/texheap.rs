@@ -123,21 +123,34 @@ pub(crate) fn texture(
     let (mut bytes, mut how, mut saved) = (0u64, 0u32, 0u64);
     let grow = crate::cardmem::may_grow(BLOCK);
     let began = std::time::Instant::now();
-    // SAFETY: the allocator and the device are live; `desc` is a whole
-    // description the caller holds; the out pointers are ours.
-    let made = unsafe {
-        yotikz_d3d12ma_texture(
-            allocator.0,
-            host.device.as_raw(),
-            desc,
-            state.0,
-            grow.into(),
-            &mut texture,
-            &mut bytes,
-            &mut how,
-            &mut saved,
-        )
+    let mut place = |grow: i32| {
+        // SAFETY: the allocator and the device are live; `desc` is a whole
+        // description the caller holds; the out pointers are ours.
+        unsafe {
+            yotikz_d3d12ma_texture(
+                allocator.0,
+                host.device.as_raw(),
+                desc,
+                state.0,
+                grow,
+                &mut texture,
+                &mut bytes,
+                &mut how,
+                &mut saved,
+            )
+        }
     };
+    // Before a heap is made past the target, the textures kept for the next
+    // of their description give their room up (`crate::spares`).
+    let mut made = if grow { place(1) } else { place(-1) };
+    if !grow {
+        while made.is_err() && crate::spares::give_up() {
+            made = place(-1);
+        }
+        if made.is_err() {
+            made = place(0);
+        }
+    }
     crate::made::took(crate::made::Step::Texture, began);
     if made.is_err() || texture.is_null() {
         static SAID: std::sync::Once = std::sync::Once::new();
@@ -151,7 +164,10 @@ pub(crate) fn texture(
         return None;
     }
     match how & 3 {
-        1 => crate::cardmem::add(crate::cardmem::PAST_TARGET, 1),
+        1 => {
+            PAST.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            crate::cardmem::add(crate::cardmem::PAST_TARGET, 1);
+        }
         2 => crate::cardmem::add(crate::cardmem::OWN_HEAP, 1),
         _ => {}
     }
@@ -165,6 +181,15 @@ pub(crate) fn texture(
     Some(unsafe { ID3D12Resource::from_raw(texture) })
 }
 
+/// Heaps made past the target since the start ([`past`]).
+static PAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Heaps made past the target since the start: each says that the free space
+/// held was not enough, or not in the right heaps.
+pub(crate) fn past() -> u64 {
+    PAST.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// The heap `texture` has its piece in, as a name for it, and the piece's
 /// bytes; `None` for a texture not placed by [`texture`].
 pub(crate) fn heap_of(texture: &ID3D12Resource) -> Option<(usize, u64)> {
@@ -175,7 +200,8 @@ pub(crate) fn heap_of(texture: &ID3D12Resource) -> Option<(usize, u64)> {
 }
 
 /// The bytes of the heaps on the card and, of them, those in pieces taken
-/// (the allocator's own counts); `None` before the first texture. A piece
+/// (the allocator's own counts, less the textures kept for the next of their
+/// description, `crate::spares`); `None` before the first texture. A piece
 /// given back is free space of its heap, for the next texture: the heap
 /// itself goes back to the system only when it is empty, so letting
 /// textures go lowers the second figure and, as a rule, not the card's
@@ -185,7 +211,8 @@ pub(crate) fn bytes() -> Option<[u64; 2]> {
     let (mut heaps, mut taken) = (0u64, 0u64);
     // SAFETY: the allocator is live for the run; the out pointers are ours.
     unsafe { yotikz_d3d12ma_bytes(allocator.0, &mut heaps, &mut taken) };
-    Some([heaps, taken])
+    // (Those kept for the next of their description are nobody's.)
+    Some([heaps, taken.saturating_sub(crate::spares::bytes())])
 }
 
 /// The pools' heaps, their count and bytes, and the bytes of all the

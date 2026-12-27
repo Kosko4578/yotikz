@@ -419,6 +419,22 @@ pub(crate) fn second() {
     line(groups, passed);
 }
 
+/// The end of the account's line: what of the buffers' heaps on the card is free, and the counts of what the driver
+/// keeps on the card outside every pool (an RTX 5060's grew from 1.1 to 1.8 GB in twenty minutes, 2026-12-26).
+fn others() -> String {
+    let [frame, copies] = crate::heaps::card_free().map(|k| k.map(|b| b >> 20));
+    format!(
+        "; free in the buffers' heaps on the card: the frame's {} ({} in empty ones), the copies' {} ({}); alive: {} \
+         command allocators, {} pipelines",
+        frame[0],
+        frame[1],
+        copies[0],
+        copies[1],
+        crate::allocators::alive(),
+        crate::pipeline::alive()
+    )
+}
+
 /// The account's line. The kept mip textures' bytes in it are read under
 /// the mip handles' lock (`crate::mips::kept_bytes`): once a line, not by
 /// the panel.
@@ -490,6 +506,6 @@ fn line(groups: Option<[[u64; 4]; 2]>, passed: bool) {
             0 => String::new(),
             n => format!("; {n} objects not counted (they took no private data)"),
         },
-        crate::cardmem::line(&a, kept)
+        crate::cardmem::line(&a, kept) + &others()
     );
 }

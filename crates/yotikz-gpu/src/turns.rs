@@ -101,9 +101,13 @@ pub(crate) enum Way {
     Recorders5 = 26,
     Recorders6 = 27,
     Recorders7 = 28,
+    /// Every streamed texture placed anew, none taken from those let go
+    /// ([`crate::spares`]); the picture is the same.
+    NoSpares = 29,
 }
 
-const WAYS: [(&str, Way); 29] = [
+const WAYS: [(&str, Way); 30] = [
+    ("nospares", Way::NoSpares),
     ("firstbias", Way::FirstBias),
     ("rec5", Way::Recorders5),
     ("rec6", Way::Recorders6),

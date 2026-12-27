@@ -7295,8 +7295,9 @@ impl Host {
                 .collect();
             let to_copy: Vec<D3D12_RESOURCE_BARRIER> = textures
                 .iter()
-                .filter(|(h, _)| h.ready())
-                .map(|(_, texture)| transition(texture, read, D3D12_RESOURCE_STATE_COPY_DEST))
+                .map(|(h, texture)| (h.state(), texture))
+                .filter(|(state, _)| *state != D3D12_RESOURCE_STATE_COPY_DEST)
+                .map(|(state, texture)| transition(texture, state, D3D12_RESOURCE_STATE_COPY_DEST))
                 .collect();
             let to_read: Vec<D3D12_RESOURCE_BARRIER> =
                 textures.iter().map(|(_, texture)| transition(texture, D3D12_RESOURCE_STATE_COPY_DEST, read)).collect();
@@ -7361,8 +7362,7 @@ impl Host {
     /// one list makes their queued uploads and card copies in the order
     /// they were queued, each texture moved to the copy state it needs
     /// (destination, or source for a card copy) from the state the last op
-    /// left it in (one never drained is in the copy-destination state, one
-    /// drained in its resting state, `crate::texevents::Hosted::rest`), and
+    /// left it in (`crate::texevents::Hosted::state`), and
     /// every texture of the list to its resting state at its end. A texture
     /// that became a handle's
     /// is recorded as copied ahead of this submission, becomes the handle's
@@ -7394,7 +7394,7 @@ impl Host {
                 return Some(i);
             }
             let texture = drain_texture(hosted)?.clone();
-            let state = if hosted.ready() { hosted.rest() } else { D3D12_RESOURCE_STATE_COPY_DEST };
+            let state = hosted.state();
             seen.push(Seen { hosted: hosted.clone(), texture, state });
             Some(seen.len() - 1)
         }

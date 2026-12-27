@@ -131,6 +131,28 @@ impl Figures {
     }
 }
 
+impl Figures {
+    /// The free space wanted in the streamed textures' heaps now, of which `cushion` is what the next frames' textures
+    /// take. Kept textures are dropped for it, which lowers the use only once a whole heap is empty: with the use a
+    /// little past the target and well under the budget it frees nothing that is short. So past the target it is no
+    /// more than the cushion, up to half the margin; from there on all that the use is too high by, as heaps then have
+    /// to go back.
+    pub(crate) fn free_wanted(&self, cushion: u64) -> u64 {
+        let aim = self.used + self.reserve();
+        aim.saturating_sub(self.target()).min(cushion.max(aim.saturating_sub(self.most())))
+    }
+
+    /// Half the margin past the target: from there the use has to come down.
+    fn most(&self) -> u64 {
+        self.budget - (self.budget - self.target()) / 2
+    }
+
+    /// Whether the use is so high that heaps have to go back whatever it costs ([`Figures::free_wanted`]).
+    pub(crate) fn short(&self) -> bool {
+        self.used > self.most()
+    }
+}
+
 /// The least margin between the budget and the target.
 const MARGIN_LEAST: u64 = 256 << 20;
 /// The bounds of [`Figures::reserve`].
@@ -411,7 +433,10 @@ pub(crate) const OWN_HEAP: usize = 5;
 pub(crate) const PLACED: usize = 6;
 pub(crate) const PLACED_SMALL: usize = 7;
 pub(crate) const PLACED_SMALL_SAVED: usize = 8;
-const COUNTS: usize = 9;
+/// Streamed textures that took the place of one let go, with nothing placed
+/// (`crate::spares`).
+pub(crate) const REUSED: usize = 9;
+const COUNTS: usize = 10;
 
 static COUNT: [AtomicU64; COUNTS] = [const { AtomicU64::new(0) }; COUNTS];
 
@@ -453,7 +478,7 @@ pub(crate) fn line(a: &crate::hostmem::Account, kept: u64) -> String {
         "{pool}; the card's budget: target {} of a budget of {}{}, the use {} it by {}; by class: {classes} (what no pool names \
          is with the required){heaps}; since the last line: {} of {} looks over the target, {} kept textures dropped for \
          it ({} MB), {} textures placed in a heap made past it, {} given a heap of their own; of {} streamed textures \
-         placed {} on 4 KiB, {} MB less than at 64 KiB{}",
+         placed {} on 4 KiB, {} MB less than at 64 KiB, and {} more took the place of one let go{}",
         mb(f.target()),
         mb(f.budget),
         if f.budget < f.system { " (--card-budget)" } else { "" },
@@ -468,6 +493,32 @@ pub(crate) fn line(a: &crate::hostmem::Account, kept: u64) -> String {
         c[PLACED],
         c[PLACED_SMALL],
         mb(c[PLACED_SMALL_SAVED]),
+        c[REUSED],
         crate::mips::emptied_line(),
     )
+}
+
+#[cfg(test)]
+mod free_wanted {
+    use super::Figures;
+
+    const MB: u64 = 1 << 20;
+
+    #[test]
+    fn a_little_past_the_target_only_the_cushion_is_wanted_free() {
+        // An 8 GB card: a budget of 6800 MB, a target of 6375, half the margin at 6587, a reserve of 170.
+        let f = |used: u64| Figures { budget: 6800 * MB, system: 6800 * MB, used: used * MB };
+        let free = |used: u64| f(used).free_wanted(170 * MB) / MB;
+        assert_eq!((f(0).target() / MB, f(0).reserve() / MB), (6375, 170));
+        assert_eq!(free(6200), 0);
+        assert_eq!(free(6300), 95);
+        assert_eq!(free(6400), 170);
+        assert_eq!(free(6580), 170);
+        // From half the margin on, what the use is too high by.
+        assert_eq!(free(6700), 282);
+        assert_eq!(free(7300), 882);
+        assert!(!f(6580).short() && f(6600).short());
+        // Never more than what was asked with no cushion.
+        assert_eq!(f(6400).free_wanted(600 * MB) / MB, 195);
+    }
 }

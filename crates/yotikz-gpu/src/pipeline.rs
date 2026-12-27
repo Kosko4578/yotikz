@@ -1125,6 +1125,7 @@ mod crashed;
 pub(crate) mod created;
 pub(crate) mod host;
 mod make;
+pub(crate) use make::alive;
 pub(crate) mod sampler_order;
 
 /// Has the blobs' writer append to the lists of the title's creations

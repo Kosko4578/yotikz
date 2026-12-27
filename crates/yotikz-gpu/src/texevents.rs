@@ -441,6 +441,10 @@ pub(crate) struct Hosted {
     kind: usize,
     /// It has had a drain: it is in the shader-read state.
     ready: AtomicBool,
+    /// The state it was in before its first drain: the copy-destination one
+    /// for a texture made, the one its last use left it in for one taken
+    /// again (`crate::spares`).
+    born: std::sync::atomic::AtomicI32,
     /// The submission whose lists its first drain's copy went ahead of (0:
     /// not drained yet): a list of a submission before it may run before
     /// the copy ([`hold`]).
@@ -520,6 +524,7 @@ impl Hosted {
             heap: OnceLock::new(),
             kind,
             ready: AtomicBool::new(false),
+            born: std::sync::atomic::AtomicI32::new(D3D12_RESOURCE_STATE_COPY_DEST.0),
             sent: AtomicU64::new(0),
             queued: Default::default(),
             left: AtomicBool::new(false),
@@ -549,6 +554,12 @@ impl Hosted {
     /// The state each drain leaves it in ([`Hosted::rest`]).
     pub(crate) fn rest(&self) -> D3D12_RESOURCE_STATES {
         self.rest
+    }
+
+    /// The state it is in between two drains: its resting state, or the one
+    /// it was made in or taken again in ([`Hosted::born`]).
+    pub(crate) fn state(&self) -> D3D12_RESOURCE_STATES {
+        if self.ready() { self.rest } else { D3D12_RESOURCE_STATES(self.born.load(Relaxed)) }
     }
 
     /// The host's description of it.
@@ -581,6 +592,12 @@ impl Hosted {
             .get_or_init(|| {
                 let _zone = yotikz_tracy::zone!("texture events: a host texture for the placement");
                 let host = crate::host::host()?;
+                if let Some(spare) = crate::spares::take(&self.desc) {
+                    self.born.store(spare.state.0, Relaxed);
+                    let _ = self.heap.set(spare.place);
+                    self.count_made(spare.bytes, by);
+                    return Some((spare.texture, spare.bytes));
+                }
                 let Some(texture) = crate::resource::placed_host_texture(&self.title) else {
                     NOT_MADE.fetch_add(1, Relaxed);
                     return None;
@@ -603,13 +620,7 @@ impl Hosted {
                          footprints were worked out from (said once; counted)"
                     );
                 }
-                ALIVE[0].fetch_add(1, Relaxed);
-                ALIVE[1].fetch_add(bytes, Relaxed);
-                let sized = &ALIVE_BY[size_class(bytes)];
-                sized[0].fetch_add(1, Relaxed);
-                sized[1].fetch_add(bytes, Relaxed);
-                MADE[self.kind].fetch_add(1, Relaxed);
-                MADE_BY[by as usize].fetch_add(1, Relaxed);
+                self.count_made(bytes, by);
                 if let Some((heap, piece)) = crate::texheap::heap_of(&texture) {
                     let _ = self.heap.set((heap, piece, made.Alignment == 4096));
                 }
@@ -617,6 +628,17 @@ impl Hosted {
             })
             .as_ref()
             .map(|(texture, _)| texture)
+    }
+
+    /// Counts its texture, of `bytes`, made or taken again for `by`.
+    fn count_made(&self, bytes: u64, by: Maker) {
+        ALIVE[0].fetch_add(1, Relaxed);
+        ALIVE[1].fetch_add(bytes, Relaxed);
+        let sized = &ALIVE_BY[size_class(bytes)];
+        sized[0].fetch_add(1, Relaxed);
+        sized[1].fetch_add(bytes, Relaxed);
+        MADE[self.kind].fetch_add(1, Relaxed);
+        MADE_BY[by as usize].fetch_add(1, Relaxed);
     }
 
     /// The texture if it was made.
@@ -686,8 +708,16 @@ impl Drop for Hosted {
         by[0].fetch_sub(1, Relaxed);
         by[1].fetch_sub(bytes, Relaxed);
         RETIRED[self.kind].fetch_add(1, Relaxed);
-        // A running submission may still read it.
-        crate::host::retire(texture);
+        // A running submission may still read it; then it is the next one's of
+        // its description (`crate::spares`).
+        let state = self.state();
+        match self.heap() {
+            Some(place) => crate::host::retire(crate::spares::Parted {
+                desc: self.desc,
+                spare: Some(crate::spares::Spare { texture, state, bytes, place }),
+            }),
+            None => crate::host::retire(texture),
+        }
     }
 }
 

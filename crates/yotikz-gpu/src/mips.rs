@@ -1613,7 +1613,36 @@ struct Store {
     going: VecDeque<(u64, u64, u64)>,
     /// The frame of the last look at the card's memory ([`Store::trim`]).
     looked: u64,
+    cushion: Cushion,
 }
+
+/// The free space the next frames' textures take ([`Store::trim`]): the card's reserve, and more of it while
+/// textures find no room with that free (it is in pieces, or in the other pool's heaps, `crate::texheap`).
+#[derive(Default)]
+struct Cushion {
+    more: u64,
+    /// Heaps made past the target at the last look, and when `more` last changed.
+    past: u64,
+    at: Option<std::time::Instant>,
+}
+
+impl Cushion {
+    /// Beside `reserve`, at `now`, with `past` heaps made past the target since the start.
+    fn of(&mut self, reserve: u64, past: u64, now: std::time::Instant) -> u64 {
+        if past > self.past {
+            self.more = (self.more + crate::texheap::BLOCK * (past - self.past)).min(CUSHION_MOST);
+            (self.past, self.at) = (past, Some(now));
+        } else if self.more > 0 && self.at.is_none_or(|at| now.saturating_duration_since(at) >= CUSHION_STANDS) {
+            self.more = self.more.saturating_sub(crate::texheap::BLOCK);
+            self.at = Some(now);
+        }
+        reserve + self.more
+    }
+}
+
+/// The most a cushion grows by, and how long it stands before it gives a heap's worth back.
+const CUSHION_MOST: u64 = 512 << 20;
+const CUSHION_STANDS: std::time::Duration = std::time::Duration::from_secs(20);
 
 impl Store {
     /// The texture of `name` for a change of a handle of description `key`
@@ -1694,7 +1723,8 @@ impl Store {
     /// Drops kept textures, least recently kept first, until the host
     /// textures' heaps have the free space the card's budget asks for
     /// (module comment, "The limit"; the bytes dropped whose textures may
-    /// not have gone yet count as free). With no budget reported, nothing
+    /// not have gone yet count as free): `crate::cardmem::Figures::free_wanted`
+    /// says how much. With no budget reported, nothing
     /// is kept. Looked at once a frame, at the first call of it: a frame
     /// keeps tens of textures and sends tens of submissions.
     fn trim(&mut self) {
@@ -1714,7 +1744,8 @@ impl Store {
         let finished = crate::host::finished();
         self.going.retain(|&(started, at, _)| finished < started || frame < at + GOING_FRAMES);
         let going: u64 = self.going.iter().map(|g| g.2).sum();
-        let asked = (f.used + f.reserve()).saturating_sub(f.target());
+        let cushion = self.cushion.of(f.reserve(), crate::texheap::past(), std::time::Instant::now());
+        let asked = f.free_wanted(cushion);
         if asked == 0 {
             return;
         }
@@ -1798,14 +1829,15 @@ const ROOM_LEFT: u64 = 48 << 20;
 
 /// The heap to empty, of `heaps` (its name, the bytes in it that can go,
 /// the bytes that cannot): the one with least in it of those that hold
-/// nothing that must stay, if it is at most two thirds full and the others
+/// nothing that must stay, if it is at most two thirds full (`most`) and the others
 /// have room for it with [`ROOM_LEFT`] over.
-fn heap_to_empty(heaps: &[(usize, u64, u64)]) -> Option<usize> {
+/// `most`: what it may hold at most.
+fn heap_to_empty(heaps: &[(usize, u64, u64)], most: u64) -> Option<usize> {
     let block = crate::texheap::BLOCK;
     let free: u64 = heaps.iter().map(|&(_, go, stay)| block.saturating_sub(go + stay)).sum();
     let &(heap, go, _) = heaps.iter().filter(|h| h.2 == 0).min_by_key(|h| h.1)?;
     let elsewhere = free - block.saturating_sub(go);
-    (go <= block / 3 * 2 && elsewhere >= go + go / 4 + ROOM_LEFT).then_some(heap)
+    (go <= most && elsewhere >= go + go / 4 + ROOM_LEFT).then_some(heap)
 }
 
 /// Gives heaps of the streamed textures back to the system while the card's
@@ -1819,7 +1851,11 @@ fn heap_to_empty(heaps: &[(usize, u64, u64)]) -> Option<usize> {
 /// from then on, by the same exchange as a change of levels ([`complete`]).
 /// No level is lost and nothing is read again.
 ///
-/// Only textures of 64 KiB pieces, whose heaps are the many; a handle with a
+/// While the use is only a little past the target, a heap is emptied only for
+/// free space beyond what the next textures take ([`Cushion`]): the kept ones in
+/// it would go for nothing. The heaps of the textures on 4 KiB, thousands to a
+/// heap, are emptied only where the card is short and little is shown from one.
+/// A handle with a
 /// change open, a loaded one, and one the CPU reads keep their texture.
 /// `YOTIKZ_HEAP_EMPTYING=0` turns it off.
 fn empty_a_heap(m: &mut Mips) {
@@ -1839,8 +1875,17 @@ fn empty_a_heap(m: &mut Mips) {
     } else if m.emptying.looked.is_none_or(|at| at.elapsed() >= LOOK_EVERY) {
         let begun = std::time::Instant::now();
         m.emptying.looked = Some(begun);
-        if crate::cardmem::figures().is_some_and(|f| f.used + crate::texheap::BLOCK > f.target()) {
-            m.emptying.now = look_for_a_heap(m, frame);
+        let short = crate::cardmem::figures().map(|f| {
+            let room = crate::texheap::bytes().map_or(0, |[heaps, taken]| heaps.saturating_sub(taken));
+            let spare = f.used + crate::texheap::BLOCK > f.target()
+                && room >= f.reserve() + m.store.cushion.more + crate::texheap::BLOCK;
+            (f.short(), spare)
+        });
+        if let Some((short, spare)) = short
+            && (short || spare)
+        {
+            m.emptying.now = look_for_a_heap(m, frame, short);
+            crate::spares::empty(m.emptying.now.as_ref().map_or(0, |e| e.heap));
             EMPTIED[4].fetch_max(begun.elapsed().as_micros() as u64, Relaxed);
         }
     }
@@ -1848,32 +1893,36 @@ fn empty_a_heap(m: &mut Mips) {
 
 /// The heap to empty now, if there is one, with what is to be moved out of
 /// it; the kept textures in it are dropped (the cache the budget drops
-/// anyway).
-fn look_for_a_heap(m: &mut Mips, frame: u64) -> Option<Emptied> {
-    let large = |h: &Hosted| h.heap().filter(|&(.., on_4k)| !on_4k).map(|(heap, bytes, _)| (heap, bytes));
+/// anyway). `short`: the heaps of the textures on 4 KiB too
+/// ([`empty_a_heap`]).
+fn look_for_a_heap(m: &mut Mips, frame: u64, short: bool) -> Option<Emptied> {
     let stays = |r: &Record, h: &Hosted| r.loaded.is_some() || r.range.cpu_read || !r.changes.is_empty() || !h.ready();
-    let mut heaps: BTreeMap<usize, (u64, u64)> = BTreeMap::new();
+    // By pool (a heap holds textures of one): their heaps, each with the bytes that can go and those that stay.
+    let mut heaps: [BTreeMap<usize, (u64, u64)>; 2] = Default::default();
     let mut seen = std::collections::HashSet::new();
     for r in m.slots.iter().filter_map(|s| s.record.as_ref()) {
         let Some((_, _, hosted)) = &r.shown else { continue };
-        let Some((heap, bytes)) = large(hosted) else { continue };
+        let Some((heap, bytes, on_4k)) = hosted.heap() else { continue };
         if seen.insert(Arc::as_ptr(hosted) as usize) {
-            let h = heaps.entry(heap).or_default();
+            let h = heaps[usize::from(on_4k)].entry(heap).or_default();
             *(if stays(r, hosted) { &mut h.1 } else { &mut h.0 }) += bytes;
         }
     }
     for s in m.store.by_name.values().filter(|s| s.users == 0) {
-        if let Some((heap, bytes)) = large(&s.hosted) {
-            heaps.entry(heap).or_default().0 += bytes;
+        if let Some((heap, bytes, on_4k)) = s.hosted.heap() {
+            heaps[usize::from(on_4k)].entry(heap).or_default().0 += bytes;
         }
     }
     let now = std::time::Instant::now();
     m.emptying.alone.retain(|_, until| *until > now);
     let alone = &m.emptying.alone;
-    let heaps: Vec<_> =
-        heaps.into_iter().map(|(h, (go, stay))| (h, go, if alone.contains_key(&h) { stay.max(1) } else { stay })).collect();
-    let heap = heap_to_empty(&heaps)?;
-    let within = |h: &Hosted| large(h).is_some_and(|(at, _)| at == heap);
+    let [large, small] = heaps.map(|heaps| -> Vec<_> {
+        heaps.into_iter().map(|(h, (go, stay))| (h, go, if alone.contains_key(&h) { stay.max(1) } else { stay })).collect()
+    });
+    let block = crate::texheap::BLOCK;
+    let heap = heap_to_empty(&large, block / 3 * 2)
+        .or_else(|| if short { heap_to_empty(&small, block / 4) } else { None })?;
+    let within = |h: &Hosted| h.heap().is_some_and(|(at, ..)| at == heap);
     let kept: Vec<u64> = m
         .store
         .kept
@@ -1971,6 +2020,7 @@ fn move_out(m: &mut Mips) {
     }
     let whole = !full && now.list.is_empty() && now.left == 0;
     EMPTIED[if whole { 0 } else { 3 }].fetch_add(1, Relaxed);
+    crate::spares::empty(0);
     m.emptying.alone.insert(now.heap, std::time::Instant::now() + ALONE);
 }
 
@@ -1981,7 +2031,9 @@ static EMPTIED: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
 /// The emptied heaps' part of the budget's line.
 pub(crate) fn emptied_line() -> String {
     let c: [u64; 5] = std::array::from_fn(|i| EMPTIED[i].swap(0, Relaxed));
-    format!("; heaps emptied {}, by {} textures moved ({} MB), given up {}, {:.2} ms at most in a frame", c[0], c[1], c[2] >> 20, c[3], c[4] as f64 / 1e3)
+    let a: [u64; 3] = std::array::from_fn(|i| ASKED[i].swap(0, Relaxed));
+    let asked = format!("; texture changes answered from a shown one {}, from a kept one {}, read again {}", a[0], a[1], a[2]);
+    format!("{asked}; heaps emptied {}, by {} textures moved ({} MB), given up {}, {:.2} ms at most in a frame", c[0], c[1], c[2] >> 20, c[3], c[4] as f64 / 1e3)
 }
 
 /// The store's look at the card's memory once a submission
@@ -1991,6 +2043,7 @@ pub(crate) fn submission() {
     // frame in town has ten). Driving (2026-12-26) the submission waited up
     // to 23.6 ms here for the threads that read levels in; of the 17 stretches
     // of 5 s where this step took 3 ms or more at once, 11 were that wait.
+    crate::spares::frame();
     let mut g = match MIPS.try_lock() {
         Ok(g) => g,
         Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
@@ -2839,9 +2892,14 @@ const CHECK_UNCOMPARED: usize = 43;
 const COUNTS: usize = 44;
 
 static FRAME: [AtomicU64; COUNTS] = [const { AtomicU64::new(0) }; COUNTS];
+/// Changes since the account's line answered from a shown texture, from a kept one, and not found: read again.
+static ASKED: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 
 #[inline]
 fn add(i: usize, n: u64) {
+    if let FROM_SHOWN | FROM_KEPT | NOT_FOUND = i {
+        ASKED[i - FROM_SHOWN].fetch_add(n, Relaxed);
+    }
     #[cfg(feature = "diagnostics")]
     FRAME[i].fetch_add(n, Relaxed);
     #[cfg(not(feature = "diagnostics"))]
@@ -2968,9 +3026,33 @@ pub(crate) fn line(frames: f64) {
 
 #[cfg(test)]
 mod tests {
-    use super::heap_to_empty;
+    use super::Cushion;
 
     const MB: u64 = 1 << 20;
+
+    fn heap_to_empty(heaps: &[(usize, u64, u64)]) -> Option<usize> {
+        super::heap_to_empty(heaps, crate::texheap::BLOCK / 3 * 2)
+    }
+
+    #[test]
+    fn a_heap_with_more_in_it_than_asked_stays() {
+        let heaps = [(1, 30 * MB, 0), (2, 17 * MB, 0), (3, 14 * MB, 0)];
+        assert_eq!(super::heap_to_empty(&heaps, 16 * MB), Some(3));
+        assert_eq!(super::heap_to_empty(&heaps[..2], 16 * MB), None);
+    }
+
+    #[test]
+    fn the_cushion_grows_with_textures_that_find_no_room_and_gives_back() {
+        let (mut c, now) = (Cushion::default(), std::time::Instant::now());
+        let s = std::time::Duration::from_secs;
+        assert_eq!(c.of(160 * MB, 0, now), 160 * MB);
+        assert_eq!(c.of(160 * MB, 2, now), 288 * MB);
+        assert_eq!(c.of(160 * MB, 2, now + s(19)), 288 * MB);
+        assert_eq!(c.of(160 * MB, 2, now + s(20)), 224 * MB);
+        assert_eq!(c.of(160 * MB, 2, now + s(39)), 224 * MB);
+        assert_eq!(c.of(160 * MB, 2, now + s(40)), 160 * MB);
+        assert_eq!(c.of(160 * MB, 100, now + s(41)), 672 * MB);
+    }
 
     #[test]
     fn the_emptiest_heap_goes_where_the_others_have_room() {
