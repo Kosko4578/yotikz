@@ -19,7 +19,14 @@ comes with its own launcher: unpack it, start it, press PLAY.
 **This repository contains no game files, code or assets.** You need your own copy of the
 game. Yotikz is not affiliated with or endorsed by the game's developer or publisher.
 
-## What's new in v4.5.9
+## What's new in v4.6
+
+- **Finer textures:** posters, signs and other decorations at their full size, and more detail in the textures around you,
+  on vehicles and on weapons.
+- **Finer shadows** from the sun and from lamps.
+- Put in once by the launcher, on cards with the room for them; what you chose yourself stays.
+
+## What was new in v4.5.9
 
 - **8 GB cards: memory goes back to the card sooner.** Scenery, shadow and reflection data lie in small blocks, which
   empty and go back more easily. The picture is the same.

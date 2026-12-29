@@ -12,7 +12,7 @@ use std::path::Path;
 use std::time::Duration;
 
 /// The version whose news [`NEWS`] tells. Changed with the news, at each release.
-pub const RELEASE: &str = "4.5.9";
+pub const RELEASE: &str = "4.6";
 
 /// How long the card takes to go once closed.
 pub const OUT: Duration = Duration::from_millis(400);

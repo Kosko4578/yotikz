@@ -431,6 +431,12 @@ impl App {
             Ok(false) => {}
             Err(e) => self.tell(Note::Warn, e),
         }
+        // Once, finer textures and shadows, for the cards with the room.
+        match auto::renew_finer(&data, &game_dir, &self.options, &automatic) {
+            Ok(true) => self.tell(Note::Done, t("New automatic settings, made for this PC, are in place.")),
+            Ok(false) => {}
+            Err(e) => self.tell(Note::Warn, e),
+        }
     }
 }
 

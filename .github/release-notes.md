@@ -1,19 +1,30 @@
 <p align="center"><img src="https://raw.githubusercontent.com/Kosko4578/yotikz/main/.github/logo.png" alt="Yotikz" width="110"></p>
 
-**v4.5.9: less of a small graphics card's memory stands empty. Everything of v4.5.8 is in it.**
+**v4.6: finer textures and shadows. Everything of v4.5.9 is in it.**
 
 **Download** `yotikz-<version>-windows-x64.zip`, unpack it anywhere, start `Yotikz.exe` and
 press PLAY. You need your own copy of the game. The first start prepares the game's shaders
 (15 to 30 minutes, the progress at the top of the screen); later starts take under a minute.
 
-**Updating:** open the launcher's **Update** tab and click **Update to 4.5.9**.
+**Updating:** open the launcher's **Update** tab and click **Update to 4.6**.
 
 - From v4.2 or newer, the update goes into the same folder: nothing else to do.
 - From v4.1.1 or older, the old launcher puts it into a new folder beside the old one: answer **Yes**
   when it offers to bring everything over. The earlier version is then deleted, once your saves have
   been read again in the new one. Make your desktop shortcut again, this once.
 
-## New in v4.5.9
+## New in v4.6
+
+- **Finer textures:** posters, signs and other decorations at their full size, where they were at half, and more detail in
+  the textures loaded around you, on vehicles and on weapons. These are settings the game keeps for the larger console.
+- **Finer shadows** from the sun and from lamps.
+- **Chosen for your card:** the launcher puts them in once, on cards from about an RTX 4060 up with 8 GB of memory or more.
+  What you chose yourself stays. They take about 200 MB more of the card's memory, so an 8 GB card with frame generation on
+  goes without them. Each one is in the game's menu (F10).
+
+Nothing is prepared again after updating from v4.4 or newer.
+
+# From v4.5.9
 
 - **8 GB cards: memory goes back to the card sooner.** Scenery, shadow and reflection data lay in blocks of 64 MB, and a
   block goes back only when all of it is empty. On an RTX 5060 after 40 minutes, 570 MB stood empty in them while the

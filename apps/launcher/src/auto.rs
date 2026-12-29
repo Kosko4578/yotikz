@@ -57,6 +57,10 @@ pub struct Automatic {
     /// The card, as the settings file names what it was made for.
     card: String,
     /// Its speed against an RTX 4060's, 100 ([`power::of`]).
+    /// Whether [`FINER`] is given.
+    finer: bool,
+    /// Whether the card has less than [`ROOM_FOR_BOTH_MB`].
+    small: bool,
     speed: u32,
 }
 
@@ -110,7 +114,29 @@ fn mode_within(output: (u32, u32), most: f64) -> &'static str {
     modes.max_by(|a, b| part(a).total_cmp(&part(b))).unwrap_or("auto")
 }
 
+/// What the title gives a Series X and not the Series S, of textures and shadows, for the cards that draw as the latter
+/// ([`Automatic::finer`]): decorations' textures at their full size (half), textures loaded in more detail, and the
+/// shadows of the sun and of lamps. Played on an RTX 4060 (2026-12-29): a little finer to the eye, +0.3 ms a frame give
+/// or take 0.9 at like draws, and 200 MB more of the card's memory.
+const FINER: [(&str, &str); 6] = [
+    ("decoration_resolution_shift", "0"),
+    ("texture_streaming_quality", "high"),
+    ("weapon_max_texture_quality", "high"),
+    ("vehicle_max_texture_quality", "ultra"),
+    ("directional_shadow_quality", "high"),
+    ("local_shadow_quality", "high"),
+];
+
+/// The memory under which a card that also generates frames has no room for [`FINER`]: an RTX 5060 of 8 GB ran 0.4 GB
+/// past its budget so without it (2026-12-29).
+const ROOM_FOR_BOTH_MB: u64 = 10 * 1024;
+
 impl Automatic {
+    /// These settings beside frame generation, `generates` or not: without [`FINER`] where the card has no room for both.
+    fn beside(&self, generates: bool) -> Automatic {
+        Automatic { finer: self.finer && !(generates && self.small), ..self.clone() }
+    }
+
     pub fn for_pc(pc: &Pc, screen: Option<(u32, u32)>) -> Automatic {
         let card = power::of(&pc.card, pc.vram_mb, pc.amd);
         let level = match card {
@@ -130,7 +156,10 @@ impl Automatic {
             Level::Light | Level::Medium => "auto",
             Level::High | Level::Ultra => mode_within(output, millions_for(card, output, level == Level::Ultra, dlss)),
         };
-        Automatic { level, mode, roomy: pc.vram_mb > 7 * 1024, nvidia: pc.nvidia, card: pc.card.clone(), speed: card }
+        let roomy = pc.vram_mb > 7 * 1024;
+        let finer = roomy && matches!(level, Level::Medium | Level::High);
+        let small = pc.vram_mb < ROOM_FOR_BOTH_MB;
+        Automatic { level, mode, roomy, finer, small, nvidia: pc.nvidia, card: pc.card.clone(), speed: card }
     }
 
     /// The launcher's own part, in `o`: the console, the frame rate and the picture's size, and the
@@ -160,10 +189,8 @@ impl Automatic {
             all.extend([("texture_quality", "ultra"), ("vehicle_hd_count", "4")]);
         }
         match self.level {
-            Level::Light | Level::Medium if self.roomy => all.push(("vehicle_max_texture_quality", "high")),
+            Level::Light | Level::Medium if self.roomy && !self.finer => all.push(("vehicle_max_texture_quality", "high")),
             Level::High => all.extend([
-                ("vehicle_max_texture_quality", "high"),
-                ("directional_shadow_quality", "high"),
                 ("shadow_alpha_shadow_quality", "medium"),
                 ("shadow_grass_shadows", "medium"),
                 ("tessellation", "high"),
@@ -172,6 +199,11 @@ impl Automatic {
                 ("imposter_quality", "medium"),
             ]),
             _ => {}
+        }
+        if self.finer {
+            all.extend(FINER);
+        } else if self.level == Level::High {
+            all.extend([("vehicle_max_texture_quality", "high"), ("directional_shadow_quality", "high")]);
         }
         all
     }
@@ -398,6 +430,7 @@ pub fn renew_everyone(data: &Path, game_dir: &Path, o: &mut Options, auto: &Auto
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(format!("{} could not be read: {e}", file.display())),
     };
+    let auto = &auto.beside(generates(&old, o));
     let new = KEPT.iter().fold(over(&old, auto), |text, key| match system::setting_in(&old, key) {
         // Off was the launcher's own doing, up to v4.2 ([`given_back`]).
         Some(value) if !(*key == "upscaler_sharpening" && value == "off") => system::with_setting(&text, "picture", key, &value),
@@ -420,9 +453,82 @@ pub fn renew_everyone(data: &Path, game_dir: &Path, o: &mut Options, auto: &Auto
     Ok(new != old || *o != before)
 }
 
+/// Whether frames are generated, by the title's settings file `text` or else by the launcher's `o`.
+fn generates(text: &str, o: &Options) -> bool {
+    system::setting_in(text, "frame_generation").map_or(o.frame_generation, |v| v != "off" && v != "default")
+}
+
+/// Once per data folder, for those who update from v4.5.9 or before: [`FINER`], where the card is given it, for what the
+/// file leaves to the game or holds as an earlier launcher put it in; the player's own choices stay. A card without the
+/// room beside frame generation gets it at the first start without that. Whether anything changed.
+pub fn renew_finer(data: &Path, game_dir: &Path, o: &Options, auto: &Automatic) -> Result<bool, String> {
+    let Some(file) = system::title_settings_file(data, game_dir) else { return Ok(false) };
+    let done = file.with_file_name("finer-4.6.txt");
+    if done.exists() || !file.exists() {
+        return Ok(false);
+    }
+    let failed = |p: &Path, e: std::io::Error| format!("{} could not be written: {e}", p.display());
+    let old = std::fs::read_to_string(&file).map_err(|e| format!("{} could not be read: {e}", file.display()))?;
+    if !auto.beside(generates(&old, o)).finer {
+        return Ok(false);
+    }
+    let new = FINER.iter().fold(old.clone(), |text, (key, value)| match system::setting_in(&text, key).as_deref() {
+        None | Some("default") => system::with_setting(&text, "untested", key, value),
+        Some("high") if *key == "vehicle_max_texture_quality" => system::with_setting(&text, "untested", key, value),
+        Some(_) => text,
+    });
+    if new != old {
+        std::fs::write(&file, &new).map_err(|e| failed(&file, e))?;
+    }
+    std::fs::write(&done, "The finer textures and shadows were put in once.\n").map_err(|e| failed(&done, e))?;
+    Ok(new != old)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The finer textures and shadows: once, for the cards that have the room, the player's own choices left alone.
+    #[test]
+    fn finer_textures_come_once_where_there_is_room() {
+        let shown = |f: &Folders, key: &str| system::setting_in(&f.text(), key);
+        let file = "[picture]\nupscaler_mode = auto\n\n[untested]\nvehicle_max_texture_quality = high\ndirectional_shadow_quality = low\n";
+        let auto = |card: &str, vram| Automatic::for_pc(&pc(card, vram, 32), Some(QHD));
+        let small = auto("NVIDIA GeForce RTX 5060", 8);
+        let f = Folders::new("finer");
+        std::fs::write(&f.file, file).unwrap();
+        // No room beside frame generation, by the launcher's word or the file's; it comes once that is off.
+        let on = Options { frame_generation: true, ..Options::default() };
+        assert_eq!(renew_finer(&f.data, &f.game, &on, &small), Ok(false));
+        std::fs::write(&f.file, format!("{file}frame_generation = 3x\n")).unwrap();
+        assert_eq!(renew_finer(&f.data, &f.game, &Options::default(), &small), Ok(false));
+        std::fs::write(&f.file, file).unwrap();
+        assert_eq!(renew_finer(&f.data, &f.game, &Options::default(), &small), Ok(true));
+        for (key, value) in FINER {
+            let is = if key == "directional_shadow_quality" { "low" } else { value };
+            assert_eq!(shown(&f, key).as_deref(), Some(is), "{key}");
+        }
+        // Once: what is chosen after that stays.
+        std::fs::write(&f.file, file).unwrap();
+        assert_eq!(renew_finer(&f.data, &f.game, &Options::default(), &small), Ok(false));
+        assert_eq!(f.text(), file);
+        // A large card has the room for both; a slow one and one of 6 GB are not given it.
+        for (card, vram, generation, is) in [
+            ("AMD Radeon RX 9060 XT", 16, true, true),
+            ("NVIDIA GeForce RTX 3070 Ti", 8, false, true),
+            ("NVIDIA GeForce RTX 3070 Ti", 8, true, false),
+            ("NVIDIA GeForce RTX 3060", 12, false, false),
+            ("NVIDIA GeForce RTX 2060", 6, false, false),
+        ] {
+            let auto = auto(card, vram).beside(generation);
+            assert_eq!(auto.finer, is, "{card}");
+            let text = auto.settings();
+            assert_eq!(system::setting_in(&text, "decoration_resolution_shift").is_some(), is, "{card}");
+            for (key, _) in FINER {
+                assert!(text.matches(&format!("{key} =")).count() <= 1, "{card}: {key} twice");
+            }
+        }
+    }
 
     fn pc(card: &str, vram_gb: u64, ram_gb: u64) -> Pc {
         Pc {
@@ -691,6 +797,8 @@ mod tests {
             ("reflex", Some("on")),
             ("haze_blur", Some("off")),
             ("frame_generation", Some("2x")),
+            // No room for the finer ones beside it.
+            ("decoration_resolution_shift", None),
         ] {
             assert_eq!(system::setting_in(&f.text(), key).as_deref(), value, "{key}");
         }
