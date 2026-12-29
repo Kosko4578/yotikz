@@ -34,7 +34,6 @@ const PAGE_MS: f32 = 260.0;
 /// Repository pages the pages link to.
 pub(crate) const REPOSITORY: &str = "https://github.com/Kosko4578/yotikz";
 pub(crate) const CREDITS: &str = "https://github.com/Kosko4578/yotikz/blob/main/CREDITS.md";
-pub(crate) const REVIVED: &str = "https://github.com/ReVIvedMP/ReVIved-MP";
 /// The site the Mods tab's "Browse mods" opens.
 pub(crate) const MODS_SITE: &str = "https://portwatch-vi.xyz/mods/";
 
@@ -383,7 +382,7 @@ fn update_button(w: i32) -> [i32; 4] {
     [right - 210, mid - 19, right, mid + 19]
 }
 
-/// The one card of the multiplayer, report and about pages.
+/// The one card of the report and about pages.
 fn single_card(w: i32, height: i32) -> [i32; 4] {
     let (x0, x1) = column(w);
     [x0, CARDS_TOP, x1, CARDS_TOP + height]
@@ -489,10 +488,6 @@ pub(crate) fn targets(a: &App) -> Vec<(Hit, [i32; 4])> {
             for i in 0..g.shown {
                 let hit = if more && i + 1 == g.shown { Hit::OpenMods } else { Hit::ModSwitch(i) };
                 t.push((hit, mod_row(g.list, i)));
-            }
-            t.push((Hit::Link(REVIVED), card_button(g.revived, 0, Some(52))));
-            if revived_installed(a) {
-                t.push((Hit::EditMod, card_button(g.revived, 1, Some(52))));
             }
         }
         View::Report => {
@@ -1556,34 +1551,26 @@ pub(crate) fn mods_folder(a: &App) -> std::path::PathBuf {
     crate::mods::folder(&a.layout.here)
 }
 
-/// Whether ReVIved-MP's DLL is in the mods folder.
-fn revived_installed(a: &App) -> bool {
-    mods_folder(a).join("revived.dll").is_file()
-}
-
 /// The height of a mod's row on the Mods page.
 const MOD_ROW: i32 = 36;
 
-/// Where things are on the Mods page, for `count` mods: the card to add mods, the list (and how
-/// many of the mods it shows), ReVIved-MP's card.
+/// Where things are on the Mods page, for `count` mods: the card to add mods, the list and how
+/// many of the mods it shows.
 struct ModsPage {
     add: [i32; 4],
     list: [i32; 4],
     shown: usize,
-    revived: [i32; 4],
 }
 
 fn mods_page(w: i32, h: i32, count: usize) -> ModsPage {
     let (x0, x1) = column(w);
     let add = [x0, CARDS_TOP, x1, CARDS_TOP + 92];
     let top = add[3] + 16;
-    let revived_h = 120;
-    let room = ((h - 24 - revived_h - 16 - top - 64) / MOD_ROW).max(1) as usize;
+    let room = ((h - 24 - top - 64) / MOD_ROW).max(1) as usize;
     let shown = count.min(room);
     let body = if count == 0 { 96 } else { shown as i32 * MOD_ROW };
     let list = [x0, top, x1, top + 52 + body + 12];
-    let revived = [x0, list[3] + 16, x1, list[3] + 16 + revived_h];
-    ModsPage { add, list, shown, revived }
+    ModsPage { add, list, shown }
 }
 
 /// Mod `i`'s row in the list.
@@ -1731,34 +1718,6 @@ fn paint_mods(c: &mut Canvas, a: &App) {
         if i + 1 < g.shown {
             c.fill([r[0] + 52.0, r[3], r[2] - 12.0, r[3] + 1.0], th.text, 0.05, 0.0);
         }
-    }
-
-    // Multiplayer through ReVIved-MP, a mod with its own settings.
-    card(c, &th, g.revived);
-    let v = f(g.revived);
-    let installed = revived_installed(a);
-    c.text(t("Multiplayer"), [v[0] + 24.0, v[1] + 14.0, v[0] + 300.0, v[1] + 30.0], 11.0, 700, th.dim, 1.0, Align::Left);
-    c.text("ReVIved-MP", [v[0] + 24.0, v[1] + 30.0, v[0] + 300.0, v[1] + 54.0], 16.0, 800, th.text, 1.0, Align::Left);
-    let (state, colour) = if installed { (t("Installed"), th.success) } else { (t("Not installed"), th.warn) };
-    let name_w = c.text_width("ReVIved-MP", 16.0, 800);
-    let width = c.text_width(state, 11.0, 700) + 22.0;
-    let pill = [v[0] + 36.0 + name_w, v[1] + 32.0, v[0] + 36.0 + name_w + width, v[1] + 52.0];
-    c.fill(pill, colour, 0.14, 10.0);
-    c.text(state, pill, 11.0, 700, colour, 1.0, Align::Center);
-    let k = if installed { 2 } else { 1 };
-    c.text_in(
-        t("A community multiplayer project (GPL-3.0) with its own team and servers: put its revived.dll in the mods (from its page), then set the server and your name in its settings."),
-        [v[0] + 24.0, v[1] + 56.0, v[2] - 24.0 - k as f32 * 154.0 - 8.0, v[3] - 8.0],
-        12.0,
-        400,
-        th.soft,
-        1.0,
-        Align::Left,
-        true,
-    );
-    button(c, &th, card_button(g.revived, 0, Some(52)), t("Open its page"), hover == Some(Hit::Link(REVIVED)), false);
-    if installed {
-        button(c, &th, card_button(g.revived, 1, Some(52)), t("Edit its settings"), hover == Some(Hit::EditMod), false);
     }
 }
 
@@ -2169,7 +2128,7 @@ mod tests {
             }
             for count in [0, 3, 40] {
                 let g = mods_page(w, h, count);
-                assert!(inside(g.add, w, h) && inside(g.list, w, h) && inside(g.revived, w, h), "the mods page with {count} mods in {w}x{h}");
+                assert!(inside(g.add, w, h) && inside(g.list, w, h), "the mods page with {count} mods in {w}x{h}");
                 assert!((0..g.shown).all(|i| mod_row(g.list, i)[3] <= g.list[3]), "the mods' rows in their card");
             }
             let update = update_page(w);

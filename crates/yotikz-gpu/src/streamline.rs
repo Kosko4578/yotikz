@@ -774,6 +774,11 @@ pub(crate) fn tag(frame: u64, list: &ID3D12GraphicsCommandList, depth: Tag, vect
 /// frames generated.
 static GIVEN: AtomicU32 = AtomicU32::new(0);
 
+/// DLSS-G was last told to generate frames.
+pub(crate) fn generating() -> bool {
+    GIVEN.load(Relaxed) >= 1 + 8
+}
+
 /// DLSS-G on (`count` frames generated to each of the title's) or off,
 /// for the presents after this; given only where it changes. Its resources
 /// are kept while it is off, so it comes back without a stall, on a card

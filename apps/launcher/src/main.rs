@@ -83,18 +83,6 @@ const FAILED_START: Duration = Duration::from_secs(60);
 /// one of its pipelines (`play::driver_crashed`), each start without the pipelines it crashed on.
 const DRIVER_RESTARTS: u32 = 10;
 
-/// ReVIved-MP's settings as the Mods tab first writes them (`mods\revived.toml`, read by
-/// its DLL): no server, so it stays off until one is set.
-const REVIVED_SETTINGS: &str = "\
-# ReVIved-MP's settings (its page: https://github.com/ReVIvedMP/ReVIved-MP).
-# The server to join, as its host gives it (host:port); with none, ReVIved-MP stays off.
-server = \"\"
-# Your name in the game, 1 to 24 characters.
-name = \"player\"
-# The server's password, if it has one.
-password = \"\"
-";
-
 /// Messages the app's threads send its window.
 const REPAINT: u32 = WM_APP;
 /// The first start's questions, once the PC and the driver are known.
@@ -188,8 +176,6 @@ enum Hit {
     AddMod,
     /// The switch of the Mods tab's mod `i`: it turns it on or off.
     ModSwitch(usize),
-    /// ReVIved-MP's settings, `mods\revived.toml`, in Notepad (written first if there are none).
-    EditMod,
     /// The animation of what is new in this version, again.
     WhatsNew,
     /// The Update tab's button: look again, or update to the newer version found.
@@ -1981,13 +1967,6 @@ fn click(hwnd: HWND, hit: Hit) {
             }
             a.mods_now();
         }),
-        Hit::EditMod => {
-            let file = app(|a| page::mods_folder(a).join("revived.toml"));
-            if !file.is_file() {
-                let _ = std::fs::write(&file, REVIVED_SETTINGS);
-            }
-            open(hwnd, &file, Some("notepad.exe"));
-        }
         Hit::Automatic => put_automatic(hwnd),
         Hit::Theme => {
             let dark = app(|a| a.dark);

@@ -19,12 +19,11 @@ comes with its own launcher: unpack it, start it, press PLAY.
 **This repository contains no game files, code or assets.** You need your own copy of the
 game. Yotikz is not affiliated with or endorsed by the game's developer or publisher.
 
-## What's new in v4.6
+## What's new in v4.6.1
 
-- **Finer textures:** posters, signs and other decorations at their full size, and more detail in the textures around you,
-  on vehicles and on weapons.
-- **Finer shadows** from the sun and from lamps.
-- Put in once by the launcher, on cards with the room for them; what you chose yourself stays.
+- **Less work for the processor** on NVIDIA cards with frame generation off: a thread of NVIDIA's library kept spinning
+  for nothing, and is now set aside.
+- **A simpler Mods tab:** the multiplayer card is gone, only mods are left.
 
 What each earlier version brought is on the [Releases](https://github.com/Kosko4578/yotikz/releases) page.
 
@@ -62,7 +61,7 @@ What each earlier version brought is on the [Releases](https://github.com/Kosko4
   log, the whole log copied to paste.
 - **Mods:** drop a mod's `.dll`, `.asi` or `.zip` on the window (or choose it) and it goes into
   the `mods` folder; each mod has its switch to turn it off without deleting it, and **Browse
-  mods** opens a site of mods. ReVIved-MP's multiplayer settings are a click away there too.
+  mods** opens a site of mods.
 - A settings page holds every option, saved at once.
 - The window can be resized and maximized, and takes a background picture of yours: choose
   one, or drop it on the window.

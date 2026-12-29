@@ -8,6 +8,12 @@
 //! title's image, which has no symbols, by module and offset). A thread found in one of the
 //! kernel's wait calls was waiting: its "busy" leaves those out.
 //!
+//! `YOTIKZ_SAMPLE_RUNNING=1`: only the threads Windows says are on a processor are stopped, by a
+//! sampler above the title's priority. The rounds above come where the title leaves a processor
+//! free and drop the threads that are slow to stop, those that wait for a processor among them:
+//! of a full processor's 7.4 threads of the title they saw 3.3 (2026-12-29). Every 20 s what
+//! was found is added to the file with the extension `running`.
+//!
 //! Off unless asked for; it needs no administrator rights, unlike the profiler's sampling.
 
 use std::collections::HashMap;
@@ -28,8 +34,9 @@ use windows_sys::Win32::System::LibraryLoader::{
     GetModuleHandleExW,
 };
 use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, GetCurrentProcessId, GetCurrentThreadId, GetThreadDescription, OpenThread, ResumeThread,
-    SuspendThread, THREAD_GET_CONTEXT, THREAD_QUERY_LIMITED_INFORMATION, THREAD_SUSPEND_RESUME,
+    GetCurrentProcess, GetCurrentProcessId, GetCurrentThread, GetCurrentThreadId, GetThreadDescription, OpenThread,
+    ResumeThread, SetThreadPriority, SuspendThread, THREAD_GET_CONTEXT, THREAD_PRIORITY_NORMAL,
+    THREAD_PRIORITY_TIME_CRITICAL, THREAD_QUERY_LIMITED_INFORMATION, THREAD_SUSPEND_RESUME,
 };
 
 /// Starts the sampling thread if `YOTIKZ_SAMPLE` names a file.
@@ -67,18 +74,113 @@ struct Sampler {
     began: Instant,
 }
 
-fn run(path: &Path) {
+#[link(name = "ntdll")]
+unsafe extern "system" {
+    fn NtQuerySystemInformation(class: i32, out: *mut std::ffi::c_void, len: u32, needed: *mut u32) -> i32;
+}
+
+/// This process's threads that are on a processor now (first), and how many more are ready and
+/// wait for one; `room` is kept from one look to the next.
+fn on_a_processor(room: &mut Vec<u64>, ids: &mut Vec<u32>) -> u64 {
+    ids.clear();
+    let mut needed = 0;
+    // SAFETY: class 5 (`SystemProcessInformation`) into a buffer of the length given.
+    while unsafe { NtQuerySystemInformation(5, room.as_mut_ptr().cast(), (room.len() * 8) as u32, &mut needed) } < 0 {
+        if needed as usize <= room.len() * 8 {
+            return 0;
+        }
+        *room = vec![0; needed as usize / 8 + 16384];
+    }
+    let bytes = room.as_ptr().cast::<u8>();
+    // SAFETY: inside the entries the system wrote (`yotikz_gpu::cores` `Look::now` has their layout;
+    // a thread's state is at +0x44: 1 ready, 2 running, 3 standby, 7 ready on its processor).
+    let u32_at = |at: usize| unsafe { bytes.add(at).cast::<u32>().read_unaligned() };
+    let (own, mut at, mut ready) = (std::process::id(), 0, 0);
+    loop {
+        if u32_at(at + 0x50) == own {
+            for t in (0..u32_at(at + 4) as usize).map(|i| at + 0x100 + i * 0x50) {
+                match u32_at(t + 0x44) {
+                    2 => ids.push(u32_at(t + 0x30)),
+                    1 | 3 | 7 => ready += 1,
+                    _ => {}
+                }
+            }
+            return ready;
+        }
+        match u32_at(at) {
+            0 => return 0,
+            next => at += next as usize,
+        }
+    }
+}
+
+/// The sampler of the threads on a processor (`YOTIKZ_SAMPLE_RUNNING=1`).
+fn run_running(path: &Path) {
+    let above = |yes: bool| {
+        // SAFETY: this thread's own priority.
+        unsafe { SetThreadPriority(GetCurrentThread(), if yes { THREAD_PRIORITY_TIME_CRITICAL } else { THREAD_PRIORITY_NORMAL }) };
+    };
     // SAFETY: a plain query.
     let me = unsafe { GetCurrentThreadId() };
-    let mut s = Sampler {
-        names: Vec::new(),
-        threads: HashMap::new(),
-        counts: HashMap::new(),
-        symbols: HashMap::new(),
-        symbols_ready: false,
-        rounds: 0,
-        began: Instant::now(),
-    };
+    let mut s = Sampler::new();
+    let mut listed = Instant::now() - Duration::from_secs(2);
+    let mut written = Instant::now();
+    let (mut room, mut ids) = (Vec::new(), Vec::with_capacity(256));
+    let mut found: Vec<(usize, u64)> = Vec::with_capacity(256);
+    let (mut rounds, mut ready) = (0u64, 0u64);
+    above(true);
+    loop {
+        if listed.elapsed() >= Duration::from_secs(1) {
+            s.list(me);
+            listed = Instant::now();
+        }
+        found.clear();
+        ready += on_a_processor(&mut room, &mut ids);
+        for w in ids.iter().filter_map(|id| s.threads.get(id)) {
+            // SAFETY: a handle of ours with the rights asked; the thread is resumed right after
+            // its context is read, and nothing is allocated or locked meanwhile.
+            unsafe {
+                if SuspendThread(w.handle) == u32::MAX {
+                    continue;
+                }
+                let mut context: CONTEXT = std::mem::zeroed();
+                context.ContextFlags = CONTEXT_CONTROL_AMD64;
+                let read = GetThreadContext(w.handle, &mut context);
+                ResumeThread(w.handle);
+                if read != 0 {
+                    found.push((w.row, context.Rip));
+                }
+            }
+        }
+        for &at in &found {
+            *s.counts.entry(at).or_default() += 1;
+        }
+        rounds += 1;
+        if written.elapsed() >= Duration::from_secs(20) {
+            above(false);
+            s.symbols_now();
+            let mut text = format!("## {:.0} s, {rounds} rounds, {ready} ready\n", s.began.elapsed().as_secs_f64());
+            for ((row, rip), n) in std::mem::take(&mut s.counts) {
+                let place = s.symbols.entry(rip).or_insert_with(|| symbol(rip));
+                let _ = writeln!(text, "{}\t{place}\t{n}\t0", s.names[row]);
+            }
+            let file = std::fs::OpenOptions::new().create(true).append(true).open(path.with_extension("running"));
+            let _ = file.and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes()));
+            (rounds, ready) = (0, 0);
+            written = Instant::now();
+            above(true);
+        }
+        std::thread::sleep(Duration::from_millis(3));
+    }
+}
+
+fn run(path: &Path) {
+    if std::env::var_os("YOTIKZ_SAMPLE_RUNNING").is_some_and(|v| v == "1") {
+        return run_running(path);
+    }
+    // SAFETY: a plain query.
+    let me = unsafe { GetCurrentThreadId() };
+    let mut s = Sampler::new();
     let mut listed = Instant::now() - Duration::from_secs(2);
     let mut written = Instant::now();
     let mut found: Vec<(usize, u64)> = Vec::with_capacity(1024);
@@ -127,6 +229,18 @@ fn run(path: &Path) {
 }
 
 impl Sampler {
+    fn new() -> Self {
+        Self {
+            names: Vec::new(),
+            threads: HashMap::new(),
+            counts: HashMap::new(),
+            symbols: HashMap::new(),
+            symbols_ready: false,
+            rounds: 0,
+            began: Instant::now(),
+        }
+    }
+
     /// Takes in the process's threads started since the last listing, and lets go of those
     /// that ended.
     fn list(&mut self, me: u32) {
@@ -171,8 +285,8 @@ impl Sampler {
         }
     }
 
-    /// The report, written to `path` (beside it first, then renamed).
-    fn write(&mut self, path: &Path) {
+    /// Has dbghelp ready to name places.
+    fn symbols_now(&mut self) {
         if !self.symbols_ready {
             // SAFETY: dbghelp for our own process, from this thread only.
             unsafe {
@@ -181,6 +295,11 @@ impl Sampler {
             }
             self.symbols_ready = true;
         }
+    }
+
+    /// The report, written to `path` (beside it first, then renamed).
+    fn write(&mut self, path: &Path) {
+        self.symbols_now();
         let rips: Vec<u64> =
             self.counts.keys().map(|&(_, rip)| rip).filter(|rip| !self.symbols.contains_key(rip)).collect();
         for rip in rips {
@@ -332,5 +451,53 @@ pub fn symbol(rip: u64) -> String {
             return format!("{module_name}!{name}");
         }
         format!("{module_name}+{:#x}", rip - module as u64)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
+    /// More threads that work than there are processors: each round finds about as many of them as
+    /// there are processors, the rest ready, and one that sleeps never.
+    #[test]
+    #[ignore = "fills every processor for a second, which other tests' times would feel"]
+    fn the_threads_on_a_processor_are_found() {
+        let stop = Arc::new(AtomicBool::new(false));
+        let n = std::thread::available_parallelism().unwrap().get() + 4;
+        let ids: Arc<Vec<AtomicU32>> = Arc::new((0..=n).map(|_| AtomicU32::new(0)).collect());
+        let threads: Vec<_> = (0..=n)
+            .map(|i| {
+                let (stop, ids) = (stop.clone(), ids.clone());
+                std::thread::spawn(move || {
+                    // SAFETY: a plain query.
+                    ids[i].store(unsafe { GetCurrentThreadId() }, Ordering::SeqCst);
+                    while !stop.load(Ordering::Relaxed) {
+                        if i == n { std::thread::sleep(Duration::from_millis(400)) } else { std::hint::spin_loop() }
+                    }
+                })
+            })
+            .collect();
+        std::thread::sleep(Duration::from_millis(200));
+        // SAFETY: this thread's own priority.
+        unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL) };
+        let (mut room, mut on, mut working, mut asleep, mut ready) = (Vec::new(), Vec::new(), 0usize, 0usize, 0u64);
+        let (rounds, began) = (100, Instant::now());
+        for _ in 0..rounds {
+            ready += on_a_processor(&mut room, &mut on);
+            for (i, id) in ids.iter().enumerate() {
+                let found = usize::from(on.contains(&id.load(Ordering::SeqCst)));
+                if i == n { asleep += found } else { working += found }
+            }
+            std::thread::sleep(Duration::from_millis(3));
+        }
+        let took = began.elapsed().as_secs_f64() * 1000.0 / f64::from(rounds) - 3.0;
+        stop.store(true, Ordering::Relaxed);
+        threads.into_iter().for_each(|t| t.join().unwrap());
+        let mean = working as f64 / f64::from(rounds);
+        println!("{n} at work: {mean:.1} on a processor, {:.1} ready, the sleeper {asleep}; a round {took:.2} ms", ready as f64 / f64::from(rounds));
+        assert!(mean > (n - 4) as f64 * 0.5 && ready > 0 && asleep <= 2);
     }
 }

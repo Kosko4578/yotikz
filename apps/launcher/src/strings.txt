@@ -246,21 +246,6 @@ ja チェック
 ko 점검
 zh 检查
 
-= Multiplayer
-fr Multijoueur
-de Mehrspieler
-es Multijugador
-it Multigiocatore
-pt Multijogador
-pl Tryb wieloosobowy
-ru Мультиплеер
-uk Мультиплеєр
-tr Çok oyunculu
-nl Multiplayer
-ja マルチプレイ
-ko 멀티플레이
-zh 多人游戏
-
 = Report an issue
 fr Signaler un problème
 de Problem melden
@@ -2506,37 +2491,7 @@ ja 支援する
 ko 후원하기
 zh 支持我们
 
-# --- Multiplayer, report, about -----------------------------------------------------------------
-
-= Not installed
-fr Non installé
-de Nicht installiert
-es No instalado
-it Non installato
-pt Não instalado
-pl Nie zainstalowano
-ru Не установлен
-uk Не встановлено
-tr Kurulu değil
-nl Niet geïnstalleerd
-ja 未インストール
-ko 설치 안 됨
-zh 未安装
-
-= Open its page
-fr Ouvrir sa page
-de Seite öffnen
-es Abrir su página
-it Apri la sua pagina
-pt Abrir a página
-pl Otwórz stronę
-ru Открыть страницу
-uk Відкрити сторінку
-tr Sayfasını aç
-nl Pagina openen
-ja ページを開く
-ko 페이지 열기
-zh 打开其页面
+# --- Report, about -----------------------------------------------------------------
 
 = Something went wrong? Tell us on GitHub, with what we need to fix it.
 fr Un souci ? Dites-le-nous sur GitHub, avec ce qu'il faut pour le corriger.
@@ -3652,22 +3607,7 @@ ja AMD FidelityFX 2.4.0 (あらゆるカードでの FSR アップスケーリ�
 ko AMD FidelityFX 2.4.0 (모든 카드에서 FSR 업스케일링과 프레임 생성)
 zh AMD FidelityFX 2.4.0（任何显卡均可用的 FSR 超分辨率与帧生成）
 
-# --- Multiplayer: mods ----------------------------------------------------------------------------
-
-= Installed
-fr Installé
-de Installiert
-es Instalado
-it Installato
-pt Instalado
-pl Zainstalowano
-ru Установлен
-uk Встановлено
-tr Kurulu
-nl Geïnstalleerd
-ja インストール済み
-ko 설치됨
-zh 已安装
+# --- Mods ----------------------------------------------------------------------------
 
 = Open mods folder
 fr Ouvrir le dossier mods
@@ -3683,21 +3623,6 @@ nl Map mods openen
 ja mods フォルダーを開く
 ko mods 폴더 열기
 zh 打开 mods 文件夹
-
-= Edit its settings
-fr Modifier ses réglages
-de Einstellungen
-es Editar sus ajustes
-it Impostazioni
-pt Configurações
-pl Edytuj ustawienia
-ru Настройки
-uk Налаштування
-tr Ayarlarını düzenle
-nl Instellingen
-ja 設定を編集
-ko 설정 편집
-zh 编辑其设置
 
 = The graphics card was reset during the game: the next start is without frame generation, once.
 fr La carte graphique a été réinitialisée pendant la partie : le prochain lancement se fera sans génération d'images, une fois.
@@ -4418,21 +4343,6 @@ nl {0} kon niet worden gewijzigd: draait het spel?
 ja {0} を変更できませんでした。ゲームが起動中ではありませんか？
 ko {0}을(를) 바꿀 수 없었습니다. 게임이 실행 중인가요?
 zh 无法更改 {0}：游戏是否正在运行？
-
-= A community multiplayer project (GPL-3.0) with its own team and servers: put its revived.dll in the mods (from its page), then set the server and your name in its settings.
-fr Un projet multijoueur communautaire (GPL-3.0), avec sa propre équipe et ses serveurs : mettez son revived.dll dans les mods (depuis sa page), puis réglez le serveur et votre nom dans ses réglages.
-de Ein Community-Mehrspielerprojekt (GPL-3.0) mit eigenem Team und eigenen Servern: Legen Sie seine revived.dll zu den Mods (von seiner Seite) und stellen Sie dann Server und Namen in seinen Einstellungen ein.
-es Un proyecto multijugador de la comunidad (GPL-3.0) con su propio equipo y servidores: pon su revived.dll en los mods (desde su página) y luego ajusta el servidor y tu nombre en sus ajustes.
-it Un progetto multigiocatore della community (GPL-3.0) con il suo team e i suoi server: metti il suo revived.dll tra le mod (dalla sua pagina), poi imposta server e nome nelle sue impostazioni.
-pt Um projeto multijogador da comunidade (GPL-3.0) com equipe e servidores próprios: coloque o revived.dll nos mods (pela página dele) e depois defina o servidor e seu nome nas configurações dele.
-pl Społecznościowy projekt wieloosobowy (GPL-3.0) z własnym zespołem i serwerami: włóż jego revived.dll do modów (z jego strony), a potem ustaw serwer i swoją nazwę w jego ustawieniach.
-ru Сообщественный мультиплеерный проект (GPL-3.0) со своей командой и серверами: положите его revived.dll в моды (с его страницы), затем укажите сервер и своё имя в его настройках.
-uk Спільнотний мультиплеєрний проєкт (GPL-3.0) із власною командою та серверами: покладіть його revived.dll у моди (з його сторінки), потім укажіть сервер і своє ім'я в його налаштуваннях.
-tr Kendi ekibi ve sunucuları olan bir topluluk çok oyunculu projesi (GPL-3.0): revived.dll dosyasını (sayfasından) modlara koyun, sonra ayarlarında sunucuyu ve adınızı girin.
-nl Een multiplayerproject van de community (GPL-3.0) met een eigen team en servers: zet de revived.dll bij de mods (van de pagina), en stel daarna de server en je naam in bij de instellingen.
-ja 独自のチームとサーバーを持つコミュニティのマルチプレイヤープロジェクト（GPL-3.0）です。ページから入手した revived.dll を MOD に入れ、設定でサーバーと名前を指定してください。
-ko 자체 팀과 서버를 갖춘 커뮤니티 멀티플레이 프로젝트(GPL-3.0)입니다. 페이지에서 받은 revived.dll을 모드에 넣은 뒤 설정에서 서버와 이름을 지정하세요.
-zh 一个拥有自己团队和服务器的社区多人项目（GPL-3.0）：把（从其页面获取的）revived.dll 放进模组，然后在其设置中填写服务器和你的名字。
 
 = Browse mods
 fr Parcourir les mods

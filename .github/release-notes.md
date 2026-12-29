@@ -1,19 +1,29 @@
 <p align="center"><img src="https://raw.githubusercontent.com/Kosko4578/yotikz/main/.github/logo.png" alt="Yotikz" width="110"></p>
 
-**v4.6: finer textures and shadows. Everything of v4.5.9 is in it.**
+**v4.6.1: less work for the processor, and a simpler Mods tab. Everything of v4.6 is in it.**
 
 **Download** `yotikz-<version>-windows-x64.zip`, unpack it anywhere, start `Yotikz.exe` and
 press PLAY. You need your own copy of the game. The first start prepares the game's shaders
 (15 to 30 minutes, the progress at the top of the screen); later starts take under a minute.
 
-**Updating:** open the launcher's **Update** tab and click **Update to 4.6**.
+**Updating:** open the launcher's **Update** tab and click **Update to 4.6.1**.
 
 - From v4.2 or newer, the update goes into the same folder: nothing else to do.
 - From v4.1.1 or older, the old launcher puts it into a new folder beside the old one: answer **Yes**
   when it offers to bring everything over. The earlier version is then deleted, once your saves have
   been read again in the new one. Make your desktop shortcut again, this once.
 
-## New in v4.6
+## New in v4.6.1
+
+- **Less work for the processor with frame generation off (NVIDIA cards):** a thread of NVIDIA's library that times
+  generated frames kept spinning with none to time. It took up to a whole logical processor in the menu and about 0.4 in
+  town (Ryzen 5 7600X), and now next to nothing. A small help where the processor is the limit; where the graphics card
+  is, expect the same frame rate. With frame generation on, nothing changes.
+- **A simpler Mods tab:** the multiplayer card is gone, only mods are left.
+
+Nothing is prepared again after updating from v4.4 or newer.
+
+# From v4.6
 
 - **Finer textures:** posters, signs and other decorations at their full size, where they were at half, and more detail in
   the textures loaded around you, on vehicles and on weapons. These are settings the game keeps for the larger console.

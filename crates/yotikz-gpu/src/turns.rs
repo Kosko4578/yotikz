@@ -276,7 +276,8 @@ pub(crate) fn presented(micros: u32) {
     if turns.is_empty() {
         NOW.store(*always, Relaxed);
         crate::boost::process(on(Way::CardAhead), on(Way::CoresAhead));
-        crate::driverthreads::quiet(on(Way::Quiet));
+        // With no frames generated it has nothing to time, and spins all the same.
+        crate::driverthreads::quiet(on(Way::Quiet) || !crate::streamline::generating());
         return;
     }
     let frame = FRAMES.fetch_add(1, Relaxed);
