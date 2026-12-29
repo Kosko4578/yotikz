@@ -302,7 +302,7 @@ impl Sparse {
         let host = crate::host::host()?;
         let kind = match self.class {
             Class::Geometry => crate::heaps::Kind::Chunks,
-            Class::Positions | Class::Structures => crate::heaps::Kind::Card,
+            Class::Positions | Class::Structures => crate::heaps::Kind::Structures,
         };
         let mut r = registry();
         let Registry { buffers, to_map, .. } = &mut *r;

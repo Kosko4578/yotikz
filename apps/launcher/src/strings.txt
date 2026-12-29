@@ -2491,20 +2491,20 @@ zh 此电脑内存为 {0} GB：游戏需要 16 GB。请关闭其他程序。
 
 # --- The support button, on every page -----------------------------------------------------------
 
-= Support me on Ko-fi
-fr Soutenez-moi sur Ko-fi
-de Unterstütze mich auf Ko-fi
-es Apóyame en Ko-fi
-it Sostienimi su Ko-fi
-pt Apoie-me no Ko-fi
-pl Wesprzyj mnie na Ko-fi
-ru Поддержите меня на Ko-fi
-uk Підтримайте мене на Ko-fi
-tr Ko-fi'de bana destek ol
-nl Steun mij op Ko-fi
-ja Ko-fi で支援する
-ko Ko-fi에서 후원하기
-zh 在 Ko-fi 上支持我
+= Support us
+fr Soutenez-nous
+de Unterstütze uns
+es Apóyanos
+it Sostienici
+pt Apoie-nos
+pl Wesprzyj nas
+ru Поддержите нас
+uk Підтримайте нас
+tr Bize destek ol
+nl Steun ons
+ja 支援する
+ko 후원하기
+zh 支持我们
 
 # --- Multiplayer, report, about -----------------------------------------------------------------
 

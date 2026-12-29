@@ -19,7 +19,13 @@ comes with its own launcher: unpack it, start it, press PLAY.
 **This repository contains no game files, code or assets.** You need your own copy of the
 game. Yotikz is not affiliated with or endorsed by the game's developer or publisher.
 
-## What's new in v4.5.8
+## What's new in v4.5.9
+
+- **8 GB cards: memory goes back to the card sooner.** Scenery, shadow and reflection data lie in small blocks, which
+  empty and go back more easily. The picture is the same.
+- **A limit on the disk:** the game data kept unpacked stops at 20 GB, not 256.
+
+## What was new in v4.5.8
 
 - **Sharp roads when the processor is full:** late textures are now loaded at the game's own priority, not after all of
   its threads. The picture is the same.
@@ -451,7 +457,7 @@ view draws more, so it costs the card more than a 16:9 one of the same height.
 ## Playing
 
 1. Download the latest zip from [Releases](https://github.com/Kosko4578/yotikz/releases/latest)
-   and unpack it anywhere, on an SSD with about 10 GB free for the caches.
+   and unpack it anywhere, on an SSD with about 25 GB free for the caches.
 2. Start `Yotikz.exe`. It looks for the game, reads your PC and asks two questions: whether
    to download DLSS, Streamline and FSR, and whether to write the NVIDIA driver setting.
 3. Press **PLAY**.

@@ -15,7 +15,7 @@
 //! starts, its lengths, the decoded bytes' CRC-32, the record's own CRC-32),
 //! written after the data record. Both start with the store's identity: a
 //! magic and the BLAKE3 of the store's format, the BCPack decoder's source
-//! and tables, and this module's sources; another identity empties both.
+//! and tables; another identity empties both.
 //! At the start the index is read whole: a record whose CRC fails or that
 //! points past the data is ignored, a torn record at the end and data no
 //! record names (a run killed while writing) are cut off. A hit reads the
@@ -25,7 +25,7 @@
 //! Entries are written by one thread from a queue of at most 256 MiB of
 //! decoded bytes; a result that does not fit is not stored (counted). The
 //! store stops taking entries at `YOTIKZ_DSTORAGE_CACHE_GB` of data
-//! (256 by default).
+//! (20 by default: a long player's holds 8); what is stored stays served.
 
 use std::collections::{HashMap, VecDeque};
 use std::fs::OpenOptions;
@@ -57,7 +57,7 @@ const RECORD_MAGIC: u32 = u32::from_le_bytes(*b"LDSR");
 const RECORD_HEAD: usize = 4 + 4 + KEY;
 /// Decoded bytes waiting for the writer.
 const QUEUE_BYTES: u64 = 256 << 20;
-const DEFAULT_CAP_GB: u64 = 256;
+const DEFAULT_CAP_GB: u64 = 20;
 
 const FILE_SHARE_READ: u32 = 1;
 const FILE_SHARE_WRITE: u32 = 2;

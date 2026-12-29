@@ -79,7 +79,8 @@ const MOST: u64 = 32 << 20;
 /// a gigabyte free), and the PC's are the RAM the title runs short of.
 fn heap_size(kind: Kind) -> u64 {
     match kind {
-        Kind::Card | Kind::Chunks => card_heap(),
+        Kind::Card => card_heap(),
+        Kind::Chunks | Kind::Structures => pieces_heap(),
         Kind::Copies => 64 << 20,
         Kind::Upload | Kind::ReadBack | Kind::Shared => MOST,
     }
@@ -96,7 +97,23 @@ fn card_heap() -> u64 {
 }
 
 fn card_heap_of(budget: u64) -> u64 {
-    if budget < SMALL_CARD { 64 << 20 } else { 128 << 20 }
+    if budget < SMALL_CARD { MOST } else { 128 << 20 }
+}
+
+/// The heaps of the pieces of reserved buffers ([`Kind::Chunks`], [`Kind::Structures`]), all of a few MB and kept as
+/// long as the world around needs them: on a small card two of geometry's to a heap. A heap goes back only when its
+/// last piece does, and one of 64 MiB holds sixteen: 250 to 290 MB of geometry's stood free, and 270 to 400 of the
+/// frame's, on a card 0.4 GB past its budget (an RTX 5060, 42 minutes of v4.5.8, 2026-12-29).
+fn pieces_heap() -> u64 {
+    if card_heap() == MOST { 8 << 20 } else { card_heap() }
+}
+
+/// How many empty heaps of `kind` stand ready for the next pieces: as many bytes of small ones as of a large one.
+fn ready(kind: Kind) -> usize {
+    match kind {
+        Kind::Chunks | Kind::Structures => (MOST / heap_size(kind)).max(1) as usize,
+        _ => 1,
+    }
 }
 
 /// A budget of a card short of memory. An RTX 5060 (v4.5.2, 2026-12-26) had
@@ -130,15 +147,19 @@ pub(crate) enum Kind {
     /// 580 MB of holes no chunk went into, on a card past its budget (an RTX
     /// 5060, two hours, 2026-12-27).
     Chunks = 5,
+    /// The card's memory, for the chunks of ray tracing's reserved buffers
+    /// (`crate::sparse`): apart from [`Kind::Card`]'s, which they outlive.
+    Structures = 6,
 }
 
-const KINDS: [Kind; 6] = [Kind::Card, Kind::Upload, Kind::ReadBack, Kind::Shared, Kind::Copies, Kind::Chunks];
+const KINDS: [Kind; 7] =
+    [Kind::Card, Kind::Upload, Kind::ReadBack, Kind::Shared, Kind::Copies, Kind::Chunks, Kind::Structures];
 
 impl Kind {
     /// Where its heaps lie, for `crate::hostmem`.
     fn place(self) -> crate::hostmem::Place {
         match self {
-            Kind::Card | Kind::Copies | Kind::Chunks => crate::hostmem::Place::Card,
+            Kind::Card | Kind::Copies | Kind::Chunks | Kind::Structures => crate::hostmem::Place::Card,
             Kind::Upload | Kind::ReadBack | Kind::Shared => crate::hostmem::Place::Pc,
         }
     }
@@ -172,7 +193,8 @@ struct Pool {
 // SAFETY: D3D12 heaps are free-threaded.
 unsafe impl Send for Pool {}
 
-static POOLS: Mutex<[Pool; 6]> = Mutex::new([
+static POOLS: Mutex<[Pool; 7]> = Mutex::new([
+    Pool { heaps: Vec::new(), refused: false },
     Pool { heaps: Vec::new(), refused: false },
     Pool { heaps: Vec::new(), refused: false },
     Pool { heaps: Vec::new(), refused: false },
@@ -185,7 +207,7 @@ static POOLS: Mutex<[Pool; 6]> = Mutex::new([
 /// private data), heaps released.
 static COUNT: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 
-fn pools() -> std::sync::MutexGuard<'static, [Pool; 6]> {
+fn pools() -> std::sync::MutexGuard<'static, [Pool; 7]> {
     POOLS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -226,7 +248,7 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
 /// One heap of a kind is made at a time: whoever else is short of room waits
 /// for it, and most cut their piece from it (module comment). Taken before
 /// [`POOLS`], never with it held.
-static MAKING: [Mutex<()>; 6] = [const { Mutex::new(()) }; 6];
+static MAKING: [Mutex<()>; 7] = [const { Mutex::new(()) }; 7];
 
 /// [`take`] from the heaps there are; `None` where none has room and one may
 /// be made, `Some(None)` where none can be.
@@ -275,7 +297,7 @@ fn make(device: &ID3D12Device, kind: Kind, size: u64) -> Option<ID3D12Heap> {
     let mut desc = D3D12_HEAP_DESC {
         SizeInBytes: size,
         Properties: match kind {
-            Kind::Card | Kind::Copies | Kind::Chunks => D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },
+            Kind::Card | Kind::Copies | Kind::Chunks | Kind::Structures => D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },
             Kind::Upload => D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_UPLOAD, ..Default::default() },
             Kind::ReadBack => D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_READBACK, ..Default::default() },
             Kind::Shared => D3D12_HEAP_PROPERTIES {
@@ -368,27 +390,35 @@ fn nudge() {
 }
 
 /// Whether the one empty the longest of `empty` empty heaps is released, empty for `since`: it goes after `late` beside
-/// another, and the last one too where the card's use is `past` its target and nothing needed it for [`LATE`].
-fn goes(empty: usize, since: Duration, late: Duration, past: bool) -> bool {
-    since >= if empty > 1 { late } else { LATE } && (empty > 1 || past)
+/// the `ready` that stand by ([`ready`]), and one of these too where the card's use is `past` its target and nothing
+/// needed it for [`LATE`].
+fn goes(empty: usize, ready: usize, since: Duration, late: Duration, past: bool) -> bool {
+    since >= if empty > ready { late } else { LATE } && (empty > ready || past && empty > 0)
 }
 
-/// The keeper's look at every kind in use: one with no empty heap gets one
-/// (on the card, while its budget has room for it), and of several empty ones
-/// the one empty the longest goes, past [`LATE`], or at once where the card's
-/// use is past its target ([`goes`]).
+/// The keeper's look at every kind in use: one with fewer empty heaps than
+/// stand ready ([`ready`]) gets them (on the card, while its budget has room),
+/// and of more empty ones those empty the longest go, past [`LATE`], or at once
+/// where the card's use is past its target ([`goes`]): one a look, or of the
+/// small ones as many as hold what two large ones do.
 fn keeper() {
     let Some(host) = crate::host::host() else { return };
     for kind in KINDS {
         let size = heap_size(kind);
+        let ready = ready(kind);
         let on_card = matches!(kind.place(), crate::hostmem::Place::Card);
         let wants = || {
             let pools = pools();
             let pool = &pools[kind as usize];
-            !pool.refused && pool.heaps.iter().flatten().next().is_some() && !pool.heaps.iter().flatten().any(Heap::empty)
+            !pool.refused
+                && pool.heaps.iter().flatten().next().is_some()
+                && pool.heaps.iter().flatten().filter(|h| h.empty()).count() < ready
         };
         // (Read-back buffers are few, and none is waited for in a frame.)
-        if kind != Kind::ReadBack && wants() && (!on_card || crate::cardmem::may_grow(size)) {
+        for _ in 0..ready {
+            if kind == Kind::ReadBack || !wants() || on_card && !crate::cardmem::may_grow(size) {
+                break;
+            }
             let _making = MAKING[kind as usize].lock().unwrap_or_else(|e| e.into_inner());
             if wants()
                 && let Some(heap) = make(&host.device, kind, size)
@@ -399,22 +429,23 @@ fn keeper() {
         }
         let past = on_card && !crate::cardmem::may_grow(0);
         let late = if past { Duration::ZERO } else { LATE };
-        let released = {
-            let mut pools = pools();
-            let pool = &mut pools[kind as usize];
-            let empty: Vec<(Instant, usize)> = pool
-                .heaps
-                .iter()
-                .enumerate()
-                .filter_map(|(i, h)| h.as_ref().filter(|h| h.empty()).map(|h| (h.emptied, i)))
-                .collect();
-            match empty.iter().min() {
-                Some(&(since, i)) if goes(empty.len(), since.elapsed(), late, past) => pool.heaps[i].take(),
-                _ => None,
-            }
-        };
-        // Dropped outside the lock: the host's release of the heap.
-        if let Some(h) = released {
+        for _ in 0..if ready > 1 { 2 * ready } else { 1 } {
+            let released = {
+                let mut pools = pools();
+                let pool = &mut pools[kind as usize];
+                let empty: Vec<(Instant, usize)> = pool
+                    .heaps
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, h)| h.as_ref().filter(|h| h.empty()).map(|h| (h.emptied, i)))
+                    .collect();
+                match empty.iter().min() {
+                    Some(&(since, i)) if goes(empty.len(), ready, since.elapsed(), late, past) => pool.heaps[i].take(),
+                    _ => None,
+                }
+            };
+            // Dropped outside the lock: the host's release of the heap.
+            let Some(h) = released else { break };
             crate::hostmem::heap_of_pieces_gone(kind.place(), h.size);
             COUNT[3].fetch_add(1, Ordering::Relaxed);
             let began = Instant::now();
@@ -631,10 +662,11 @@ pub(crate) fn tiles(device: &ID3D12Device, kind: Kind, pool: crate::hostmem::Poo
 }
 
 /// For the account's line: the free bytes of the card's heaps, of the frame's pieces ([`Kind::Card`]), of the
-/// copies ([`Kind::Copies`]) and of geometry's chunks ([`Kind::Chunks`]), each with what of them is in empty heaps.
-pub(crate) fn card_free() -> [[u64; 2]; 3] {
+/// copies ([`Kind::Copies`]), of geometry's chunks ([`Kind::Chunks`]) and of ray tracing's ([`Kind::Structures`]), each
+/// with what of them is in empty heaps.
+pub(crate) fn card_free() -> [[u64; 2]; 4] {
     let pools = pools();
-    [Kind::Card, Kind::Copies, Kind::Chunks].map(|k| {
+    [Kind::Card, Kind::Copies, Kind::Chunks, Kind::Structures].map(|k| {
         pools[k as usize].heaps.iter().flatten().fold([0, 0], |[free, empty], h| {
             [free + h.free_bytes, empty + if h.empty() { h.size } else { 0 }]
         })
@@ -662,11 +694,14 @@ mod spare_heaps {
     fn the_last_empty_heap_goes_only_where_the_card_is_past_its_target() {
         let s = Duration::from_secs;
         // Beside another: at its time, at once past the target.
-        assert!(goes(2, s(8), LATE, false) && !goes(2, s(7), LATE, false));
-        assert!(goes(2, s(0), Duration::ZERO, true));
+        assert!(goes(2, 1, s(8), LATE, false) && !goes(2, 1, s(7), LATE, false));
+        assert!(goes(2, 1, s(0), Duration::ZERO, true));
         // Alone: kept, but for a card past its target that did not need it for a while.
-        assert!(!goes(1, s(60), LATE, false));
-        assert!(goes(1, s(8), Duration::ZERO, true) && !goes(1, s(7), Duration::ZERO, true));
+        assert!(!goes(1, 1, s(60), LATE, false));
+        assert!(goes(1, 1, s(8), Duration::ZERO, true) && !goes(1, 1, s(7), Duration::ZERO, true));
+        // Several stand ready of the small ones; with none there is nothing to give.
+        assert!(!goes(4, 4, s(60), LATE, false) && goes(5, 4, s(8), LATE, false) && goes(4, 4, s(8), Duration::ZERO, true));
+        assert!(!goes(0, 4, s(60), Duration::ZERO, true));
     }
 
     #[test]
@@ -676,7 +711,7 @@ mod spare_heaps {
 
     #[test]
     fn a_small_cards_heaps_hold_the_largest_piece() {
-        assert_eq!((card_heap_of(7 << 30), card_heap_of(11 << 30)), (64 << 20, 128 << 20));
+        assert_eq!((card_heap_of(7 << 30), card_heap_of(11 << 30)), (32 << 20, 128 << 20));
         assert!(card_heap_of(0) >= MOST);
     }
 }

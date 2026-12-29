@@ -181,10 +181,11 @@ fn theme_button(h: i32) -> [i32; 4] {
     [SIDE - 58, h - 54, SIDE - 26, h - 22]
 }
 
-/// The button to [`SUPPORT`], in the top right corner of every page, above its heading. As wide as its longest label asks.
-fn support_button(w: i32) -> [i32; 4] {
+/// The button to [`SUPPORT`], in the top right corner of every page: large on the home page, which has the room, and
+/// above the automatic settings' button on the others. As wide as its longest label asks.
+fn support_button(w: i32, home: bool) -> [i32; 4] {
     let (_, x1) = content(w);
-    [x1 - 232, 10, x1, 42]
+    if home { [x1 - 260, 20, x1, 84] } else { [x1 - 210, 8, x1, 48] }
 }
 
 fn f(r: [i32; 4]) -> Rect {
@@ -405,7 +406,7 @@ pub(crate) fn targets(a: &App) -> Vec<(Hit, [i32; 4])> {
     t.extend(TABS.iter().enumerate().map(|(i, (v, _))| (Hit::Tab(*v), tab(i))));
     t.push((Hit::OpenLogs, logs_link(h)));
     t.push((Hit::Theme, theme_button(h)));
-    t.push((Hit::Link(SUPPORT), support_button(w)));
+    t.push((Hit::Link(SUPPORT), support_button(w, a.view == View::Home)));
     match a.view {
         View::Home => {
             let g = home(w, h);
@@ -949,7 +950,7 @@ const KOFI_BEAT_MS: f32 = 520.0;
 /// The button to [`SUPPORT`], the same on every page, as Ko-fi's own: its cup and the words on its blue. Under the
 /// pointer it lightens and grows a little, and the heart beats once.
 fn support(c: &mut Canvas, a: &App) {
-    let r = f(support_button(a.size.0));
+    let r = f(support_button(a.size.0, a.view == View::Home));
     let hot = a.hover == Some(Hit::Link(SUPPORT));
     let (since, _) = motion::changed(("support", 0), if hot { "hot" } else { "" }, false);
     let way = motion::ease_out(progress(since, 0.0, KOFI_HOT_MS));
@@ -957,19 +958,21 @@ fn support(c: &mut Canvas, a: &App) {
     let beat = if hot { (progress(since, 0.0, KOFI_BEAT_MS) * std::f32::consts::PI).sin() } else { 0.0 };
     let middle = ((r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0);
     c.moved(0.0, 0.0, 1.0 + 0.025 * lit, middle, |c| {
-        c.fill(r, intro::mix(KOFI, 0xFFFFFF, 0.18 * lit), 1.0, 10.0);
-        let label = t("Support me on Ko-fi");
-        let wide = c.text_width(label, 14.0, 600).min(r[2] - r[0] - 48.0);
+        let tall = r[3] - r[1];
+        let (cup, size, gap) = (tall * 0.38 + 14.0, tall * 0.17 + 10.0, 11.0);
+        c.fill(r, intro::mix(KOFI, 0xFFFFFF, 0.18 * lit), 1.0, tall * 0.27);
+        let label = t("Support us");
+        let wide = c.text_width(label, size, 700).min(r[2] - r[0] - cup - gap - 16.0);
         // The cup and the words together in the middle.
-        let x = (r[0] + r[2] - wide - 30.0) / 2.0;
-        kofi_cup(c, x + 11.0, middle.1, 1.0 + 0.22 * beat);
-        c.text(label, [x + 30.0, r[1], r[2] - 6.0, r[3]], 14.0, 600, KOFI_INK, 1.0, Align::Left);
+        let x = (r[0] + r[2] - wide - cup - gap) / 2.0;
+        kofi_cup(c, (x + cup / 2.0, middle.1), cup, 1.0 + 0.22 * beat);
+        c.text(label, [x + cup + gap, r[1], r[2] - 6.0, r[3]], size, 700, KOFI_INK, 1.0, Align::Left);
     });
 }
 
-/// Ko-fi's cup around `(x, y)`, 22 wide, its heart `heart` of its size: drawn over their button's, its curves in 20ths
+/// Ko-fi's cup around `(x, y)`, `wide` wide, its heart `heart` of its size: drawn over their button's, its curves in 20ths
 /// of that picture's dots.
-fn kofi_cup(c: &mut Canvas, x: f32, y: f32, heart: f32) {
+fn kofi_cup(c: &mut Canvas, (x, y): (f32, f32), wide: f32, heart: f32) {
     type Curve = [(f32, f32); 3];
     const CUP: ((f32, f32), [Curve; 6]) = (
         (380.0, 187.0),
@@ -1001,8 +1004,8 @@ fn kofi_cup(c: &mut Canvas, x: f32, y: f32, heart: f32) {
     );
     /// The picture's middle, and a dot here for one of its.
     const MIDDLE: (f32, f32) = (632.0, 477.0);
-    const SCALE: f32 = 0.0232;
-    let place = |p: (f32, f32)| (x + (p.0 - MIDDLE.0) * SCALE, y + (p.1 - MIDDLE.1) * SCALE);
+    let scale = wide / 948.0;
+    let place = |p: (f32, f32)| (x + (p.0 - MIDDLE.0) * scale, y + (p.1 - MIDDLE.1) * scale);
     let shape = |(start, curves): ((f32, f32), &[Curve]), grown: f32, about: (f32, f32)| -> Vec<(f32, f32)> {
         let mut from = start;
         let mut points = Vec::new();
@@ -1019,9 +1022,9 @@ fn kofi_cup(c: &mut Canvas, x: f32, y: f32, heart: f32) {
         points
     };
     let cup = shape((CUP.0, &CUP.1), 1.0, MIDDLE);
-    c.polygon(&cup, 0xFFFFFF, 1.0, 186.0 * SCALE);
+    c.polygon(&cup, 0xFFFFFF, 1.0, 186.0 * scale);
     c.polygon(&cup, 0xFFFFFF, 1.0, 0.0);
-    c.polygon(&cup, KOFI_INK, 1.0, 64.0 * SCALE);
+    c.polygon(&cup, KOFI_INK, 1.0, 64.0 * scale);
     c.polygon(&shape((HOLE.0, &HOLE.1), 1.0, MIDDLE), KOFI_INK, 1.0, 0.0);
     c.polygon(&shape((HEART.0, &HEART.1), heart, (558.0, 450.0)), KOFI_HEART, 1.0, 0.0);
 }
@@ -2144,10 +2147,12 @@ mod tests {
             assert!(g.rows.iter().all(|r| r[3] <= g.card[3]), "the card's rows in the card at {w}x{h}");
             let s = settings_page(w);
             assert!(inside(s.panel, w, h), "the settings panel in {w}x{h}");
-            let support = support_button(w);
-            assert!(inside(support, w, h) && support[0] >= SIDE && support[3] < CARDS_TOP - 8);
-            for r in [g.title, g.card, s.automatic, s.panel] {
-                assert!(apart(support, r), "{r:?} clear of the support button at {w}x{h}");
+            for (home, others) in [(true, [g.title, g.card]), (false, [s.automatic, s.panel])] {
+                let support = support_button(w, home);
+                assert!(inside(support, w, h) && support[0] >= SIDE && support[3] < CARDS_TOP - 8);
+                for r in others {
+                    assert!(apart(support, r), "{r:?} clear of the support button at {w}x{h}");
+                }
             }
             assert!(s.rows.iter().all(|r| r[3] <= s.panel[3] - 40), "the rows above the panel's note at {w}x{h}");
             for count in [0, 3, 40] {

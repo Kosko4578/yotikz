@@ -1,19 +1,30 @@
 <p align="center"><img src="https://raw.githubusercontent.com/Kosko4578/yotikz/main/.github/logo.png" alt="Yotikz" width="110"></p>
 
-**v4.5.8: roads stay sharp at speed when the processor is full. Everything of v4.5.7 is in it.**
+**v4.5.9: less of a small graphics card's memory stands empty. Everything of v4.5.8 is in it.**
 
 **Download** `yotikz-<version>-windows-x64.zip`, unpack it anywhere, start `Yotikz.exe` and
 press PLAY. You need your own copy of the game. The first start prepares the game's shaders
 (15 to 30 minutes, the progress at the top of the screen); later starts take under a minute.
 
-**Updating:** open the launcher's **Update** tab and click **Update to 4.5.8**.
+**Updating:** open the launcher's **Update** tab and click **Update to 4.5.9**.
 
 - From v4.2 or newer, the update goes into the same folder: nothing else to do.
 - From v4.1.1 or older, the old launcher puts it into a new folder beside the old one: answer **Yes**
   when it offers to bring everything over. The earlier version is then deleted, once your saves have
   been read again in the new one. Make your desktop shortcut again, this once.
 
-## New in v4.5.8
+## New in v4.5.9
+
+- **8 GB cards: memory goes back to the card sooner.** Scenery, shadow and reflection data lay in blocks of 64 MB, and a
+  block goes back only when all of it is empty. On an RTX 5060 after 40 minutes, 570 MB stood empty in them while the
+  card was over its limit. The blocks of scenery and of shadow and reflection data are now 8 MB. The picture is the same.
+- **A limit on the disk:** the game data kept unpacked for faster loading stops at 20 GB. The limit was 256 GB. What you
+  have stays in use.
+- **The Ko-fi button is easier to see.**
+
+Nothing is prepared again after updating from v4.4 or newer.
+
+# From v4.5.8
 
 - **Sharp roads when the processor is full:** the game runs its own threads two steps of priority above the normal one,
   and ours came after all of them, those of v4.5.7 for late textures too. In a busy town the processor is full, so
