@@ -73,6 +73,10 @@ mod brief {
     /// decoded-result store, and in what follows the bytes' landing ([`landing`]).
     static SPENT: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
 
+    /// The first three of [`COUNTS`] for the requests begun while late ones get no priority (a turn of
+    /// `yotikz_gpu::late_below`): how many, their wait in microseconds, those of over 100 ms.
+    static BELOW: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+
     thread_local! {
         /// When this worker began its request.
         static BEGAN: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
@@ -103,6 +107,11 @@ mod brief {
         COUNTS[2].fetch_add(us, Relaxed);
         COUNTS[3].fetch_max(us, Relaxed);
         COUNTS[4].fetch_add(u64::from(us > 100_000), Relaxed);
+        if yotikz_gpu::late_below() {
+            BELOW[0].fetch_add(1, Relaxed);
+            BELOW[1].fetch_add(us, Relaxed);
+            BELOW[2].fetch_add(u64::from(us > 100_000), Relaxed);
+        }
     }
     pub(crate) fn finished(request: &super::super::Request, _: Served) {
         COUNTS[0].fetch_add(1, Relaxed);
@@ -175,13 +184,31 @@ mod brief {
                 ms(d[3], d[5])
             );
         }
+        if !said.is_empty() {
+            use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessIoCounters, IO_COUNTERS};
+            static WROTE: AtomicU64 = AtomicU64::new(0);
+            // SAFETY: plain numbers, which the call fills.
+            let mut own: IO_COUNTERS = unsafe { std::mem::zeroed() };
+            // SAFETY: this process' own handle.
+            if unsafe { GetProcessIoCounters(GetCurrentProcess(), &mut own) } != 0 {
+                let was = WROTE.swap(own.WriteTransferCount, Relaxed);
+                said += &format!("; written by this program: {:.0} MB", own.WriteTransferCount.saturating_sub(was) as f64 / 1e6);
+            }
+        }
         said
     }
 
     /// The report's line (`yotikz_gpu::on_every_report`); nothing when
     /// nothing was read.
     pub(crate) fn report() {
-        let disks = disks();
+        let mut disks = disks();
+        let [below, below_waited, below_late] = BELOW.each_ref().map(|c| c.swap(0, Relaxed));
+        if below > 0 {
+            disks = format!(
+                "; {below} of them with late ones below the title: {:.1} ms on average, {below_late} over 100 ms{disks}",
+                below_waited as f64 / 1e3 / below as f64
+            );
+        }
         let [n, bytes, waited, longest, late, most] = COUNTS.each_ref().map(|c| c.swap(0, Relaxed));
         let [all, read, unpacked, stored, landed] = SPENT.each_ref().map(|c| c.swap(0, Relaxed) as f64 / 1e9);
         if n > 0 {

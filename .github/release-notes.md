@@ -1,19 +1,31 @@
 <p align="center"><img src="https://raw.githubusercontent.com/Kosko4578/yotikz/main/.github/logo.png" alt="Yotikz" width="110"></p>
 
-**v4.5.7: roads and other textures come much sooner while you drive fast. Everything of v4.5.6 is in it.**
+**v4.5.8: roads stay sharp at speed when the processor is full. Everything of v4.5.7 is in it.**
 
 **Download** `yotikz-<version>-windows-x64.zip`, unpack it anywhere, start `Yotikz.exe` and
 press PLAY. You need your own copy of the game. The first start prepares the game's shaders
 (15 to 30 minutes, the progress at the top of the screen); later starts take under a minute.
 
-**Updating:** open the launcher's **Update** tab and click **Update to 4.5.7**.
+**Updating:** open the launcher's **Update** tab and click **Update to 4.5.8**.
 
 - From v4.2 or newer, the update goes into the same folder: nothing else to do.
 - From v4.1.1 or older, the old launcher puts it into a new folder beside the old one: answer **Yes**
   when it offers to bring everything over. The earlier version is then deleted, once your saves have
   been read again in the new one. Make your desktop shortcut again, this once.
 
-## New in v4.5.7
+## New in v4.5.8
+
+- **Sharp roads when the processor is full:** the game runs its own threads two steps of priority above the normal one,
+  and ours came after all of them, those of v4.5.7 for late textures too. In a busy town the processor is full, so
+  roads stayed coarse. Four of our threads now bring what is late, at the game's own priority. Old and new by turns
+  within one drive (RTX 4060, Ryzen 5 7600X): a texture waited a third less for its turn, 27 thousandths of a second in
+  place of 41, with no change in the time of a frame that we could measure.
+- **The same picture.** `logs\play.log` now also says how much the game itself writes to the disk. If roads are still
+  coarse on your PC, send it to us.
+
+Nothing is prepared again after updating from v4.4 or newer.
+
+# From v4.5.7
 
 - **Roads and textures come sooner at speed:** Windows is slow at the way Yotikz read the game's files: on our disk,
   3,600 pieces of the usual size a second, against 6,000 read another way. Each thread that loads textures now has its

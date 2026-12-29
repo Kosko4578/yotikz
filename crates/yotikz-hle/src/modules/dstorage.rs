@@ -36,6 +36,7 @@ use yotikz_gpu::mips::Destination;
 mod stats;
 mod store;
 
+use windows_sys::Win32::System::Threading::{THREAD_PRIORITY_HIGHEST, THREAD_PRIORITY_NORMAL};
 use stats::{Phase, Served, Stamp};
 
 use super::xasync::{E_INVALIDARG, E_NOTIMPL, E_PENDING};
@@ -428,21 +429,26 @@ const COST: [u64; 3] = [100, 10, 1];
 /// The console's default staging buffer.
 const STAGING: u64 = 32 << 20;
 
-/// A request that has waited this long is late: two frames, a texture the picture shows coarse by now.
-const LATE: std::time::Duration = std::time::Duration::from_millis(60);
-/// How many late ones run beside the others at once: at the title's own priority, and with no place taken at the
-/// [`Turnstile`] (each has a worker more).
+/// A request that has waited this long is late: the picture shows its texture coarse from the next frame on.
+const LATE: std::time::Duration = std::time::Duration::from_millis(20);
+/// How many late ones run beside the others at once: at the title's own priority ([`title_priority`]), and with no place
+/// taken at the [`Turnstile`] (each has a worker more).
 ///
 /// Below the title's threads a worker gets what they leave, and on a drive they leave next to nothing: with 11.5 to
 /// 11.9 of 12 logical processors busy, inflating took five times its own time, by workers that kept their places
-/// meanwhile, and requests stood up to 1.9 s in the queue (a Ryzen 5 7600X, 2026-12-27). What they compute is little;
-/// all of them at that priority held the title's recording up ([`worker_priority`]), so two are.
-const LATE_MOST: usize = 2;
+/// meanwhile, and requests stood up to 1.9 s in the queue (a Ryzen 5 7600X, 2026-12-27). In v4.5.7 two ran at the
+/// normal priority, which is still two steps below the title's workers. Bursts of 2000 reads of 80 KB beside a processor
+/// full of threads at the title's priority took 210 to 290 ms so, and 151 to 159, what the disk gives, with four at that
+/// priority (`tests::bursts_beside_a_full_processor`, 2026-12-29).
+const LATE_MOST: usize = 4;
 
 struct Lanes {
     turnstile: Turnstile,
     /// Late requests running at the title's own priority.
     late: usize,
+    /// How long a request waits before it is late, and how many late ones run at once ([`LATE`], [`LATE_MOST`]).
+    late_after: std::time::Duration,
+    late_most: usize,
     lanes: HashMap<u64, Lane>,
     next_id: u64,
     /// Submission order over all queues.
@@ -512,6 +518,8 @@ fn scheduler() -> Option<&'static Scheduler> {
                 lanes: Mutex::new(Lanes {
                     turnstile: Turnstile::default(),
                     late: 0,
+                    late_after: LATE,
+                    late_most: LATE_MOST,
                     lanes: HashMap::new(),
                     next_id: 0,
                     next_seq: 0,
@@ -541,7 +549,7 @@ fn scheduler() -> Option<&'static Scheduler> {
             .filter(|&n| n > 0)
             .unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |n| (n.get() / 2).max(4)));
         scheduler.lock().turnstile.most = workers;
-        let started = (0..workers * 2 + LATE_MOST)
+        let started = (0..workers * 2 + if cfg!(test) { 16 } else { LATE_MOST })
             .filter(|&i| {
                 std::thread::Builder::new()
                     .name(format!("dstorage {i}"))
@@ -605,6 +613,17 @@ fn worker_priority() -> Option<i32> {
     }
 }
 
+/// The priority of the title's own workers and of what records its lists (`yotikz_gpu::boost`): two steps above the
+/// normal one. At the normal one, as up to v4.5.7, a storage worker came after all of them, its late requests and the
+/// layer's locks it held with it.
+fn title_priority() -> i32 {
+    #[cfg(test)]
+    if let Some(asked) = std::env::var("BURSTS_LATE").ok().and_then(|v| v.parse().ok()) {
+        return asked;
+    }
+    THREAD_PRIORITY_HIGHEST
+}
+
 /// A worker: runs the next read of the most deserving queue.
 fn work(scheduler: &'static Scheduler) {
     static PRIORITY: OnceLock<Option<i32>> = OnceLock::new();
@@ -616,9 +635,6 @@ fn work(scheduler: &'static Scheduler) {
         );
         priority
     });
-    if let Some(priority) = below {
-        yotikz_gpu::heavy::below(priority);
-    }
     let mut lanes = scheduler.lock();
     loop {
         let Some(mut job) = lanes.start() else {
@@ -628,8 +644,10 @@ fn work(scheduler: &'static Scheduler) {
         drop(lanes);
         stats::started(job.queued);
         OUT_OF_TURN.set(job.late);
-        if job.late && below.is_some() {
-            yotikz_gpu::heavy::below(windows_sys::Win32::System::Threading::THREAD_PRIORITY_NORMAL);
+        if let Some(below) = below {
+            let title = if yotikz_gpu::late_below() { THREAD_PRIORITY_NORMAL } else { title_priority() };
+            yotikz_gpu::heavy::own(title);
+            yotikz_gpu::heavy::below(if job.late { title } else { below });
         }
         let result = execute(&job.request, job.into.as_ref());
         // A read into a mip handle's transient buffer: its bytes are in
@@ -640,9 +658,6 @@ fn work(scheduler: &'static Scheduler) {
         // memory goes with it.
         if let Some(into) = job.into.take() {
             stats::landing(|| yotikz_gpu::mips::landed(into, result.is_ok()));
-        }
-        if let Some(priority) = below.filter(|_| job.late) {
-            yotikz_gpu::heavy::below(priority);
         }
         stats::finished(&job.request, *result.as_ref().unwrap_or(&Served::Failed));
         lanes = scheduler.lock();
@@ -666,7 +681,7 @@ impl Lanes {
     /// has room for it (or nothing else holds any). A late one ([`LATE`]) needs no place at the turnstile.
     fn start(&mut self) -> Option<Job> {
         let open = self.turnstile.open(yotikz_gpu::few_readers());
-        let may_be_late = self.late < LATE_MOST && !yotikz_gpu::late_below();
+        let may_be_late = self.late < self.late_most && !yotikz_gpu::late_below();
         if !open && !may_be_late {
             return None;
         }
@@ -678,7 +693,7 @@ impl Lanes {
             .min()?;
         let lane = self.lanes.get_mut(&id)?;
         let (_, request, queued, _) = lane.reads.front()?;
-        let late = may_be_late && queued.age() >= LATE;
+        let late = may_be_late && queued.age() >= self.late_after;
         if !open && !late {
             return None;
         }
@@ -1532,6 +1547,125 @@ mod tests {
         t.end();
         assert_eq!((t.computing, t.running), (0, 0));
         assert!(t.open(true));
+    }
+
+    /// How long bursts of 2000 packed reads take beside a title that fills the processor, by how late ones are treated, and
+    /// what they take from it. A measure: `--ignored --nocapture --test-threads=1`.
+    #[test]
+    #[ignore = "a measure of a minute on the disk and the whole processor"]
+    fn bursts_beside_a_full_processor() {
+        use std::os::windows::fs::OpenOptionsExt;
+        use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+        use std::time::{Duration, Instant};
+        const PIECE: usize = 128 << 10;
+        const READS: usize = 2_000;
+        let mut state = 7u64;
+        let mut bytes = Vec::new();
+        let mut packed = Vec::new();
+        for _ in 0..READS {
+            // Three bytes in five by chance: about 80 KB of 128, as the title's.
+            let piece: Vec<u8> = (0..PIECE)
+                .map(|b| {
+                    state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                    if b % 5 < 3 { (state >> 33) as u8 } else { 0 }
+                })
+                .collect();
+            let mut out = vec![0u8; PIECE * 2];
+            let n = libdeflater::Compressor::new(libdeflater::CompressionLvl::fastest()).zlib_compress(&piece, &mut out).unwrap();
+            bytes.resize(bytes.len().next_multiple_of(4096), 0);
+            packed.push((bytes.len(), n));
+            bytes.extend(&out[..n]);
+        }
+        let path = std::env::temp_dir().join(format!("yotikz-bursts-{}.bin", std::process::id()));
+        std::fs::write(&path, &bytes).unwrap();
+        drop(bytes);
+        let stop = AtomicBool::new(false);
+        let work = AtomicU64::new(0);
+        let scheduler = scheduler().unwrap();
+        let mut landed = vec![0u8; PIECE * READS];
+        std::thread::scope(|s| {
+            // (More threads than processors, that never give theirs up.)
+            for _ in 0..std::thread::available_parallelism().unwrap().get() * 3 / 2 {
+                s.spawn(|| {
+                    use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority};
+                    let above: i32 = std::env::var("BURSTS_ABOVE").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+                    // SAFETY: this thread's own handle.
+                    unsafe { SetThreadPriority(GetCurrentThread(), above) };
+                    while !stop.load(Relaxed) {
+                        let began = Instant::now();
+                        let mut x = 1u64;
+                        while began.elapsed() < Duration::from_micros(700) {
+                            for _ in 0..500 {
+                                x = std::hint::black_box(x.wrapping_mul(31) + 7);
+                            }
+                            work.fetch_add(1, Relaxed);
+                        }
+                        // (A title's thread waits now and then: about a twentieth of the processor is left.)
+                        std::thread::sleep(Duration::from_micros(100));
+                    }
+                });
+            }
+            for (most, after) in [(0, 60), (2, 60), (4, 20), (8, 20), (4, 20)] {
+                {
+                    let mut lanes = scheduler.lock();
+                    (lanes.late_most, lanes.late_after) = (most, Duration::from_millis(after));
+                }
+                let mut times = Vec::new();
+                let mut quiet = 0.0;
+                let mut busy = 0.0;
+                for _ in 0..3 {
+                    let (w, t) = (work.load(Relaxed), Instant::now());
+                    std::thread::sleep(Duration::from_millis(200));
+                    quiet += (work.load(Relaxed) - w) as f64 / t.elapsed().as_secs_f64();
+                    // Opened past Windows' cache once, which empties it of the file.
+                    drop(std::fs::OpenOptions::new().read(true).custom_flags(0x2000_0000).open(&path).unwrap());
+                    let file = std::fs::OpenOptions::new().read(true).custom_flags(0x4000_0000).open(&path).unwrap();
+                    let file: *const Instance<File> = Instance::create(Object::new("test file", &FILE_VTABLE), File::new(file, None)).cast();
+                    let desc = QueueDesc { source_type: 0, capacity: 4000, priority: 0, name: std::ptr::null(), unknown: 1 };
+                    let mut this: *mut c_void = std::ptr::null_mut();
+                    assert_eq!(create_queue(std::ptr::null(), &desc, std::ptr::null(), &mut this), S_OK);
+                    let this: QueueRef = this.cast();
+                    let (w, t) = (work.load(Relaxed), Instant::now());
+                    for (r, &(offset, size)) in packed.iter().enumerate() {
+                        let request = Request {
+                            options: ZLIB,
+                            destination: landed[r * PIECE..].as_mut_ptr().cast(),
+                            _page_offset: 0,
+                            destination_size: PIECE as u32,
+                            source: file.cast(),
+                            offset: offset as u64,
+                            source_size: size as u32,
+                            intermediate_size: 0,
+                            tag: 0,
+                            name: std::ptr::null(),
+                        };
+                        queue(this, Command::Read(request, Some(Destination::Title)));
+                    }
+                    submit(this);
+                    // SAFETY: our queue.
+                    let id = unsafe { &*this }.state.id;
+                    loop {
+                        let lanes = super::scheduler().unwrap().lock();
+                        let lane = &lanes.lanes[&id];
+                        assert!(lane.failures.is_empty(), "a read failed");
+                        if lane.reads.is_empty() && lane.running.is_empty() {
+                            break;
+                        }
+                        drop(lanes);
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                    let took = t.elapsed().as_secs_f64();
+                    busy += (work.load(Relaxed) - w) as f64 / took;
+                    times.push((took * 1e3) as u32);
+                    close(this);
+                    release::<File>(file.cast_mut().cast());
+                }
+                times.sort_unstable();
+                println!("{most:2} late at once, after {after:2} ms: bursts of {READS} in {times:?} ms; the title's work {:.1} % of what it does alone", 100.0 * busy / quiet);
+            }
+            stop.store(true, Relaxed);
+        });
+        let _ = std::fs::remove_file(&path);
     }
 
     /// Three queues at once, of the three priorities, each full of reads of a file, plain and packed: every byte comes,

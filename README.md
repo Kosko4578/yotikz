@@ -19,7 +19,12 @@ comes with its own launcher: unpack it, start it, press PLAY.
 **This repository contains no game files, code or assets.** You need your own copy of the
 game. Yotikz is not affiliated with or endorsed by the game's developer or publisher.
 
-## What's new in v4.5.7
+## What's new in v4.5.8
+
+- **Sharp roads when the processor is full:** late textures are now loaded at the game's own priority, not after all of
+  its threads. The picture is the same.
+
+## What was new in v4.5.7
 
 - **Roads and textures come sooner while you drive fast:** Yotikz reads the game's files in a way Windows is quicker at,
   and textures that are late go first. The picture is the same.
