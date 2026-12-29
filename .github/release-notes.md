@@ -1,19 +1,33 @@
 <p align="center"><img src="https://raw.githubusercontent.com/Kosko4578/yotikz/main/.github/logo.png" alt="Yotikz" width="110"></p>
 
-**v4.5.6: a full graphics card gets its memory back, and textures come sooner. Everything of v4.5.5 is in it.**
+**v4.5.7: roads and other textures come much sooner while you drive fast. Everything of v4.5.6 is in it.**
 
 **Download** `yotikz-<version>-windows-x64.zip`, unpack it anywhere, start `Yotikz.exe` and
 press PLAY. You need your own copy of the game. The first start prepares the game's shaders
 (15 to 30 minutes, the progress at the top of the screen); later starts take under a minute.
 
-**Updating:** open the launcher's **Update** tab and click **Update to 4.5.6**.
+**Updating:** open the launcher's **Update** tab and click **Update to 4.5.7**.
 
 - From v4.2 or newer, the update goes into the same folder: nothing else to do.
 - From v4.1.1 or older, the old launcher puts it into a new folder beside the old one: answer **Yes**
   when it offers to bring everything over. The earlier version is then deleted, once your saves have
   been read again in the new one. Make your desktop shortcut again, this once.
 
-## New in v4.5.6
+## New in v4.5.7
+
+- **Roads and textures come sooner at speed:** Windows is slow at the way Yotikz read the game's files: on our disk,
+  3,600 pieces of the usual size a second, against 6,000 read another way. Each thread that loads textures now has its
+  own access to the files. On a fast drive through town (RTX 4060, Ryzen 5 7600X, NVMe disk; one drive each, not the
+  same road), a texture waited half as long for its turn as with v4.5.6.
+- **Late textures go first:** while you drive the processor is full, and the threads that load textures got what was
+  left. Two of them now take care of what is late, at the game's own priority: no cost in frames that we could measure.
+- **Support the project:** the launcher has a Ko-fi button, for those who would like to. Everything stays free.
+- **The same picture.** A road can still arrive late when the disk itself slows down, which we saw at the end of one
+  drive and cannot explain yet. `logs\play.log` now says what the disk was doing for the whole PC.
+
+Nothing is prepared again after updating from v4.4 or newer.
+
+# From v4.5.6
 
 - **A full graphics card gets its memory back:** when the card is full, Yotikz empties blocks of memory to give them
   back. New textures were put into those blocks at once, so hardly any was given back: up to 0.9 GB lay in holes,

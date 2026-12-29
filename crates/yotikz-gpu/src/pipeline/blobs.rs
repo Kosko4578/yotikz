@@ -359,6 +359,11 @@ fn on_disk(name: &str) -> bool {
     entries().is_some_and(|dir| std::fs::metadata(path_of(&dir, name)).is_ok_and(|m| m.len() > HEADER as u64))
 }
 
+/// The time spent so far reading blobs, and in the host making pipelines of them, in microseconds.
+pub(super) fn spent_us() -> [u64; 2] {
+    [COUNTS.read.0[1].load(Relaxed), COUNTS.with_blob.iter().map(|t| t.0[1].load(Relaxed)).sum()]
+}
+
 /// What [`read`] found for a pipeline.
 enum Found {
     /// The host's blob.

@@ -19,7 +19,13 @@ comes with its own launcher: unpack it, start it, press PLAY.
 **This repository contains no game files, code or assets.** You need your own copy of the
 game. Yotikz is not affiliated with or endorsed by the game's developer or publisher.
 
-## What's new in v4.5.6
+## What's new in v4.5.7
+
+- **Roads and textures come sooner while you drive fast:** Yotikz reads the game's files in a way Windows is quicker at,
+  and textures that are late go first. The picture is the same.
+- **Support the project:** a Ko-fi button in the launcher, for those who would like to. Everything stays free.
+
+## What was new in v4.5.6
 
 - **A full graphics card gets its memory back:** blocks of memory that Yotikz emptied were filled again at once, and
   textures still of use were thrown away and read again meanwhile.

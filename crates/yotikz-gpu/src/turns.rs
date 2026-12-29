@@ -106,6 +106,9 @@ pub(crate) enum Way {
     NoSpares = 29,
     /// As many storage requests at once as may compute, as up to v4.5.5 ([`few_readers`]); the picture is the same.
     FewReaders = 30,
+    /// The storage requests that are late wait for a place and run below the title's threads as the others, as up to v4.5.6
+    /// ([`late_below`]); the picture is the same.
+    LateBelow = 31,
 }
 
 /// Whether the storage workers go without the readers beside them now ([`Way::FewReaders`]).
@@ -113,7 +116,13 @@ pub fn few_readers() -> bool {
     on(Way::FewReaders)
 }
 
-const WAYS: [(&str, Way); 31] = [
+/// Whether late storage requests get no priority of their own now ([`Way::LateBelow`]).
+pub fn late_below() -> bool {
+    on(Way::LateBelow)
+}
+
+const WAYS: [(&str, Way); 32] = [
+    ("latebelow", Way::LateBelow),
     ("fewreaders", Way::FewReaders),
     ("nospares", Way::NoSpares),
     ("firstbias", Way::FirstBias),

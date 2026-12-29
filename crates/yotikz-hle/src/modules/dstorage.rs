@@ -158,7 +158,7 @@ extern "system" fn open_file(_: Factory, path: *const u16, iid: *const Guid, out
     // SAFETY: a handle we just opened and nobody else owns.
     let file = unsafe { std::fs::File::from_raw_handle(handle) };
     let id = store::FileId::of(&name, &file);
-    let file = Instance::create(Object::new("dstorage file", &FILE_VTABLE), File { file, id });
+    let file = Instance::create(Object::new("dstorage file", &FILE_VTABLE), File::new(file, id));
     put(out, file)
 }
 
@@ -275,6 +275,49 @@ struct File {
     /// What the decoded-result store knows it by (`None`: its size and
     /// time could not be read; nothing of it is stored).
     id: Option<store::FileId>,
+    /// The file opened again for each worker, at its first read of it ([`File::own`]).
+    own: [OnceLock<Option<std::fs::File>>; OWN_MOST],
+}
+
+/// The workers that have a handle of their own on each file; any beyond read by the shared one.
+const OWN_MOST: usize = 32;
+
+thread_local! {
+    /// Which worker this thread is (`usize::MAX`: none).
+    static WORKER: std::cell::Cell<usize> = const { std::cell::Cell::new(usize::MAX) };
+    /// Whether this worker's request has no place at the [`Turnstile`] ([`Job::late`]).
+    static OUT_OF_TURN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+impl File {
+    fn new(file: std::fs::File, id: Option<store::FileId>) -> File {
+        File { file, id, own: [const { OnceLock::new() }; OWN_MOST] }
+    }
+
+    /// This worker's own handle on the file, opened for reads that wait: Windows runs those of one handle one at a
+    /// time, and here no two threads share one. Overlapped reads on the one handle ([`read_at`]) do run together, but
+    /// Windows is slower at each: 3600 reads of 80 KB a second against 6000 on the same disk, and 5300 of 16 KB
+    /// against 24,000 (an NVMe disk, 6 or 12 threads, the bytes counted at the disk, 2026-12-27; the processor idle or
+    /// full, the same). `None` on another thread, and where Windows does not open it again.
+    fn own(&self) -> Option<&std::fs::File> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Foundation::{GENERIC_READ, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, ReOpenFile};
+        self.own
+            .get(WORKER.get())?
+            .get_or_init(|| {
+                // SAFETY: an open file's handle; the new one is ours alone.
+                let handle = unsafe { ReOpenFile(self.file.as_raw_handle(), GENERIC_READ, FILE_SHARE_READ, 0) };
+                if handle == INVALID_HANDLE_VALUE || handle.is_null() {
+                    let error = std::io::Error::last_os_error();
+                    tracing::warn!(%error, "dstorage: a file is not opened again for a worker: read by the shared handle");
+                    return None;
+                }
+                // SAFETY: as above.
+                Some(unsafe { std::fs::File::from_raw_handle(handle) })
+            })
+            .as_ref()
+    }
 }
 
 static FILE_VTABLE: Methods<8> = Methods([
@@ -367,7 +410,7 @@ struct Turnstile {
 impl Turnstile {
     /// Whether a worker may begin a request (`few`: with no readers beside those that compute).
     fn open(&self, few: bool) -> bool {
-        self.computing < self.most && self.resuming == 0 && !(few && self.running >= self.most)
+        self.computing < self.most && self.resuming == 0 && self.running < if few { self.most } else { self.most * 2 }
     }
     fn begin(&mut self) {
         self.computing += 1;
@@ -385,8 +428,21 @@ const COST: [u64; 3] = [100, 10, 1];
 /// The console's default staging buffer.
 const STAGING: u64 = 32 << 20;
 
+/// A request that has waited this long is late: two frames, a texture the picture shows coarse by now.
+const LATE: std::time::Duration = std::time::Duration::from_millis(60);
+/// How many late ones run beside the others at once: at the title's own priority, and with no place taken at the
+/// [`Turnstile`] (each has a worker more).
+///
+/// Below the title's threads a worker gets what they leave, and on a drive they leave next to nothing: with 11.5 to
+/// 11.9 of 12 logical processors busy, inflating took five times its own time, by workers that kept their places
+/// meanwhile, and requests stood up to 1.9 s in the queue (a Ryzen 5 7600X, 2026-12-27). What they compute is little;
+/// all of them at that priority held the title's recording up ([`worker_priority`]), so two are.
+const LATE_MOST: usize = 2;
+
 struct Lanes {
     turnstile: Turnstile,
+    /// Late requests running at the title's own priority.
+    late: usize,
     lanes: HashMap<u64, Lane>,
     next_id: u64,
     /// Submission order over all queues.
@@ -438,6 +494,8 @@ struct Job {
     into: Option<Destination>,
     staging: u64,
     queued: Stamp,
+    /// It is late, and one of the [`LATE_MOST`].
+    late: bool,
 }
 
 // SAFETY: as for `Lane`.
@@ -453,6 +511,7 @@ fn scheduler() -> Option<&'static Scheduler> {
             Some(Scheduler {
                 lanes: Mutex::new(Lanes {
                     turnstile: Turnstile::default(),
+                    late: 0,
                     lanes: HashMap::new(),
                     next_id: 0,
                     next_seq: 0,
@@ -482,11 +541,14 @@ fn scheduler() -> Option<&'static Scheduler> {
             .filter(|&n| n > 0)
             .unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |n| (n.get() / 2).max(4)));
         scheduler.lock().turnstile.most = workers;
-        let started = (0..workers * 2)
-            .filter(|i| {
+        let started = (0..workers * 2 + LATE_MOST)
+            .filter(|&i| {
                 std::thread::Builder::new()
                     .name(format!("dstorage {i}"))
-                    .spawn(|| work(scheduler))
+                    .spawn(move || {
+                        WORKER.set(i);
+                        work(scheduler)
+                    })
                     .is_ok()
             })
             .count();
@@ -546,14 +608,15 @@ fn worker_priority() -> Option<i32> {
 /// A worker: runs the next read of the most deserving queue.
 fn work(scheduler: &'static Scheduler) {
     static PRIORITY: OnceLock<Option<i32>> = OnceLock::new();
-    if let Some(priority) = *PRIORITY.get_or_init(|| {
+    let below = *PRIORITY.get_or_init(|| {
         let priority = worker_priority();
         tracing::info!(
             priority = ?priority,
             "dstorage: the priority the workers inflate, unpack and detile at (YOTIKZ_DSTORAGE_PRIORITY; none: the title's own)"
         );
         priority
-    }) {
+    });
+    if let Some(priority) = below {
         yotikz_gpu::heavy::below(priority);
     }
     let mut lanes = scheduler.lock();
@@ -564,6 +627,10 @@ fn work(scheduler: &'static Scheduler) {
         };
         drop(lanes);
         stats::started(job.queued);
+        OUT_OF_TURN.set(job.late);
+        if job.late && below.is_some() {
+            yotikz_gpu::heavy::below(windows_sys::Win32::System::Threading::THREAD_PRIORITY_NORMAL);
+        }
         let result = execute(&job.request, job.into.as_ref());
         // A read into a mip handle's transient buffer: its bytes are in
         // (or failed), and the buffer it completes is detiled and its copy
@@ -574,11 +641,16 @@ fn work(scheduler: &'static Scheduler) {
         if let Some(into) = job.into.take() {
             stats::landing(|| yotikz_gpu::mips::landed(into, result.is_ok()));
         }
+        if let Some(priority) = below.filter(|_| job.late) {
+            yotikz_gpu::heavy::below(priority);
+        }
         stats::finished(&job.request, *result.as_ref().unwrap_or(&Served::Failed));
         lanes = scheduler.lock();
-        lanes.turnstile.end();
-        if lanes.turnstile.resuming > 0 {
-            scheduler.resume.notify_one();
+        if !job.late {
+            lanes.turnstile.end();
+            if lanes.turnstile.resuming > 0 {
+                scheduler.resume.notify_one();
+            }
         }
         lanes.finish(&job, result.map(drop));
         if std::mem::take(&mut lanes.starved) {
@@ -591,9 +663,11 @@ fn work(scheduler: &'static Scheduler) {
 impl Lanes {
     /// Starts the next read of the class with the least virtual time, from
     /// its lane that has started the fewest bytes, if the staging buffer
-    /// has room for it (or nothing else holds any).
+    /// has room for it (or nothing else holds any). A late one ([`LATE`]) needs no place at the turnstile.
     fn start(&mut self) -> Option<Job> {
-        if !self.turnstile.open(yotikz_gpu::few_readers()) {
+        let open = self.turnstile.open(yotikz_gpu::few_readers());
+        let may_be_late = self.late < LATE_MOST && !yotikz_gpu::late_below();
+        if !open && !may_be_late {
             return None;
         }
         let busy = || self.lanes.iter().filter(|(_, l)| !l.reads.is_empty());
@@ -603,14 +677,23 @@ impl Lanes {
             .filter_map(|(&id, l)| Some((l.clock, l.reads.front()?.0, id)))
             .min()?;
         let lane = self.lanes.get_mut(&id)?;
-        let staging = staging_bytes(&lane.reads.front()?.1);
+        let (_, request, queued, _) = lane.reads.front()?;
+        let late = may_be_late && queued.age() >= LATE;
+        if !open && !late {
+            return None;
+        }
+        let staging = staging_bytes(request);
         if self.staged > 0 && self.staged + staging > self.staging {
             self.starved = true;
             stats::refused();
             return None;
         }
         let (seq, request, queued, into) = lane.reads.pop_front()?;
-        self.turnstile.begin();
+        if late {
+            self.late += 1;
+        } else {
+            self.turnstile.begin();
+        }
         lane.running.insert(seq, request.address_destination());
         self.staged += staging;
         let size = u64::from(request.destination_size.max(request.source_size)).max(1);
@@ -625,11 +708,13 @@ impl Lanes {
             into,
             staging,
             queued,
+            late,
         })
     }
 
     fn finish(&mut self, job: &Job, result: Result<(), HRESULT>) {
         self.staged -= job.staging;
+        self.late -= usize::from(job.late);
         if let Some(lane) = self.lanes.get_mut(&job.lane) {
             lane.running.remove(&job.seq);
             if let Err(hr) = result {
@@ -1225,6 +1310,9 @@ fn read_into(request: &Request, out: &mut [u8]) -> Result<(), HRESULT> {
     if request.options & MEMORY_SOURCE != 0 {
         return stats::timed(Phase::Read, || read_from(request, out));
     }
+    if OUT_OF_TURN.get() {
+        return stats::timed(Phase::Read, || read_from(request, out));
+    }
     // The place among those that compute is another's while the disk works ([`Turnstile`]). (Only the workers read.)
     let Some(scheduler) = scheduler() else {
         return read_from(request, out);
@@ -1259,16 +1347,20 @@ fn read_from(request: &Request, out: &mut [u8]) -> Result<(), HRESULT> {
         return Ok(());
     }
     // SAFETY: a file object we created; the title keeps it open.
-    let file = &unsafe { &*request.source.cast::<Instance<File>>() }
-        .state
-        .file;
+    let file = &unsafe { &*request.source.cast::<Instance<File>>() }.state;
+    let own = file.own();
     let mut done = 0;
     let mut refused = 0;
     loop {
         if done == out.len() {
             break Ok(());
         }
-        match read_at(file, &mut out[done..], request.offset + done as u64) {
+        let (rest, at) = (&mut out[done..], request.offset + done as u64);
+        let read = match own {
+            Some(own) => std::os::windows::fs::FileExt::seek_read(own, rest, at),
+            None => read_at(&file.file, rest, at),
+        };
+        match read {
             Ok(0) => break Err(END_OF_FILE),
             Ok(n) => {
                 done += n;
@@ -1297,8 +1389,8 @@ const REFUSED_TRIES: u32 = 20;
 
 /// Reads into `out` from `file` at `at`: how many bytes came (0 at the end).
 ///
-/// The title's files are opened for overlapped reads ([`open_file`]) because
-/// every worker reads the same few archives at once, and Windows runs the
+/// Where a thread has no handle of its own ([`File::own`]). The title's files are opened for overlapped reads
+/// ([`open_file`]) because every worker read the same few archives at once, and Windows runs the
 /// reads of a file opened for synchronous ones one at a time under that
 /// file's own lock: in the town of one run the workers spent 85 ms a frame
 /// between them in reading, most of it waiting there. Each read here starts
@@ -1464,7 +1556,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("yotikz-reads-{}.bin", std::process::id()));
         std::fs::write(&path, &bytes).unwrap();
         let file = std::fs::OpenOptions::new().read(true).custom_flags(0x4000_0000).open(&path).unwrap();
-        let file = Instance::create(Object::new("test file", &FILE_VTABLE), File { file, id: None }) as usize;
+        let file = Instance::create(Object::new("test file", &FILE_VTABLE), File::new(file, None)) as usize;
         let scheduler = scheduler().unwrap();
         let most = scheduler.lock().turnstile.most;
         let queues: Vec<_> = [-1i8, 0, 1]
@@ -1504,7 +1596,7 @@ mod tests {
                     let began = std::time::Instant::now();
                     loop {
                         let lanes = super::scheduler().unwrap().lock();
-                        assert!(lanes.turnstile.computing <= most);
+                        assert!(lanes.turnstile.computing <= most && lanes.late <= LATE_MOST);
                         let lane = &lanes.lanes[&id];
                         assert!(lane.failures.is_empty(), "a read failed");
                         if lane.reads.is_empty() && lane.running.is_empty() {
@@ -1526,6 +1618,7 @@ mod tests {
         }
         let lanes = scheduler.lock();
         assert_eq!((lanes.turnstile.computing, lanes.turnstile.running, lanes.turnstile.resuming, lanes.staged), (0, 0, 0, 0));
+        assert_eq!(lanes.late, 0);
         drop(lanes);
         let _ = std::fs::remove_file(&path);
     }

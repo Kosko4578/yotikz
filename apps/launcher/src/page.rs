@@ -38,6 +38,9 @@ pub(crate) const REVIVED: &str = "https://github.com/ReVIvedMP/ReVIved-MP";
 /// The site the Mods tab's "Browse mods" opens.
 pub(crate) const MODS_SITE: &str = "https://portwatch-vi.xyz/mods/";
 
+/// Where Yotikz can be supported: the button at the top of every page ([`support_button`]).
+pub(crate) const SUPPORT: &str = "https://ko-fi.com/yotikz";
+
 /// The launcher's colours (`0xRRGGBB`) and see-through shares, as Apple's systems have theirs:
 /// greys rather than black, a blue for what is clicked, and the usual green, orange and red for
 /// what is well, to look at, or wrong.
@@ -176,6 +179,12 @@ fn logs_link(h: i32) -> [i32; 4] {
 
 fn theme_button(h: i32) -> [i32; 4] {
     [SIDE - 58, h - 54, SIDE - 26, h - 22]
+}
+
+/// The button to [`SUPPORT`], in the top right corner of every page, above its heading. As wide as its longest label asks.
+fn support_button(w: i32) -> [i32; 4] {
+    let (_, x1) = content(w);
+    [x1 - 232, 10, x1, 42]
 }
 
 fn f(r: [i32; 4]) -> Rect {
@@ -396,6 +405,7 @@ pub(crate) fn targets(a: &App) -> Vec<(Hit, [i32; 4])> {
     t.extend(TABS.iter().enumerate().map(|(i, (v, _))| (Hit::Tab(*v), tab(i))));
     t.push((Hit::OpenLogs, logs_link(h)));
     t.push((Hit::Theme, theme_button(h)));
+    t.push((Hit::Link(SUPPORT), support_button(w)));
     match a.view {
         View::Home => {
             let g = home(w, h);
@@ -628,6 +638,7 @@ pub(crate) const BACK: u32 = DARK.back;
 pub(crate) fn paint(c: &mut Canvas, a: &App) {
     backdrop(c, a);
     sidebar(c, a);
+    support(c, a);
     // The page comes in from clear and from a little below after a tab is chosen.
     let k = ease_out(ms_since(a.tab_since) / PAGE_MS);
     c.faded(k, |c| {
@@ -925,6 +936,94 @@ fn sidebar(c: &mut Canvas, a: &App) {
     c.line((x - 2.0, y - 2.0), (x + 2.0, y - 2.0), colour, 1.0, 1.2);
     c.line((x - 2.0, y + 1.5), (x + 2.0, y + 1.5), colour, 1.0, 1.2);
     c.text(t("Open logs"), [logs[0] + 22.0, logs[1], logs[2], logs[3]], 13.0, 600, colour, 1.0, Align::Left);
+}
+
+/// Ko-fi's own button's colours: its blue, the ink of its words and cup, the cup's heart.
+const KOFI: u32 = 0x72A4F2;
+const KOFI_INK: u32 = 0x202020;
+const KOFI_HEART: u32 = 0xFF5A16;
+/// How long the button takes to light up under the pointer, and its heart to beat once, in milliseconds.
+const KOFI_HOT_MS: f32 = 180.0;
+const KOFI_BEAT_MS: f32 = 520.0;
+
+/// The button to [`SUPPORT`], the same on every page, as Ko-fi's own: its cup and the words on its blue. Under the
+/// pointer it lightens and grows a little, and the heart beats once.
+fn support(c: &mut Canvas, a: &App) {
+    let r = f(support_button(a.size.0));
+    let hot = a.hover == Some(Hit::Link(SUPPORT));
+    let (since, _) = motion::changed(("support", 0), if hot { "hot" } else { "" }, false);
+    let way = motion::ease_out(progress(since, 0.0, KOFI_HOT_MS));
+    let lit = if hot { way } else { 1.0 - way };
+    let beat = if hot { (progress(since, 0.0, KOFI_BEAT_MS) * std::f32::consts::PI).sin() } else { 0.0 };
+    let middle = ((r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0);
+    c.moved(0.0, 0.0, 1.0 + 0.025 * lit, middle, |c| {
+        c.fill(r, intro::mix(KOFI, 0xFFFFFF, 0.18 * lit), 1.0, 10.0);
+        let label = t("Support me on Ko-fi");
+        let wide = c.text_width(label, 14.0, 600).min(r[2] - r[0] - 48.0);
+        // The cup and the words together in the middle.
+        let x = (r[0] + r[2] - wide - 30.0) / 2.0;
+        kofi_cup(c, x + 11.0, middle.1, 1.0 + 0.22 * beat);
+        c.text(label, [x + 30.0, r[1], r[2] - 6.0, r[3]], 14.0, 600, KOFI_INK, 1.0, Align::Left);
+    });
+}
+
+/// Ko-fi's cup around `(x, y)`, 22 wide, its heart `heart` of its size: drawn over their button's, its curves in 20ths
+/// of that picture's dots.
+fn kofi_cup(c: &mut Canvas, x: f32, y: f32, heart: f32) {
+    type Curve = [(f32, f32); 3];
+    const CUP: ((f32, f32), [Curve; 6]) = (
+        (380.0, 187.0),
+        [
+            [(540.0, 182.0), (710.0, 182.0), (870.0, 187.0)],
+            [(960.0, 192.0), (1013.0, 270.0), (1013.0, 365.0)],
+            [(1013.0, 470.0), (930.0, 548.0), (838.0, 542.0)],
+            [(800.0, 680.0), (700.0, 757.0), (560.0, 757.0)],
+            [(360.0, 757.0), (250.0, 590.0), (250.0, 360.0)],
+            [(250.0, 260.0), (300.0, 190.0), (380.0, 187.0)],
+        ],
+    );
+    const HOLE: ((f32, f32), [Curve; 3]) = (
+        (828.0, 297.0),
+        [
+            [(880.0, 292.0), (905.0, 325.0), (905.0, 367.0)],
+            [(905.0, 410.0), (880.0, 445.0), (828.0, 438.0)],
+            [(808.0, 430.0), (808.0, 305.0), (828.0, 297.0)],
+        ],
+    );
+    const HEART: ((f32, f32), [Curve; 4]) = (
+        (558.0, 622.0),
+        [
+            [(440.0, 560.0), (372.0, 490.0), (372.0, 412.0)],
+            [(372.0, 262.0), (535.0, 270.0), (558.0, 346.0)],
+            [(581.0, 270.0), (745.0, 262.0), (745.0, 412.0)],
+            [(745.0, 490.0), (676.0, 560.0), (558.0, 622.0)],
+        ],
+    );
+    /// The picture's middle, and a dot here for one of its.
+    const MIDDLE: (f32, f32) = (632.0, 477.0);
+    const SCALE: f32 = 0.0232;
+    let place = |p: (f32, f32)| (x + (p.0 - MIDDLE.0) * SCALE, y + (p.1 - MIDDLE.1) * SCALE);
+    let shape = |(start, curves): ((f32, f32), &[Curve]), grown: f32, about: (f32, f32)| -> Vec<(f32, f32)> {
+        let mut from = start;
+        let mut points = Vec::new();
+        for &[a, b, to] in curves {
+            for k in 0..12 {
+                let t = k as f32 / 12.0;
+                let u = 1.0 - t;
+                let at = |f: f32, a: f32, b: f32, to: f32| u * u * u * f + 3.0 * u * u * t * a + 3.0 * u * t * t * b + t * t * t * to;
+                let p = (at(from.0, a.0, b.0, to.0), at(from.1, a.1, b.1, to.1));
+                points.push(place((about.0 + (p.0 - about.0) * grown, about.1 + (p.1 - about.1) * grown)));
+            }
+            from = to;
+        }
+        points
+    };
+    let cup = shape((CUP.0, &CUP.1), 1.0, MIDDLE);
+    c.polygon(&cup, 0xFFFFFF, 1.0, 186.0 * SCALE);
+    c.polygon(&cup, 0xFFFFFF, 1.0, 0.0);
+    c.polygon(&cup, KOFI_INK, 1.0, 64.0 * SCALE);
+    c.polygon(&shape((HOLE.0, &HOLE.1), 1.0, MIDDLE), KOFI_INK, 1.0, 0.0);
+    c.polygon(&shape((HEART.0, &HEART.1), heart, (558.0, 450.0)), KOFI_HEART, 1.0, 0.0);
 }
 
 /// A sun around `(x, y)`, `scale` of its size, its rays turned by `turn` (radians).
@@ -2045,6 +2144,11 @@ mod tests {
             assert!(g.rows.iter().all(|r| r[3] <= g.card[3]), "the card's rows in the card at {w}x{h}");
             let s = settings_page(w);
             assert!(inside(s.panel, w, h), "the settings panel in {w}x{h}");
+            let support = support_button(w);
+            assert!(inside(support, w, h) && support[0] >= SIDE && support[3] < CARDS_TOP - 8);
+            for r in [g.title, g.card, s.automatic, s.panel] {
+                assert!(apart(support, r), "{r:?} clear of the support button at {w}x{h}");
+            }
             assert!(s.rows.iter().all(|r| r[3] <= s.panel[3] - 40), "the rows above the panel's note at {w}x{h}");
             for count in [0, 3, 40] {
                 let g = saves_page(w, h, count);

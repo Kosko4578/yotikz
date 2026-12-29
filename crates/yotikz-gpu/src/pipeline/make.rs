@@ -1191,18 +1191,21 @@ const HITCH: Duration = Duration::from_millis(250);
 /// before. After a hitch in play (not while the title is held at its menu or
 /// its loading screen), a line says what title threads spent meanwhile on
 /// pipelines not made yet, how many of those they made themselves, and the
-/// host pipelines made meanwhile by anyone, from their blobs and compiled:
+/// host pipelines made meanwhile by anyone, from their blobs (the reading of these and the host's part apart) and compiled:
 /// a hitch they do not account for was something else. The first 100 are
 /// said, then one in ten.
 pub(crate) fn presented(since: Duration) {
-    static AT: Mutex<[u64; 5]> = Mutex::new([0; 5]);
+    static AT: Mutex<[u64; 7]> = Mutex::new([0; 7]);
     static SAID: AtomicU64 = AtomicU64::new(0);
+    let [blobs_read, blobs_made] = super::blobs::spent_us();
     let now = [
         SPENT_US.load(Ordering::Relaxed),
         SPENT_ASKS.load(Ordering::Relaxed),
         MADE_HERE.load(Ordering::Relaxed),
         super::blobs::LOADED.load(Ordering::Relaxed),
         super::blobs::MADE.load(Ordering::Relaxed),
+        blobs_read,
+        blobs_made,
     ];
     let before = std::mem::replace(&mut *AT.lock().unwrap_or_else(|e| e.into_inner()), now);
     if since < HITCH || HOLD.load(Ordering::Relaxed) || AT_PHASES.load(Ordering::Relaxed) {
@@ -1214,12 +1217,14 @@ pub(crate) fn presented(since: Duration) {
     }
     let d = |i: usize| now[i].saturating_sub(before[i]);
     tracing::info!(
-        "hitch: {:.0} ms between presents; title threads meanwhile: {:.0} ms (summed over threads) on {} pipelines          not made yet, {} made by them; host pipelines made meanwhile: {} from their blobs, {} compiled; {} queued",
+        "hitch: {:.0} ms between presents; title threads meanwhile: {:.0} ms (summed over threads) on {} pipelines          not made yet, {} made by them; host pipelines made meanwhile: {} from their blobs (read in {:.1} ms, made in {:.1}), {} compiled; {} queued",
         since.as_secs_f64() * 1e3,
         d(0) as f64 / 1e3,
         d(1),
         d(2),
         d(3),
+        d(5) as f64 / 1e3,
+        d(6) as f64 / 1e3,
         d(4),
         waiting(),
     );

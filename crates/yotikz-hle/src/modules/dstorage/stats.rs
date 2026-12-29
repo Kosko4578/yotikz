@@ -60,6 +60,9 @@ mod brief {
         pub(crate) fn now() -> Stamp {
             Stamp(Instant::now())
         }
+        pub(crate) fn age(self) -> std::time::Duration {
+            self.0.elapsed()
+        }
     }
 
     /// Since the last report: requests run, their destination bytes, the
@@ -114,21 +117,97 @@ mod brief {
     }
     pub(crate) fn refused() {}
 
+    /// What the PC's disks did for every program since the last report (Windows' own counts), so that a slow
+    /// disk is told from one busy with something else: Windows' paging, an update.
+    pub(super) fn disks() -> String {
+        use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+        use std::sync::{Mutex, OnceLock};
+        const IOCTL_DISK_PERFORMANCE: u32 = 0x0007_0020;
+        static DISKS: OnceLock<Vec<(usize, std::fs::File)>> = OnceLock::new();
+        static BEFORE: Mutex<Vec<[u64; 6]>> = Mutex::new(Vec::new());
+        // (Opened for no access at all: what an ordinary user may.)
+        let disks = DISKS.get_or_init(|| {
+            (0..8)
+                .filter_map(|n| {
+                    let path = format!(r"\\.\PhysicalDrive{n}");
+                    Some((n, std::fs::OpenOptions::new().access_mode(0).share_mode(3).open(path).ok()?))
+                })
+                .collect()
+        });
+        let mut before = BEFORE.lock().unwrap_or_else(|e| e.into_inner());
+        before.resize(disks.len(), [0; 6]);
+        let mut said = String::new();
+        for ((n, disk), before) in disks.iter().zip(before.iter_mut()) {
+            // DISK_PERFORMANCE: bytes read and written, time reading and writing (100 ns), idle time, then as words of
+            // 32 bits the reads, the writes, the queue's depth.
+            let mut told = [0u64; 16];
+            let mut len = 0;
+            // SAFETY: an open handle, and a structure larger than what is told (88 bytes).
+            let ok = unsafe {
+                windows_sys::Win32::System::IO::DeviceIoControl(
+                    disk.as_raw_handle(),
+                    IOCTL_DISK_PERFORMANCE,
+                    std::ptr::null(),
+                    0,
+                    told.as_mut_ptr().cast(),
+                    std::mem::size_of_val(&told) as u32,
+                    &mut len,
+                    std::ptr::null_mut(),
+                )
+            };
+            if ok == 0 {
+                continue;
+            }
+            let now = [told[0], told[1], told[2], told[3], told[5] & 0xFFFF_FFFF, told[5] >> 32];
+            let was = std::mem::replace(before, now);
+            let d: [u64; 6] = std::array::from_fn(|i| now[i].saturating_sub(was[i]));
+            if was[0] == 0 || d[4] + d[5] == 0 {
+                continue;
+            }
+            let ms = |time: u64, times: u64| time as f64 / 1e4 / times.max(1) as f64;
+            said += &format!(
+                "; disk {n} for all programs: {} reads, {:.0} MB, {:.2} ms each, and {} writes, {:.0} MB, {:.2} ms each",
+                d[4],
+                d[0] as f64 / 1e6,
+                ms(d[2], d[4]),
+                d[5],
+                d[1] as f64 / 1e6,
+                ms(d[3], d[5])
+            );
+        }
+        said
+    }
+
     /// The report's line (`yotikz_gpu::on_every_report`); nothing when
     /// nothing was read.
     pub(crate) fn report() {
+        let disks = disks();
         let [n, bytes, waited, longest, late, most] = COUNTS.each_ref().map(|c| c.swap(0, Relaxed));
         let [all, read, unpacked, stored, landed] = SPENT.each_ref().map(|c| c.swap(0, Relaxed) as f64 / 1e9);
         if n > 0 {
             tracing::info!(
                 "storage: {n} reads, {:.1} MB of them; the wait for a worker {:.1} ms on average, {:.0} at most, over 100 ms \
                  for {late}; {most} waiting at most; the workers' time {all:.2} s: the disk {read:.2}, inflating {unpacked:.2}, \
-                 the store {stored:.2}, landing {landed:.2}",
+                 the store {stored:.2}, landing {landed:.2}{disks}",
                 bytes as f64 / 1e6,
                 waited as f64 / 1e3 / n as f64,
                 longest as f64 / 1e3
             );
         }
+    }
+}
+
+#[cfg(all(test, not(feature = "diagnostics")))]
+mod tests {
+    #[test]
+    fn the_disks_say_what_they_did() {
+        super::brief::disks();
+        let path = std::env::temp_dir().join(format!("yotikz-disk-{}.bin", std::process::id()));
+        let file = std::fs::write(&path, vec![7u8; 1 << 20]).and_then(|()| std::fs::OpenOptions::new().write(true).open(&path)).unwrap();
+        file.sync_all().unwrap();
+        let said = super::brief::disks();
+        let _ = std::fs::remove_file(&path);
+        assert!(said.contains(" writes, "), "{said}");
     }
 }
 
@@ -149,6 +228,9 @@ mod on {
     impl Stamp {
         pub(crate) fn now() -> Stamp {
             Stamp(Instant::now())
+        }
+        pub(crate) fn age(self) -> std::time::Duration {
+            self.0.elapsed()
         }
     }
 
