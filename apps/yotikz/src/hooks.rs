@@ -97,6 +97,8 @@ pub fn capacities(blake3_hex: &str, base: usize) {
     yotikz_hle::title_wc_heap(base + c.wc_heap_allocator);
     backbuffer_budget(c, base);
     camera_turns(c, base);
+    tree_fade(c, base);
+    yotikz_hle::batches::install(base, c.graphics_batch);
     // The heap committed as it is used: both entries hooked, or the heap
     // stays the title's own commit (at the size patched below).
     let entries = [
@@ -233,6 +235,34 @@ fn camera_turns(c: &yotikz_game::hooks::Capacities, base: usize) {
     match unsafe { yotikz_loader::patch(base + rva, &stock, &NOP6) } {
         Ok(()) => tracing::info!("hook: the camera turns as far as asked in a frame (the title's turn limit removed)"),
         Err(e) => tracing::warn!("hook: the camera's turn limit kept ({e})"),
+    }
+}
+
+/// With `YOTIKZ_TREE_FADE=10`, a tree comes into its mesh, and goes back to its
+/// flat stand-in, over 10 m and not 5: at the speed of a car 5 m are a quarter of a second, and the tree
+/// seems to jump. Each of the two is thinned out as the other fills in, over the
+/// same pixels, so nothing goes missing on the way. Where the change is made
+/// stays the title's. Off unless asked for: no gain was seen in play, and a
+/// game played with it (and `yotikz_hle::dots` at 8) was found worse.
+fn tree_fade(c: &yotikz_game::hooks::Capacities, base: usize) {
+    if std::env::var_os("YOTIKZ_TREE_FADE").is_none_or(|v| v != "10") {
+        return;
+    }
+    let (rva, stock, ten) = c.tree_fade;
+    // SAFETY: the offsets are for this exact image, mapped at `base`; the constant is read only.
+    if unsafe { ((base + ten) as *const f32).read_unaligned() } != 10.0 {
+        tracing::warn!("hook: the trees' change of model kept at 5 m (no 10.0 where one was looked for)");
+        return;
+    }
+    // vmovss xmm0, [rip + there], eight bytes, and a nop.
+    let there = (ten as i64 - (rva as i64 + 8)) as i32;
+    let mut code = [0xC5, 0xFA, 0x10, 0x05, 0, 0, 0, 0, 0x90];
+    code[4..8].copy_from_slice(&there.to_le_bytes());
+    // SAFETY: as above; the stock bytes (one whole instruction) are compared before the write; the
+    // title has not run yet.
+    match unsafe { yotikz_loader::patch(base + rva, &stock, &code) } {
+        Ok(()) => tracing::info!("hook: trees change between their models over 10 m, not 5"),
+        Err(e) => tracing::warn!("hook: the trees' change of model kept at 5 m ({e})"),
     }
 }
 
@@ -1322,6 +1352,11 @@ extern "system" fn tex_unlocking(lock: *mut u8) -> u64 {
         unsafe { std::mem::transmute(TEX_UNLOCK.load(Ordering::Acquire)) };
     // SAFETY: the lock the title passed, alive for this call.
     let l = unsafe { lock_at(lock) };
+    if l.mode != 1 && l.ptr != 0 && l.resource.is_some_and(|r| r.len == yotikz_hle::dots::SIZE && l.size >= r.len) {
+        // SAFETY: the lock's resource pointer, not null as above; the whole of that buffer,
+        // which the title locked to write, before its lock ends.
+        unsafe { yotikz_hle::dots::written(lock.add(0x30).cast::<usize>().read_unaligned(), l.ptr) };
+    }
     yotikz_hle::wcheap::unlocking(l);
     yotikz_hle::texevents::unlocking(Some(l.mode));
     let result = original(lock);

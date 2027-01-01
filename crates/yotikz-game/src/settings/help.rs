@@ -59,7 +59,7 @@ const HELP: &[(&str, &str)] = &[
     ("ped_prop_max_texture_quality", "The sharpest textures of what people carry or wear: bags, hats, glasses."),
     ("pom_quality", "Gives a look of depth to flat surfaces such as bricks, cobbles and gravel."),
     ("rt_directional_shadows", "Sun shadows worked out with ray tracing: more exact, and heavy for the graphics card."),
-    ("rt_local_shadows", "Shadows of lamps and headlights worked out with ray tracing: more exact, and heavy for the graphics card."),
+    ("rt_local_shadows", "Shadows of lamps and headlights worked out with ray tracing: more exact, and heavy for the graphics card. On AMD cards they stay at low."),
     ("shadow_alpha_shadow_quality", "How fine the shadows of see-through things are, such as glass, fences and curtains."),
     ("shadow_alpha_tinted_shadows", "Lets coloured glass cast a coloured shadow."),
     ("shadow_grass_shadows", "The shadows blades of grass cast on the ground."),

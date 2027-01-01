@@ -19,11 +19,14 @@ comes with its own launcher: unpack it, start it, press PLAY.
 **This repository contains no game files, code or assets.** You need your own copy of the
 game. Yotikz is not affiliated with or endorsed by the game's developer or publisher.
 
-## What's new in v4.6.1
+## What's new in v4.6.2
 
-- **Less work for the processor** on NVIDIA cards with frame generation off: a thread of NVIDIA's library kept spinning
-  for nothing, and is now set aside.
-- **A simpler Mods tab:** the multiplayer card is gone, only mods are left.
+- **No more dark squares around lamps at night** with the ray-traced shadows of lamps above low, and lamps give their
+  full light there.
+- **Cleaner overhead cables:** they no longer look like frayed ropes against the sky.
+- **Less work for the graphics card** with the same picture: about 200 of the game's programs do without steps that
+  changed nothing. A small gain.
+- **AMD cards:** the ray-traced shadows of lamps stay at low, the level the console uses.
 
 What each earlier version brought is on the [Releases](https://github.com/Kosko4578/yotikz/releases) page.
 

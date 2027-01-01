@@ -359,6 +359,8 @@ struct Lower<'a> {
     read_phis: HashSet<Value>,
     params: HashMap<Value, (usize, u32)>,
     user_data: Option<V>,
+    /// The user-data dwords that are tables' places (`by_hash::LEAN`).
+    tables: HashSet<V>,
     user_reads: BTreeMap<u32, UserData>,
     /// Table places the code moves halves through
     /// ([`super::HostShader::half_views`]), as lowered so far, and the
@@ -2921,6 +2923,7 @@ impl<'a> Lower<'a> {
             stale: HashSet::new(),
             params: x.res.params.iter().map(|&(v, p, d)| (v, (p, d))).collect(),
             user_data: None,
+            tables: HashSet::new(),
             user_reads: BTreeMap::new(),
             half_views: Default::default(),
             half_accesses: 0,
@@ -4158,7 +4161,11 @@ impl<'a> Lower<'a> {
                 dword,
             },
         );
-        Val::I32(self.user_at(index))
+        let v = self.user_at(index);
+        if rp.root == RootType::Table {
+            self.tables.insert(v);
+        }
+        Val::I32(v)
     }
 
     /// The user-data index that is dword 0 of the host's user data: 0, or
@@ -4938,6 +4945,9 @@ impl<'a> Lower<'a> {
     fn max_min(&mut self, max: bool, a: V, b: V) -> V {
         let c = self.cur;
         let r = self.binary(if max { 35 } else { 36 }, a, b);
+        if super::by_hash::zeros_in_order(super::by_hash::current_hash()) {
+            return r;
+        }
         let (ia, ib) = (self.as_int(a), self.as_int(b));
         let either = self.s.m.bin(c, Bin::Or, ia, ib);
         let magnitude = self.s.m.i32(0x7FFF_FFFF);
@@ -9313,7 +9323,12 @@ impl<'a> Lower<'a> {
         let c = self.cur;
         let zero = self.s.m.i32(0);
         let (in_heap, slot, offset) = self.in_heap(entry);
-        let at = self.s.m.select(c, in_heap, offset, zero);
+        let mut at = self.s.m.select(c, in_heap, offset, zero);
+        if super::by_hash::lean_of(super::by_hash::current_hash()) {
+            let most = self.s.m.i32(super::shader::BASE_MOST);
+            at = self.s.op(c, "binary.i32", Attr::ReadNone, self.s.t.i32, 40, &[at, most]);
+            self.s.based.insert(at);
+        }
         let h = self.s.heap_handle(c, slot, false, per_lane, (11, 0));
         if let Source::Loaded { load, first } = src {
             self.constants.insert((c, *load, *first), (h, at));
@@ -9886,12 +9901,30 @@ impl<'a> Lower<'a> {
             return index;
         }
         let i32t = self.s.t.i32;
+        // For a program of `by_hash::LEAN`: the address as a table's own place and the whole entries
+        // past it. (Of a place the program computed the sum is taken first: it may wrap.)
+        let apart = super::by_hash::lean_of(super::by_hash::current_hash())
+            .then(|| match self.s.m.plus(addr) {
+                Some((a, k)) => self.s.m.number(k).map_or((addr, 0), |k| (a, k)),
+                None => (addr, 0),
+            })
+            .filter(|(a, k)| self.tables.contains(a) && k % 32 == 0 && *k < 0x1_0000);
         match root {
             RootType::Table if uniform && table_cbv() => {
                 // Through the lists' constant buffer: dword `index`, in row
                 // `index / 4` (the card's constant cache, where the raw view's
                 // read is a memory load the access waits on).
                 let two = self.s.m.i32(2);
+                // An entry at a known place of a table: its list begins on a row.
+                if let Some((a, k)) = apart {
+                    let seven = self.s.m.i32(7);
+                    let first = self.s.m.bin(c, Bin::LShr, a, seven);
+                    let more = self.s.m.i32(k >> 7);
+                    let row = self.s.m.bin(c, Bin::Add, first, more);
+                    let h = self.s.root_cbv_handle(super::shader::SLOT_TABLES);
+                    let r = self.s.op(c, "cbufferLoadLegacy.i32", Attr::ReadOnly, self.s.t.cbuf_ret, 59, &[h, row]);
+                    return self.s.m.extract(c, r, (k >> 5) & 3);
+                }
                 let row = self.s.m.bin(c, Bin::LShr, index, two);
                 let h = self.s.root_cbv_handle(super::shader::SLOT_TABLES);
                 let r = self.s.op(c, "cbufferLoadLegacy.i32", Attr::ReadOnly, self.s.t.cbuf_ret, 59, &[h, row]);
@@ -9908,7 +9941,17 @@ impl<'a> Lower<'a> {
             }
             RootType::Table => {
                 let two = self.s.m.i32(2);
-                let byte = self.s.m.bin(c, Bin::Shl, index, two);
+                let byte = match apart {
+                    Some((a, k)) => {
+                        let first = self.s.m.bin(c, Bin::LShr, a, shift);
+                        let first = self.s.m.bin(c, Bin::Shl, first, two);
+                        let more = self.s.m.i32(k / 8);
+                        let byte = self.s.m.bin(c, Bin::Add, first, more);
+                        self.s.within.insert(byte);
+                        byte
+                    }
+                    None => self.s.m.bin(c, Bin::Shl, index, two),
+                };
                 let h = self.s.root_srv_handle(super::shader::SLOT_TABLES);
                 let iu = self.s.m.undef(i32t);
                 let mask = self.s.m.i8(1);

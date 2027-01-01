@@ -1339,6 +1339,10 @@ const LIST_MOST: u32 = 1 << 14;
 /// through one (`b<SLOT_TABLES>`) has them within it ([`State::stage_lists`]).
 const WINDOW: u64 = 64 << 10;
 
+/// The words of a row of a constant buffer: where each of a stage's lists begins
+/// ([`State::stage_lists`]).
+const ROW: usize = 4;
+
 /// How many of the entries of `table`, a handle that lies in `heap`
 /// ([`crate::descriptor::Heap::index`]), lie in the heap: the first so
 /// many. Entry k, at `table` + 32·k, is at or past the heap's start as
@@ -4675,6 +4679,10 @@ impl State {
     /// The stage reads its lists through one raw view of a scratch chunk: a
     /// list that lies in another chunk than the bind's is copied into it,
     /// its words only, and lies there from then on.
+    ///
+    /// Every list begins on a row of 16 bytes ([`ROW`]): a program may take an entry of known
+    /// place from its row of the lists' constant buffer (`yotikz_shader` `by_hash::LEAN`). The
+    /// scratch memory gives places on 256 bytes, and lists side by side are as many whole rows.
     fn stage_lists(
         &mut self,
         list: &HostList,
@@ -4830,6 +4838,7 @@ impl State {
                          slot"
                     );
                 }
+                words.resize(words.len().next_multiple_of(ROW), 0);
                 let start = words.len();
                 words.extend_from_slice(&built.words);
                 words.resize(start + len.max(reach as usize), host.title_null());
@@ -4912,7 +4921,7 @@ impl State {
         // lists in the first chunk, then those in the second.
         let mut target = starts.iter().find(|p| matches!(p.source, Source::Own(_))).unwrap_or(&starts[0]).chunk;
         for _ in 0..3 {
-            let away: usize = starts.iter().filter(|p| p.chunk != target).map(|p| p.len).sum();
+            let away: usize = starts.iter().filter(|p| p.chunk != target).map(|p| p.len.next_multiple_of(ROW)).sum();
             if away == 0 {
                 break;
             }
@@ -4935,7 +4944,7 @@ impl State {
                     (built.chunk, built.offset) = (p.chunk, p.offset);
                     crate::tablefill::add(crate::tablefill::N::Copied, 1);
                 }
-                at += p.len;
+                at += p.len.next_multiple_of(ROW);
             }
             target = chunk;
         }
@@ -4962,7 +4971,7 @@ impl State {
                 (first, end - first)
             };
             if span(starts).1 > WINDOW {
-                let all: usize = starts.iter().map(|p| p.len).sum();
+                let all: usize = starts.iter().map(|p| p.len.next_multiple_of(ROW)).sum();
                 let (chunk, offset, to) = self.place(list, heap_key, host, all)?;
                 let mut at = 0;
                 for p in starts.iter_mut() {
@@ -4979,7 +4988,7 @@ impl State {
                         let built = self.built_mut(compute, table);
                         (built.chunk, built.offset) = (p.chunk, p.offset);
                     }
-                    at += p.len;
+                    at += p.len.next_multiple_of(ROW);
                 }
                 target = chunk;
             }

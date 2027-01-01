@@ -57,6 +57,8 @@ pub enum Target {
     /// (`yotikz_gpu::cardmem` `ask_speed_textures`): 0 as at any speed, 1
     /// at most the level below the finest, 2 the title's rule.
     SpeedTextures,
+    /// An HDR picture on an HDR screen (`yotikz_gpu::hdr`): 0 off, 1 on.
+    Hdr,
     /// How wide the haze blurs the distance (`yotikz_gpu::haze`): 0 as on
     /// a picture drawn 1920 pixels wide, 1 the title's own, 2 not at all.
     HazeBlur,
@@ -93,7 +95,7 @@ impl Target {
             // `yotikz_gpu::sharpen::DEFAULT`.
             Target::Sharpening => Some("0.2"),
             // `yotikz_gpu::reflex` has what it costs.
-            Target::Reflex => Some("off"),
+            Target::Reflex | Target::Hdr => Some("off"),
             Target::FrameGeneration => Some("off"),
             Target::FrameGenerator => Some("DLSS where the card has it, else FSR"),
             Target::TextureDetail | Target::SpeedTextures => Some("full"),
@@ -117,6 +119,7 @@ impl Target {
             | Target::FrameGenerator
             | Target::TextureDetail
             | Target::SpeedTextures
+            | Target::Hdr
             | Target::HazeBlur
             | Target::FocusBlur
             | Target::LightGrain

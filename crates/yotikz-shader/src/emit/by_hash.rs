@@ -280,6 +280,34 @@ pub(super) fn table_cbv_of(h: u64) -> bool {
     TABLE_CBV.contains(&h)
 }
 
+/// Programs translated without work that changes no result, and only costs the card time:
+///
+/// - a constant view's base in the heap's raw view is bounded once ([`super::shader::Shader::based`]),
+///   not again at every constant read from it;
+/// - the place of a table entry in the stage's lists is worked out from the table's own place and
+///   the entry's, known here, with no bound (a user-data dword over 8 is far below it);
+/// - through the lists' constant buffer, whose lists begin on a row of 16 bytes (`yotikz-gpu`
+///   `draw.rs`, `stage_lists`), an entry of known place is taken from its row with no selects;
+/// - on NVIDIA's cards, whose maximum and minimum order -0 below +0 as the console's do (every
+///   pair of zeros tried on an RTX 4060), the two zeros are not put in order again
+///   ([`zeros_in_order`]).
+///
+/// Of every program this gives the same results; the ones listed are those that take the card's
+/// time in town, so that the others keep their translations. Part of a kept translation's key
+/// ([`rules_for`]).
+const LEAN: &[u64] = include!("by_hash/lean.rs");
+
+/// Whether program `h` is one of [`LEAN`].
+pub(super) fn lean_of(h: u64) -> bool {
+    LEAN.binary_search(&h).is_ok()
+}
+
+/// Whether the host's own maximum and minimum order two zeros as the console's do, for program
+/// `h` ([`LEAN`]).
+pub(super) fn zeros_in_order(h: u64) -> bool {
+    NVIDIA_HOST.load(std::sync::atomic::Ordering::Relaxed) && lean_of(h)
+}
+
 /// Programs that read their tables' constants, at places their code fixes, through the
 /// constant windows (`super::shader::WINDOWS`) rather than the heap's raw view: a load of
 /// a raw view is a texture unit's, one for every lane, where the constant cache serves the
@@ -371,7 +399,7 @@ pub(super) fn lessened(h: u64, place: (u8, u32), byte: u32) -> Option<u32> {
 /// town (2026-12-18, the A/B folder), the light probes' shading 12% and the irradiance
 /// cache's 4% cheaper on the card, both of which grow the most when driving (2fe0 1.7 ms
 /// and a53a 1.0 ms a frame in a car); the other programs measured gained nothing.
-const HOIST: &[u64] = &[0x2fe078146e7045ff, 0xa53a7977fe762268];
+const HOIST: &[u64] = include!("by_hash/hoist.rs");
 
 /// Whether program `h` is one of [`HOIST`].
 pub(super) fn hoist_of(h: u64) -> bool {
@@ -665,6 +693,11 @@ pub fn rules_for(container: &[u8]) -> [u8; 32] {
     if lanes > 1 {
         f.u64(12);
         f.usize(lanes);
+        any = true;
+    }
+    if lean_of(h) {
+        f.u64(13);
+        f.bool(zeros_in_order(h));
         any = true;
     }
     if any { *f.0.finalize().as_bytes() } else { NO_RULES }

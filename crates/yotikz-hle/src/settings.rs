@@ -57,6 +57,13 @@ struct Opt {
     env: Option<(String, f64)>,
 }
 
+/// What the title is given for `v` of the option `key`. The shadows of lamps by
+/// rays stay at low, the console's, on an AMD card: above it the title's own
+/// programs, which no console runs, are known to hang some of them.
+fn held(key: &str, v: f64, amd: bool) -> f64 {
+    if amd && key == "rt_local_shadows" { v.min(0.0) } else { v }
+}
+
 impl Opt {
     /// The number this run writes, if any.
     fn written(&self) -> Option<f64> {
@@ -64,6 +71,7 @@ impl Opt {
             .as_ref()
             .map(|e| e.1)
             .or_else(|| self.running.map(|i| self.def.choices[i].value))
+            .map(|v| held(self.def.key, v, yotikz_gpu::focus::amd()))
     }
 
     /// When a change takes effect in this run. One of the layer's own
@@ -145,7 +153,12 @@ fn turn(options: &[String]) {
     let guard = state();
     let Some(s) = guard.as_ref() else { return };
     let mut next = Vec::new();
-    for word in options {
+    let number = |name: &str| {
+        options.iter().filter_map(|w| w.split_once('=')).find(|(key, _)| key.trim() == name).and_then(|(_, n)| n.trim().parse::<u8>().ok())
+    };
+    crate::batches::turn(number("batch"));
+    crate::dots::turn(number("dots").map(u32::from));
+    for word in options.iter().filter(|w| !["batch=", "dots="].iter().any(|own| w.starts_with(own))) {
         let found = word.split_once('=').and_then(|(key, v)| {
             let i = s.opts.iter().position(|o| o.def.key == key.trim() && matches!(o.def.when, When::Now))?;
             Some((i, v.trim().parse::<f64>().ok()?))
@@ -273,7 +286,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
         },
         // One of the option's own values, or its number.
-        Target::SpeedTextures | Target::HazeBlur | Target::FocusBlur | Target::LightGrain => match text.trim() {
+        Target::SpeedTextures | Target::Hdr | Target::HazeBlur | Target::FocusBlur | Target::LightGrain => match text.trim() {
             "0" => Some(0.0),
             "1" => Some(1.0),
             "2" => Some(2.0),
@@ -309,6 +322,7 @@ fn ours(target: Target, value: Option<f64>) {
         Target::FrameGenerator => yotikz_gpu::dlssfg::ask_generator(value.map(|v| v as u32)),
         Target::TextureDetail => yotikz_gpu::cardmem::ask_texture_drop(value.unwrap_or(0.0) as u32),
         Target::SpeedTextures => yotikz_gpu::cardmem::ask_speed_textures(value.unwrap_or(0.0) as u32),
+        Target::Hdr => yotikz_gpu::hdr::ask(value == Some(1.0)),
         Target::HazeBlur => yotikz_gpu::haze::ask(value.unwrap_or(0.0) as u32),
         Target::FocusBlur => yotikz_gpu::focus::ask(value.unwrap_or(0.0) as u32),
         Target::LightGrain => yotikz_gpu::grain::ask(value.unwrap_or(0.0) as u32),
@@ -331,6 +345,7 @@ fn ours_status(target: Target) -> String {
         Target::FrameGenerator => yotikz_gpu::dlssfg::status(),
         Target::TextureDetail => yotikz_gpu::cardmem::texture_drop_status(),
         Target::SpeedTextures => yotikz_gpu::cardmem::speed_textures_status(),
+        Target::Hdr => yotikz_gpu::hdr::status(),
         Target::HazeBlur => yotikz_gpu::haze::status(),
         Target::FocusBlur | Target::LightGrain => String::new(),
         Target::Anisotropy => yotikz_gpu::sampler::anisotropy_status(),
@@ -651,6 +666,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::FrameGenerator
             | Target::TextureDetail
             | Target::SpeedTextures
+            | Target::Hdr
             | Target::HazeBlur
             | Target::FocusBlur
             | Target::LightGrain
@@ -685,6 +701,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::FrameGenerator
             | Target::TextureDetail
             | Target::SpeedTextures
+            | Target::Hdr
             | Target::HazeBlur
             | Target::FocusBlur
             | Target::LightGrain
@@ -962,4 +979,16 @@ fn thread() -> String {
     // SAFETY: a plain query.
     let id = unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() };
     format!("thread {id}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::held;
+
+    #[test]
+    fn lamp_shadows_stay_at_the_consoles_level_on_amd_cards() {
+        assert_eq!(held("rt_local_shadows", 3.0, true), 0.0);
+        assert_eq!(held("rt_local_shadows", 3.0, false), 3.0);
+        assert_eq!(held("rt_directional_shadows", 2.0, true), 2.0);
+    }
 }

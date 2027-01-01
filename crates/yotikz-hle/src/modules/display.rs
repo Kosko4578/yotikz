@@ -57,12 +57,20 @@ pub const INTERFACES: &[Interface] = &[
 
 type This = *const Object;
 
-/// 2: disabled. We present in SDR, so the title must render SDR.
-// shortcut: HDR output is not done; report enabled, with the host
-// display's luminance, once the swap chain can present HDR.
-extern "system" fn try_enable_hdr(_: This, preference: u32, _info: *mut c_void) -> u32 {
-    tracing::debug!(preference, "HDR mode: disabled (SDR presentation)");
-    2
+/// 1: enabled, with the screen's least, greatest and greatest full-frame
+/// light in `info`, three f32 (`yotikz_gpu::hdr`); 2: disabled, and the title
+/// renders SDR.
+extern "system" fn try_enable_hdr(_: This, preference: u32, info: *mut c_void) -> u32 {
+    let Some(light) = yotikz_gpu::hdr::for_the_title() else {
+        tracing::debug!(preference, "HDR mode: disabled (SDR presentation)");
+        return 2;
+    };
+    if !info.is_null() {
+        // SAFETY: the title's XDisplayHdrModeInfo, three f32, for the call.
+        unsafe { info.cast::<[f32; 3]>().write_unaligned(light) };
+    }
+    tracing::info!(preference, ?light, "HDR mode: enabled");
+    1
 }
 
 /// Nothing launches URIs for the title: no store, browser or console app

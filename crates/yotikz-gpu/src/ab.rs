@@ -69,9 +69,10 @@ pub(crate) fn code(hash: &str, stage: &str) -> Option<&'static [u8]> {
     files().get(&(hash.to_owned(), stage.to_owned())).map(Vec::as_slice)
 }
 
-/// Whether this frame runs the folder's code: every other one, or the turns of
+/// Whether this frame runs the folder's code: two frames in four (the title does some of its work
+/// every other frame, and one in two would set that against the code), or the turns of
 /// `shaderab` (`YOTIKZ_TURNS`).
 pub(crate) fn second() -> bool {
     use crate::turns::{Way, on, takes};
-    if takes(Way::ShaderAb) { on(Way::ShaderAb) } else { crate::frame::current() % 2 == 1 }
+    if takes(Way::ShaderAb) { on(Way::ShaderAb) } else { crate::frame::current() / 2 % 2 == 1 }
 }

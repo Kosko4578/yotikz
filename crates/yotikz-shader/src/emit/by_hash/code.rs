@@ -1187,5 +1187,229 @@ const POPS_NOTHING_TO_WAIT_FOR: &[u32] = &[
             0x0BD2_2517,
         ],
     },
+    // Overhead cables. Their mesh programs draw a cable half a drawn pixel wider than it is, or half
+    // as wide again where it is thinner than one, and their pixel programs take that back: a pixel stays
+    // where the cable's share of it is above a noise that is new each frame. The title's own smoothing
+    // over time averages that; an upscaler takes each picture's dots for detail, and a cable looks like
+    // a frayed rope. An upscaler finds the part of a pixel a thin line covers by itself, from the
+    // places within the pixel the frames are drawn at. So a cable has its own width here, in this
+    // frame and in the last (two `v_fmac_f32` of 0.5 left out), and no pixel of it goes by chance
+    // where its share is a half or more (the share counts double against the noise). Below a half it is
+    // one the title fades out far away, and fades as before. Left alone: cables in mirrors, in shadows
+    // and in the forward pass, which blends them.
+    // 38ad582f523fd7cf, MSNC_VS_Cable.
+    Code {
+        len: 2880,
+        fnv: 0x1ad5_558d_f03f_1eee,
+        from: 0x538,
+        to: 0x53c,
+        every_host: true,
+        words: &[],
+    },
+    Code {
+        len: 2880,
+        fnv: 0x1ad5_558d_f03f_1eee,
+        from: 0x724,
+        to: 0x728,
+        every_host: true,
+        words: &[],
+    },
+    // 124a1580cd80cde1, MSTS_VS_PNTri: the cables that are tessellated.
+    Code {
+        len: 4096,
+        fnv: 0xa3b5_3569_7c89_38e3,
+        from: 0x530,
+        to: 0x534,
+        every_host: true,
+        words: &[],
+    },
+    Code {
+        len: 4096,
+        fnv: 0xa3b5_3569_7c89_38e3,
+        from: 0x768,
+        to: 0x76c,
+        every_host: true,
+        words: &[],
+    },
+    // d42a2d8a9d2c954a and ff25dd14b2e3c94b, PS_Cable_Deferred, in the place of a wait that the
+    // translation does not need.
+    Code {
+        len: 2240,
+        fnv: 0x9843_5f7c_a605_b139,
+        from: 0x50,
+        to: 0x54,
+        every_host: true,
+        words: &[0x0E0E_0EF4], // v_mul_legacy_f32 v7, 2.0, v7
+    },
+    Code {
+        len: 2240,
+        fnv: 0x3391_05b6_bb65_7ffe,
+        from: 0x50,
+        to: 0x54,
+        every_host: true,
+        words: &[0x0E0E_0EF4], // v_mul_legacy_f32 v7, 2.0, v7
+    },
+    // The lamps' ray-traced shadows above low: the two programs of the path that trace no rays
+    // (CS_TraceShadowRays_ScreenSpaceOnlyCheckerboard and ..FullRes) write a pixel's share of the
+    // lamp's light into the shadow atlas as round(63 sqrt(share)), under a class in the top two
+    // bits in one place. The tiled lighting reads that byte as the share itself, byte / 255, so a
+    // fully lit pixel gets a quarter of its light. They write round(255 share) here: no root, and
+    // 255 for 63. The path's seven other programs are replacements (shaders/replace:
+    // lamp_shadow.hlsli, which says what the byte is). All the shares are within 0 to 1 before
+    // their root.
+    // e6ac855a4cddb16d: the lane's own share, v9.
+    Code {
+        len: 32896,
+        fnv: 0x342a_9848_c7dc_1377,
+        from: 0x6ccc,
+        to: 0x6cd0,
+        every_host: true,
+        words: &[
+            0xBF80_0000, // s_nop 0 (v_sqrt_f32 v9, v9)
+        ],
+    },
+    Code {
+        len: 32896,
+        fnv: 0x342a_9848_c7dc_1377,
+        from: 0x6ce0,
+        to: 0x6cec,
+        every_host: true,
+        words: &[
+            0xD54B_0009, // v_fma_f32 v9, 255.0, v9, 0.5 (63.0)
+            0x03C2_12FF,
+            0x437F_0000,
+        ],
+    },
+    // And the share of the pair's other pixel where no lane has it, v7, with the class made of it
+    // left out (0x6f94, its only reader).
+    Code {
+        len: 32896,
+        fnv: 0x342a_9848_c7dc_1377,
+        from: 0x6f50,
+        to: 0x6f54,
+        every_host: true,
+        words: &[
+            0x7E0C_0307, // v_mov_b32 v6, v7 (v_sqrt_f32 v6, v7)
+        ],
+    },
+    Code {
+        len: 32896,
+        fnv: 0x342a_9848_c7dc_1377,
+        from: 0x6f74,
+        to: 0x6f80,
+        every_host: true,
+        words: &[
+            0xD54B_0006, // v_fma_f32 v6, 255.0, v6, 0.5 (63.0)
+            0x03C2_0CFF,
+            0x437F_0000,
+        ],
+    },
+    Code {
+        len: 32896,
+        fnv: 0x342a_9848_c7dc_1377,
+        from: 0x6f94,
+        to: 0x6f9c,
+        every_host: true,
+        words: &[
+            0xBF80_0000, // s_nop 0, twice (v_lshl_or_b32 v6, v7, 6, v6)
+        ],
+    },
+    // eb9a057a81d18c42: the lane's share, v5.
+    Code {
+        len: 29632,
+        fnv: 0x40c3_10aa_bce1_82f4,
+        from: 0x60d0,
+        to: 0x60d4,
+        every_host: true,
+        words: &[
+            0xBF80_0000, // s_nop 0 (v_sqrt_f32 v5, v5)
+        ],
+    },
+    Code {
+        len: 29632,
+        fnv: 0x40c3_10aa_bce1_82f4,
+        from: 0x60e0,
+        to: 0x60ec,
+        every_host: true,
+        words: &[
+            0xD54B_0005, // v_fma_f32 v5, 255.0, v5, 0.5 (63.0)
+            0x03C2_0AFF,
+            0x437F_0000,
+        ],
+    },
+    // 2620618869072a85 (CS_RTConstantCostShadowsTileClassificationNormalCones), the same path: how
+    // many rays each lamp of a 16 x 16 tile gets. It keeps the weights of sixteen lamps in the halves
+    // of v23 to v30 and passes over any lamp after those (0x255c, v38 the lamp's number in the tile).
+    // Nothing then writes that lamp's cell of the shadow table, the lighting takes what the clear
+    // left there for a place outside the atlas and reads 0: dark squares where a road at night has
+    // many headlights.
+    //
+    // All the lamps go on now (up to the 64th), and one after the sixteenth has the smallest normal
+    // half below zero as its weight: the program gives a weight below zero one ray in eight pixels
+    // (0x26e0, 0x2948), what it does for the dimmest, and the size keeps it out of the strong lamps'
+    // mark (0x2770).
+    //
+    // The fifteen compares that find the half, 0x25cc to 0x26d8, make the room: the register is found
+    // by seven compares of v38 / 2, the half by a shift. v43 and s[0:1] are written next before they
+    // are read.
+    Code {
+        len: 12544,
+        fnv: 0xb65c_23c4_01d0_60aa,
+        from: 0x255c,
+        to: 0x2564,
+        every_host: true,
+        words: &[
+            0xD484_0002, // v_cmp_gt_i32 s[2:3], 64, v38 (16)
+            0x0002_4CC0,
+        ],
+    },
+    Code {
+        len: 12544,
+        fnv: 0xb65c_23c4_01d0_60aa,
+        from: 0x25cc,
+        to: 0x26d8,
+        every_host: true,
+        words: &[
+            0x2C56_4C81, // v_lshrrev_b32 v43, 1, v38: the register of the pair
+            0x7E54_0317, // v_mov_b32 v42, v23
+            0xD4C3_0000, // v_cmp_le_u32 s[0:1], 1, v43
+            0x0002_5681,
+            0xD501_002A, // v_cndmask_b32 v42, v42, v24, s[0:1]
+            0x0002_312A,
+            0xD4C3_0000, // v_cmp_le_u32 s[0:1], 2, v43
+            0x0002_5682,
+            0xD501_002A, // v_cndmask_b32 v42, v42, v25, s[0:1]
+            0x0002_332A,
+            0xD4C3_0000, // v_cmp_le_u32 s[0:1], 3, v43
+            0x0002_5683,
+            0xD501_002A, // v_cndmask_b32 v42, v42, v26, s[0:1]
+            0x0002_352A,
+            0xD4C3_0000, // v_cmp_le_u32 s[0:1], 4, v43
+            0x0002_5684,
+            0xD501_002A, // v_cndmask_b32 v42, v42, v27, s[0:1]
+            0x0002_372A,
+            0xD4C3_0000, // v_cmp_le_u32 s[0:1], 5, v43
+            0x0002_5685,
+            0xD501_002A, // v_cndmask_b32 v42, v42, v28, s[0:1]
+            0x0002_392A,
+            0xD4C3_0000, // v_cmp_le_u32 s[0:1], 6, v43
+            0x0002_5686,
+            0xD501_002A, // v_cndmask_b32 v42, v42, v29, s[0:1]
+            0x0002_3B2A,
+            0xD4C3_0000, // v_cmp_le_u32 s[0:1], 7, v43
+            0x0002_5687,
+            0xD501_002A, // v_cndmask_b32 v42, v42, v30, s[0:1]
+            0x0002_3D2A,
+            0x3656_4C81, // v_and_b32 v43, 1, v38: the half
+            0x3456_5684, // v_lshlrev_b32 v43, 4, v43
+            0x2C54_552B, // v_lshrrev_b32 v42, v43, v42
+            0xD4C3_0000, // v_cmp_le_u32 s[0:1], 16, v38
+            0x0002_4C90,
+            0xD501_002A, // v_cndmask_b32 v42, v42, 0x8400, s[0:1]
+            0x0001_FF2A,
+            0x0000_8400,
+            0x4A4C_4C81, // v_add_nc_u32 v38, 1, v38
+        ],
+    },
 ]
 }

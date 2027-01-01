@@ -231,21 +231,24 @@ pub(crate) fn any() -> bool {
 }
 
 /// The turn the frame presented now is to give a picture of
-/// (`YOTIKZ_TURNS_PICTURES=<n>`, into `YOTIKZ_CAPTURE`'s folder:
+/// (`YOTIKZ_TURNS_PICTURES=<n>`, or `<n>+<blocks to let pass first>`, into `YOTIKZ_CAPTURE`'s folder:
 /// [`crate::capture`]), by the name its file takes: one frame late in each of `n`
 /// blocks, when what the turn changed has settled in what frames keep of those
 /// before. The engine's own frame: whatever window is in front.
 pub(crate) fn picture() -> Option<String> {
-    static MOST: OnceLock<u64> = OnceLock::new();
-    let most = *MOST
-        .get_or_init(|| std::env::var("YOTIKZ_TURNS_PICTURES").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0));
+    static MOST: OnceLock<(u64, u64)> = OnceLock::new();
+    let (most, after) = *MOST.get_or_init(|| {
+        let asked = std::env::var("YOTIKZ_TURNS_PICTURES").unwrap_or_default();
+        let (most, after) = asked.split_once('+').unwrap_or((&asked, "0"));
+        (most.trim().parse().unwrap_or(0), after.trim().parse().unwrap_or(0))
+    });
     let town = TOWN.load(Relaxed);
     if most == 0 || town == 0 {
         return None;
     }
     let frame = FRAMES.load(Relaxed);
     let at = frame / block();
-    if frame % block() != block() * 3 / 4 || !(town..town.saturating_add(most)).contains(&at) {
+    if frame % block() != block() * 3 / 4 || !(town.saturating_add(after)..town.saturating_add(after + most)).contains(&at) {
         return None;
     }
     let turns = &asked().0;

@@ -366,6 +366,15 @@ pub struct Capacities {
     /// offset and its six bytes. A quick turn of the mouse came out spread
     /// over frames the motion vectors did not describe.
     pub camera_turn_limit: (usize, [u8; 6]),
+    /// How far a tree takes to go from its flat stand-in to its mesh, in metres: the load of the
+    /// 5.0 that `CS_Tree_BatchCull`'s constants get (`vmovss xmm0, [r15 + 0x334]`, trees alone), its
+    /// bytes, and a 10.0 among the title's own constants.
+    pub tree_fade: (usize, [u8; 9], usize),
+    /// Where the title tests, as it adds a job's finished lists to the row of
+    /// the graphics queue, whether the row is long enough to be sent
+    /// (`cmp eax, 32; setae al`): the offset and the six bytes. A forced send
+    /// does not come here.
+    pub graphics_batch: (usize, [u8; 6]),
 }
 
 /// The title's pick of its upscaler (`YOTIKZ_UPSCALER`, `yotikz_gpu::dlss`).
@@ -1642,6 +1651,9 @@ const HOOKS: &[Hooks] = &[Hooks {
         // vucomiss xmm11, xmm12 (degrees against the frame's most) at 0x87_52CF;
         // ja 0x87_5600, the limited turn.
         camera_turn_limit: (0x87_52D4, [0x0F, 0x87, 0x26, 0x03, 0x00, 0x00]),
+        // Just before 0x35A_40E1, where the two ways to the constant meet.
+        tree_fade: (0x35A_40D8, [0xC4, 0xC1, 0x7A, 0x10, 0x87, 0x34, 0x03, 0x00, 0x00], 0x615_9BD0),
+        graphics_batch: (0x2A_451D, [0x83, 0xF8, 0x20, 0x0F, 0x93, 0xC0]),
         alias_page_table: 0x75E_AEE0,
         alias_page_table_uses: [
             (0x247_3FA1, [0x4C, 0x8D, 0x1D]),

@@ -45,6 +45,7 @@ mod heappass;
 pub mod grain;
 pub mod focus;
 pub mod haze;
+pub mod hdr;
 /// What ends the host's render passes, counted.
 #[cfg(feature = "diagnostics")]
 mod passes;

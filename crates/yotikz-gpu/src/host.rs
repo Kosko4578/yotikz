@@ -12734,6 +12734,25 @@ impl Host {
     }
 }
 
+/// A present's planes with the picture first. Under HDR (`crate::hdr`) the
+/// title gives its interface first, 8 bits a colour, and the picture, 10 bits,
+/// after it; else its order is the one to draw in.
+fn picture_first<'a>(
+    shown: &'a crate::resource::HostTexture,
+    over: &'a [std::sync::Arc<crate::resource::HostTexture>],
+) -> (&'a crate::resource::HostTexture, Vec<&'a crate::resource::HostTexture>) {
+    let mut planes: Vec<_> = std::iter::once(shown).chain(over.iter().map(|plane| &**plane)).collect();
+    if planes.len() > 1 && crate::hdr::asked() {
+        // SAFETY: live resources.
+        let ten = |t: &crate::resource::HostTexture| swap_format(unsafe { t.texture.GetDesc() }.Format) == Some(DXGI_FORMAT_R10G10B10A2_UNORM);
+        if !ten(planes[0]) && let Some(at) = planes.iter().position(|t| ten(t)) {
+            let picture = planes.remove(at);
+            planes.insert(0, picture);
+        }
+    }
+    (planes.remove(0), planes)
+}
+
 /// The swap chain formats a presented texture can be copied into: its own
 /// family's.
 fn swap_format(format: DXGI_FORMAT) -> Option<DXGI_FORMAT> {
@@ -13398,6 +13417,7 @@ impl Host {
         frame: u64,
     ) -> Option<bool> {
         let _zone = yotikz_tracy::zone!("present: copy and Present");
+        let (shown, over) = picture_first(shown, over);
         let texture = &shown.texture;
         // SAFETY: a live resource.
         let desc = unsafe { texture.GetDesc() };
@@ -13419,7 +13439,7 @@ impl Host {
                     }
                     return None;
                 };
-                Some((&**plane, viewed, of.Width as u32, of.Height))
+                Some((*plane, viewed, of.Width as u32, of.Height))
             })
             .collect();
         let own = (desc.Width as u32, desc.Height);
@@ -13467,6 +13487,7 @@ impl Host {
             match resized {
                 Ok(()) => {
                     (p.width, p.height, p.format) = (width, height, format);
+                    crate::hdr::made(&p.swap_chain, format);
                     tracing::info!(
                         width,
                         height,
@@ -13665,6 +13686,7 @@ impl Host {
             let swap_chain = factory
                 .CreateSwapChainForHwnd(&self.queues[crate::queues::GRAPHICS], hwnd, &desc, None, None)?
                 .cast::<IDXGISwapChain3>()?;
+            crate::hdr::made(&swap_chain, format);
             // DXGI's own Alt+Enter puts the swap chain into its full-screen
             // state, where a flip-model swap chain presents nothing until
             // its buffers are made again for the screen; ours follow the

@@ -1,19 +1,35 @@
 <p align="center"><img src="https://raw.githubusercontent.com/Kosko4578/yotikz/main/.github/logo.png" alt="Yotikz" width="110"></p>
 
-**v4.6.1: less work for the processor, and a simpler Mods tab. Everything of v4.6 is in it.**
+**v4.6.2: cleaner light around lamps at night, cleaner cables, a little less work for the graphics card. Everything of v4.6 is in it.**
 
 **Download** `yotikz-<version>-windows-x64.zip`, unpack it anywhere, start `Yotikz.exe` and
 press PLAY. You need your own copy of the game. The first start prepares the game's shaders
 (15 to 30 minutes, the progress at the top of the screen); later starts take under a minute.
 
-**Updating:** open the launcher's **Update** tab and click **Update to 4.6.1**.
+**Updating:** open the launcher's **Update** tab and click **Update to 4.6.2**.
 
 - From v4.2 or newer, the update goes into the same folder: nothing else to do.
 - From v4.1.1 or older, the old launcher puts it into a new folder beside the old one: answer **Yes**
   when it offers to bring everything over. The earlier version is then deleted, once your saves have
   been read again in the new one. Make your desktop shortcut again, this once.
 
-## New in v4.6.1
+## New in v4.6.2
+
+- **No more dark squares around lamps at night.** With the ray-traced shadows of lamps above low, blocks of the road had
+  no light of a lamp at all where several lamps or headlights met, and lit places got a quarter of their light. Both are
+  put right. The option is in the game's menu (F10), and low by default.
+- **Cleaner overhead cables:** the game draws them wider than they are and thins them out with dots, which an upscaler
+  took for detail, so they looked frayed. They have their own width now.
+- **Less work for the graphics card, same picture:** about 200 of the game's programs do without steps that changed
+  nothing in their results. On an RTX 4060 in town, old and new by turns within one game: 0.6 thousandths of a second a
+  frame less, the mean of six starts (0.2 to 1.4). Small: expect about half a frame per second at 30.
+- **AMD cards:** the ray-traced shadows of lamps stay at low, the level the console uses. Above it, the game's own programs
+  are known to hang some of these cards.
+
+The first start after this update prepares the changed programs again. The rest is kept (from v4.4 or newer).
+
+# From v4.6.1
+
 
 - **Less work for the processor with frame generation off (NVIDIA cards):** a thread of NVIDIA's library that times
   generated frames kept spinning with none to time. It took up to a whole logical processor in the menu and about 0.4 in

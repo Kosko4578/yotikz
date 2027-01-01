@@ -87,6 +87,16 @@
     (0xb4b0427232707598, Rule::LanePairs), // CS_ShadowRenderTiledMiscHairPPPC
     (0x1d44a723bdebbf27, Rule::LanePairs), // CS_ShadowRenderTiledMiscHairAlpha
     (0xabd7a22106898c66, Rule::LanePairs), // CS_ShadowRenderTiledMiscHairAlphaPPPC
+    // CS_RTConstantCostShadowsTileClassificationNormalCones (8 x 8 threads, one console wave), of
+    // the lamps' ray-traced shadows above low. A lane is a block of 16 x 16 drawn pixels; for each
+    // lamp it picks how many rays the block gets and puts its four tiles on that many's list. The
+    // wave reserves the places with one atomic add by its first lane (0x29a8-0x29b8 and seven more),
+    // whose result every lane adds its own rank to (0x29c4-0x29dc, `v_readfirstlane_b32` after it).
+    // As host waves of their own that read comes after a branch only the first lane takes, where a
+    // host need not have the lanes together again: lanes left behind take 0 for the base, their
+    // tiles land on others' places, and the blocks that lost theirs have no light of the lamp at
+    // all: dark squares of 16 x 16, seen at night (an RTX 4060, 2027-01-01).
+    (0x2620618869072a85, Rule::LanePairs),
     // CS_ProjDecalResolve_Vectorized (64 x 1 x 1: an 8 x 8 pixel tile). 0x398: s80 is the
     // number of lanes inside the target (`s_bcnt1_i32_b64` of EXEC after the bounds test).
     // Each round of the decal loop (0x1c30) takes the lowest decal of every lane's own mask

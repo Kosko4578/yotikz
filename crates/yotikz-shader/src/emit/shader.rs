@@ -2,6 +2,8 @@
 //! the `dx.op` declarations it calls, its signatures and bound resources,
 //! and the metadata and container that wrap it up (SM 6.6, validator 1.6).
 
+use std::collections::HashSet;
+
 use super::bitcode::{Attr, Md, Module, Ty, V};
 use super::container::{self, Binding, Psv, SigElement};
 
@@ -68,6 +70,10 @@ pub const LAYER_VALUES: u32 = 2_000_000;
 /// alone ([`super::HostShader::slot_views`]): the host then makes no view
 /// of them.
 pub const SLOT_TABLES: u8 = 252;
+
+/// The most the base of a constant view is taken as, for a program of `by_hash::LEAN`
+/// ([`Shader::based`]): every constant of a view (64 KiB) lies within a raw load's own bound.
+pub const BASE_MOST: u32 = 0x7ffe_ffc0;
 
 /// The bit of a constant view's dword in a table's list ([`SLOT_TABLES`])
 /// that says its constants lie in title memory the card reads in place.
@@ -326,6 +332,11 @@ pub(crate) struct Shader {
     /// Thread-group shared memory, in dwords.
     pub lds_dwords: u32,
     lds: Option<V>,
+    /// Byte offsets [`Shader::op`] bounds no more (`by_hash::LEAN`): far below the bound as made.
+    pub within: HashSet<V>,
+    /// Bases of constant views, bounded as made ([`BASE_MOST`]): a raw load at one, or less than
+    /// 64 KiB past it, is bounded already.
+    pub based: HashSet<V>,
     main: V,
     pub entry: usize,
 }
@@ -412,6 +423,8 @@ impl Shader {
             wave_size: None,
             lds_dwords: 0,
             lds: None,
+            within: HashSet::new(),
+            based: HashSet::new(),
             main,
             entry,
         }
@@ -484,7 +497,7 @@ impl Shader {
                 let at = if opcode == 78 { 2 } else { 1 };
                 let most = if matches!(opcode, 68 | 69) { 0x07ff_ffff } else { 0x7fff_ffc0 };
                 let i32t = self.t.i32;
-                if args.len() > at && self.m.type_of(args[at]) == i32t {
+                if args.len() > at && self.m.type_of(args[at]) == i32t && !(opcode == 139 && self.bounded(args[at])) {
                     let last = self.m.i32(most);
                     let v = self.op(block, "binary.i32", Attr::ReadNone, i32t, 40, &[args[at], last]);
                     let mut all = args.to_vec();
@@ -507,6 +520,17 @@ impl Shader {
         let mut all = vec![self.m.i32(opcode)];
         all.extend(args);
         self.m.call(block, f, all)
+    }
+
+    /// Whether the byte offset `at` of a raw load needs no bound of its own ([`Shader::within`],
+    /// [`Shader::based`]).
+    fn bounded(&self, at: V) -> bool {
+        let near = |base: &V, more: V| {
+            self.based.contains(base) && self.m.number(more).is_some_and(|k| k <= 0x7fff_ffc0 - BASE_MOST)
+        };
+        self.within.contains(&at)
+            || self.based.contains(&at)
+            || self.m.plus(at).is_some_and(|(a, b)| near(&a, b) || near(&b, a))
     }
 
     /// The handle of the user-data constant buffer, made in the entry block.

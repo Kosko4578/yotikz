@@ -435,6 +435,24 @@ impl Module {
         V::Inst(i)
     }
 
+    /// The whole number the constant `v` is; none for any other value.
+    pub fn number(&self, v: V) -> Option<u32> {
+        let V::Const(i) = v else { return None };
+        match self.consts[i as usize].1 {
+            Const::Int(x) => Some(x as u32),
+            _ => None,
+        }
+    }
+
+    /// The two values the sum `v` adds; none where `v` is no sum.
+    pub fn plus(&self, v: V) -> Option<(V, V)> {
+        let V::Inst(i) = v else { return None };
+        match self.insts[i as usize].op {
+            Op::Bin(Bin::Add, a, b) => Some((a, b)),
+            _ => None,
+        }
+    }
+
     pub fn bin(&mut self, block: usize, op: Bin, a: V, b: V) -> V {
         let ty = self.type_of(a);
         self.push(block, ty, Op::Bin(op, a, b))

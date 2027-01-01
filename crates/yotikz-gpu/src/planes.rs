@@ -19,8 +19,9 @@
 //! interface elements into a cleared target leaves in it.
 //!
 //! Not read in the title: the blend its own one-plane path uses for the
-//! same picture, and the order under an HDR output mode, where `frame_end`
-//! gives the interface first (the layer reports no such mode).
+//! same picture. Under an HDR output mode (`crate::hdr`) `frame_end` gives
+//! the interface first: the present puts the picture, the plane of 10 bits,
+//! back in front (`crate::host`).
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -45,6 +46,21 @@ Corner corner(uint i : SV_VertexID) {
 float4 texel(Corner c) : SV_Target {
     return plane.Sample(stretch, c.uv);
 }
+// An SDR plane over an HDR picture (crate::hdr): its colour without its
+// alpha, made light, in BT.2020's primaries, along ST 2084's curve, and
+// weighted by the alpha again.
+float4 lit(Corner c) : SV_Target {
+    float4 p = plane.Sample(stretch, c.uv);
+    float weight = max(p.a, max(p.r, max(p.g, p.b)));
+    if (weight <= 0.0) return 0.0;
+    float3 s = saturate(p.rgb / weight);
+    float3 l = s <= 0.04045 ? s / 12.92 : pow((s + 0.055) / 1.055, 2.4);
+    l = float3(dot(l, float3(0.6274, 0.3293, 0.0433)),
+               dot(l, float3(0.0691, 0.9195, 0.0114)),
+               dot(l, float3(0.0164, 0.0880, 0.8956)));
+    float3 y = pow(saturate(l * WHITE / 10000.0), 0.1593017578125);
+    return float4(pow((0.8359375 + 18.8515625 * y) / (1.0 + 18.6875 * y), 78.84375) * weight, p.a);
+}
 "#;
 
 /// Views of planes, in a heap of ours used as a ring: a view lasts until
@@ -52,8 +68,8 @@ float4 texel(Corner c) : SV_Target {
 const VIEWS: u32 = 64;
 
 /// What the planes are drawn with: the heap of their views, the root
-/// signature, and a pipeline for each back buffer format, blending or not
-/// (`None`: the host refused).
+/// signature, and a pipeline for each back buffer format, blending or not,
+/// over an HDR picture or not (`None`: the host refused).
 struct Pass {
     views: ID3D12DescriptorHeap,
     cpu: usize,
@@ -61,7 +77,7 @@ struct Pass {
     step: u32,
     next: AtomicU32,
     root: ID3D12RootSignature,
-    made: Mutex<Vec<(i32, bool, Option<ID3D12PipelineState>)>>,
+    made: Mutex<Vec<(i32, bool, bool, Option<ID3D12PipelineState>)>>,
 }
 
 // SAFETY: D3D12 objects are free-threaded.
@@ -135,24 +151,27 @@ impl Pass {
     /// (`blend`) or not.
     fn pipeline(&self, device: &ID3D12Device, format: DXGI_FORMAT, blend: bool) -> Option<ID3D12PipelineState> {
         let mut made = self.made.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((_, _, pipeline)) = made.iter().find(|m| (m.0, m.1) == (format.0, blend)) {
+        // (What is not blended is the picture itself.)
+        let lit = blend && crate::hdr::shown();
+        if let Some((_, _, _, pipeline)) = made.iter().find(|m| (m.0, m.1, m.2) == (format.0, blend, lit)) {
             return pipeline.clone();
         }
-        let pipeline = match self.make(device, format, blend) {
+        let pipeline = match self.make(device, format, blend, lit) {
             Ok(pipeline) => Some(pipeline),
             Err(e) => {
                 tracing::warn!(error = %e, format = format.0, blend, "present planes: no pipeline to draw one, it is not shown");
                 None
             }
         };
-        made.push((format.0, blend, pipeline.clone()));
+        made.push((format.0, blend, lit, pipeline.clone()));
         pipeline
     }
 
-    fn make(&self, device: &ID3D12Device, format: DXGI_FORMAT, blend: bool) -> windows::core::Result<ID3D12PipelineState> {
+    fn make(&self, device: &ID3D12Device, format: DXGI_FORMAT, blend: bool, lit: bool) -> windows::core::Result<ID3D12PipelineState> {
         use windows::core::s;
-        let vs = crate::host::compile(SOURCE, s!("corner"), s!("vs_5_1"))?;
-        let ps = crate::host::compile(SOURCE, s!("texel"), s!("ps_5_1"))?;
+        let source = format!("#define WHITE {:.1}\n{SOURCE}", crate::hdr::WHITE);
+        let vs = crate::host::compile(&source, s!("corner"), s!("vs_5_1"))?;
+        let ps = crate::host::compile(&source, if lit { s!("lit") } else { s!("texel") }, s!("ps_5_1"))?;
         let code = |bytes: &[u8]| D3D12_SHADER_BYTECODE { pShaderBytecode: bytes.as_ptr().cast(), BytecodeLength: bytes.len() };
         let mut blending = D3D12_BLEND_DESC::default();
         blending.RenderTarget[0] = D3D12_RENDER_TARGET_BLEND_DESC {
